@@ -138,6 +138,14 @@ enable a feature only when the connected driver lists it; the rest show as not a
 Create `src/pages/<Name>.svelte` and add an entry to `PAGES` in `src/pages/index.ts` (title, icon,
 sidebar group, keyboard mode, optional `live` telemetry and per-key `overlay`).
 
+## License
+
+Viber is free software under the [GNU General Public License v3.0 or later](LICENSE): you can
+use, study, modify and share it, and versions you distribute must stay open under the same
+license.
+
+Copyright (C) 2026 the Viber contributors.
+
 ## Disclaimer
 
 Viber is an independent project, not affiliated with or endorsed by AULA or any keyboard maker.

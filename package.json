@@ -2,6 +2,7 @@
   "name": "viber-ui",
   "private": true,
   "version": "0.1.0",
+  "license": "GPL-3.0-or-later",
   "type": "module",
   "scripts": {
     "build:wasm": "asc wasm/aula-core-as/assembly/index.ts --outFile public/wasm/aula_core.wasm --optimize --runtime stub --use abort= --noAssert",
