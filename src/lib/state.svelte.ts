@@ -1,0 +1,313 @@
+// Global app state (Svelte 5 runes) and the actions that change it.
+
+import { SvelteSet } from "svelte/reactivity";
+import { type Driver, FeatureNotImplemented } from "./drivers/base";
+import type { Connection, DriverEntry, PairedDevice } from "./drivers/registry";
+import { toast } from "./toasts.svelte";
+import type { AdvancedKey, Keycode, KeyboardDefinition, KeyMap, KeySettings, ProfileInfo, Rgb } from "./types";
+
+/** One undoable change. Both directions run against the current driver. */
+interface HistoryEntry {
+  label: string;
+  undo: (d: Driver) => Promise<unknown>;
+  redo: (d: Driver) => Promise<unknown>;
+}
+
+interface ApplyOptions {
+  reload?: boolean;
+  /** Makes the change undoable: how to put things back. */
+  undo?: (d: Driver) => Promise<unknown>;
+  /** Shortcut for per-key performance changes: undo restores these keys' current settings. */
+  keys?: string[];
+}
+
+const HISTORY_LIMIT = 50;
+const RECONNECT_MS = 10_000;
+
+export type Theme = "system" | "dark" | "light";
+
+const store = {
+  get: (k: string) => { try { return localStorage.getItem(`viber.${k}`); } catch { return null; } },
+  set: (k: string, v: string | null) => {
+    try { v == null ? localStorage.removeItem(`viber.${k}`) : localStorage.setItem(`viber.${k}`, v); } catch { /* storage blocked */ }
+  },
+};
+
+class AppState {
+  defs = $state<KeyboardDefinition[]>([]);
+  defsError = $state<string | null>(null);
+  def = $state.raw<KeyboardDefinition | null>(null);
+  /** Driver instances are classes with private state; keep them out of deep proxies. */
+  driver = $state.raw<Driver | null>(null);
+  driverEntry = $state.raw<DriverEntry | null>(null);
+  settings = $state<KeyMap<KeySettings> | null>(null);
+  telemetry = $state.raw<KeyMap<number>>({});
+  liveColors = $state<KeyMap<Rgb>>({});
+  peaks = $state<KeyMap<number>>({});
+  selection = new SvelteSet<string>();
+  /** Per-session UI choices that should survive page switches. */
+  ui = $state({ split: false, color: "#7c5cff" });
+  theme = $state<Theme>((store.get("theme") as Theme) ?? "system");
+  navCollapsed = $state(store.get("navCollapsed") === "1");
+  deviceDialogOpen = $state(false);
+  connecting = $state(false);
+  profiles = $state<ProfileInfo | null>(null);
+  keycodes = $state.raw<Keycode[]>([]);
+  /** Keycode meaning "use the base layer" in Fn layers, if the catalogue has one. */
+  transparentCode = $state<number | null>(null);
+  /** Remap page: shown layer and its keymap (also drawn on the keyboard). */
+  remap = $state<{ layer: number; map: KeyMap<number> | null }>({ layer: 0, map: null });
+  advanced = $state.raw<AdvancedKey[]>([]);
+  past = $state.raw<HistoryEntry[]>([]);
+  future = $state.raw<HistoryEntry[]>([]);
+  /** Bumped whenever keyboard state may have changed (undo, profile switch...); pages reload on it. */
+  revision = $state(0);
+  private stopWatching: (() => void) | null = null;
+  private reconnectUntil = 0;
+
+  get connected() { return this.driver !== null; }
+  get keyCount() { return this.def?.layout.flat().length ?? 0; }
+  /** Settings of the first selected key; controls show these values. */
+  get firstSelected(): KeySettings | null {
+    const [id] = this.selection;
+    return id ? this.settings?.[id] ?? null : null;
+  }
+
+  async loadDefinitions() {
+    try {
+      const base = import.meta.env.BASE_URL;
+      const files: string[] = await (await fetch(`${base}keyboards/index.json`)).json();
+      this.defs = await Promise.all(files.map(async (f) => (await fetch(`${base}keyboards/${f}`)).json()));
+    } catch (e) {
+      this.defsError = e instanceof Error ? e.message : String(e);
+    }
+  }
+
+  /** Reconnect the last device: demo devices always, hardware only if already granted. */
+  async restoreLastDevice(entries: DriverEntry[]) {
+    const [driverId, defId] = (store.get("device") ?? "").split(":");
+    const entry = entries.find((d) => d.id === driverId);
+    const def = this.defs.find((d) => d.id === defId);
+    if (!entry || !def || !entry.supported()) return;
+    if (entry.demo) return this.connectDemo(entry, def, { quiet: true });
+    const paired = (await entry.paired?.(this.defs))?.find((p) => p.def.id === def.id);
+    if (paired) await this.connectPaired(entry, paired, { quiet: true });
+  }
+
+  connectDemo(entry: DriverEntry, def: KeyboardDefinition, { quiet = false } = {}) {
+    const cls = entry.demo;
+    if (!cls) return Promise.resolve();
+    return this.adopt(entry, async () => {
+      const driver = new cls(def);
+      await driver.open();
+      return { driver, def };
+    }, quiet);
+  }
+
+  /** Open the browser's device picker. Must run from a click. */
+  connectRequest(entry: DriverEntry) {
+    if (!entry.request) return toast(`${entry.label} isn't implemented yet`);
+    return this.adopt(entry, () => entry.request!(this.defs));
+  }
+
+  connectPaired(entry: DriverEntry, device: PairedDevice, { quiet = false } = {}) {
+    return this.adopt(entry, device.connect, quiet);
+  }
+
+  private async adopt(entry: DriverEntry, make: () => Promise<Connection | null>, quiet = false) {
+    await this.disconnect({ quiet: true });
+    this.connecting = true;
+    try {
+      const c = await make();
+      if (!c) return; // picker cancelled
+      this.selection.clear();
+      this.telemetry = {};
+      this.liveColors = {};
+      this.peaks = {};
+      this.def = c.def;
+      this.driver = c.driver;
+      this.driverEntry = entry;
+      this.stopWatching = c.watchLost?.(() => this.lost(entry, c.def)) ?? null;
+      this.past = [];
+      this.future = [];
+      await this.loadSettings();
+      await Promise.all([this.loadProfiles(), this.loadKeycodes()]);
+      store.set("device", `${entry.id}:${c.def.id}`);
+      if (!quiet) toast(`Connected: ${c.def.name} (${entry.label})`, "ok");
+    } catch (e) {
+      // NotFoundError: the user closed the device picker without choosing.
+      if ((e as Error).name !== "NotFoundError") toast(`Couldn't connect: ${(e as Error).message}`, "error");
+    } finally {
+      this.connecting = false;
+    }
+  }
+
+  private async lost(entry: DriverEntry, def: KeyboardDefinition) {
+    const expected = Date.now() < this.reconnectUntil;
+    toast(expected ? "Keyboard is restarting its USB connection…" : "Keyboard disconnected", expected ? "info" : "error");
+    await this.disconnect({ quiet: true, forget: false });
+    // After a polling-rate change the keyboard re-enumerates: wait for it to come back.
+    while (expected && Date.now() < this.reconnectUntil && !this.driver) {
+      await new Promise((r) => setTimeout(r, 500));
+      const device = (await entry.paired?.(this.defs).catch(() => []))?.find((p) => p.def.id === def.id);
+      if (device) {
+        await this.connectPaired(entry, device, { quiet: true });
+        if (this.driver) toast("Keyboard reconnected", "ok");
+      }
+    }
+    this.reconnectUntil = 0;
+  }
+
+  /** Call before a change that makes the keyboard re-enumerate (e.g. polling rate). */
+  expectReconnect() { this.reconnectUntil = Date.now() + RECONNECT_MS; }
+
+  async loadProfiles() {
+    this.profiles = null;
+    if (!this.driver?.has("profiles")) return;
+    try { this.profiles = await this.driver.getProfiles(); } catch (e) { toast(`Couldn't read profiles: ${(e as Error).message}`, "error"); }
+  }
+
+  async loadKeycodes() {
+    const set = this.driver?.keycodeSet;
+    if (!set) { this.keycodes = []; return; }
+    try {
+      const cat = await (await fetch(`${import.meta.env.BASE_URL}keycodes/${set}.json`)).json();
+      this.keycodes = cat.keycodes;
+      this.transparentCode = cat.transparent ?? null;
+    } catch (e) {
+      toast(`Couldn't load key names: ${(e as Error).message}`, "error");
+    }
+  }
+
+  keycodeName(code: number) {
+    return this.keycodes.find((k) => k.code === code)?.name ?? `0x${code.toString(16).toUpperCase().padStart(4, "0")}`;
+  }
+
+  async switchProfile(index: number) {
+    if (!this.driver || this.profiles?.active === index) return;
+    try {
+      await this.driver.setActiveProfile(index);
+      this.past = [];
+      this.future = [];
+      await this.loadSettings();
+      await this.loadProfiles();
+      this.revision++;
+      toast(`Switched to ${this.profileName(index)}`, "ok", 1600);
+    } catch (e) {
+      toast(`Couldn't switch profile: ${(e as Error).message}`, "error");
+    }
+  }
+
+  /** What a key sends by default on a layer (base: its own code; Fn layers: transparent). */
+  defaultKeycode(id: string, layer: number): number | null {
+    if (layer > 0) return this.transparentCode;
+    const code = this.def?.layout.flat().find((k) => k.id === id)?.code;
+    return typeof code === "number" ? code : null;
+  }
+
+  profileName(i: number) { return this.profiles?.names[i] || `Profile ${i + 1}`; }
+
+  async disconnect({ quiet = false, forget = true } = {}) {
+    this.stopWatching?.();
+    this.stopWatching = null;
+    if (!this.driver) return;
+    try { await this.driver.close(); } catch (e) { console.warn(e); }
+    this.driver = null;
+    this.driverEntry = null;
+    this.def = null;
+    this.settings = null;
+    this.profiles = null;
+    this.remap.map = null;
+    this.advanced = [];
+    this.past = [];
+    this.future = [];
+    this.selection.clear();
+    if (forget) store.set("device", null);
+    if (!quiet) toast("Disconnected");
+  }
+
+  async loadSettings() {
+    if (!this.driver) return;
+    try {
+      this.settings = await this.driver.getKeySettings();
+    } catch (e) {
+      if (!(e instanceof FeatureNotImplemented)) toast(`Couldn't read settings: ${(e as Error).message}`, "error");
+      this.settings = null;
+    }
+  }
+
+  /** Run a driver change, then refresh settings. Shows a toast either way. Returns success. */
+  async apply(label: string | null, fn: (driver: Driver) => Promise<unknown>, { reload = true, undo, keys }: ApplyOptions = {}) {
+    if (!this.driver) return false;
+    const inverse = undo ?? (keys ? this.restoreKeys(keys) : undefined);
+    try {
+      await fn(this.driver);
+      if (reload) await this.loadSettings();
+      if (inverse) {
+        this.past = [...this.past.slice(-HISTORY_LIMIT + 1), { label: label ?? "change", undo: inverse, redo: fn }];
+        this.future = [];
+      }
+      if (label) toast(label, "ok", 1600);
+      return true;
+    } catch (e) {
+      const ni = e instanceof FeatureNotImplemented;
+      toast(ni ? (e as Error).message : `Failed: ${(e as Error).message}`, ni ? "info" : "error");
+      return false;
+    }
+  }
+
+  /** An undo step that puts `keys` back to their current actuation / rapid-trigger settings. */
+  private restoreKeys(keys: string[]) {
+    const saved = Object.fromEntries(keys.flatMap((id) => this.settings?.[id] ? [[id, { ...this.settings[id] }]] : []));
+    return async (d: Driver) => {
+      const groups = new Map<string, string[]>();
+      for (const [id, s] of Object.entries(saved)) {
+        const k = JSON.stringify(s);
+        groups.set(k, [...(groups.get(k) ?? []), id]);
+      }
+      for (const [k, ids] of groups) {
+        const s = JSON.parse(k) as KeySettings;
+        if (d.has("actuation")) await d.setActuation(ids, s.actuation);
+        if (d.has("rapid_trigger")) await d.setRapidTrigger(ids, { enabled: s.rt, press: s.rtPress, release: s.rtRelease });
+      }
+    };
+  }
+
+  async undo() { await this.step("undo"); }
+  async redo() { await this.step("redo"); }
+
+  private async step(dir: "undo" | "redo") {
+    const from = dir === "undo" ? this.past : this.future;
+    const entry = from.at(-1);
+    if (!this.driver || !entry) return;
+    try {
+      await entry[dir](this.driver);
+      if (dir === "undo") { this.past = this.past.slice(0, -1); this.future = [...this.future, entry]; }
+      else { this.future = this.future.slice(0, -1); this.past = [...this.past, entry]; }
+      await this.loadSettings();
+      this.revision++;
+      toast(`${dir === "undo" ? "Undid" : "Redid"}: ${entry.label}`, "ok", 1600);
+    } catch (e) {
+      toast(`Couldn't ${dir}: ${(e as Error).message}`, "error");
+    }
+  }
+
+  selectAll() { for (const k of this.def?.layout.flat() ?? []) this.selection.add(k.id); }
+
+  keyName(id: string) {
+    const k = this.def?.layout.flat().find((k) => k.id === id);
+    return k?.name ?? k?.label ?? id;
+  }
+
+  setTheme(t: Theme) {
+    this.theme = t;
+    store.set("theme", t === "system" ? null : t);
+  }
+
+  toggleNav() {
+    this.navCollapsed = !this.navCollapsed;
+    store.set("navCollapsed", this.navCollapsed ? "1" : null);
+  }
+}
+
+export const app = new AppState();

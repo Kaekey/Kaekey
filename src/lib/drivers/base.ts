@@ -1,0 +1,136 @@
+// Driver interface. Framework-free on purpose: drivers can be unit-tested in Node,
+// reused in a desktop wrapper, and survive UI rewrites.
+//
+// A driver talks to one keyboard (real over WebHID, through a backend, or simulated).
+// The UI only calls these methods and only enables a feature when the connected
+// driver lists it in `capabilities`. Everything else renders a placeholder.
+//
+// Keys are addressed by the `id` strings from the keyboard definition; each driver
+// maps them to whatever its device uses.
+//
+// To add a driver: extend Driver, implement the methods for the features you support,
+// list those features in `capabilities`, and register it in registry.ts.
+//
+// Files under lib/ use explicit .ts import paths and plain TypeScript (no parameter
+// properties or enums) so Node can run them directly for tests.
+
+import type {
+  AdvancedKey, DeviceSettings, KeyboardDefinition, KeyMap, KeySettings, LightingInfo, LightingSettings, ProfileInfo, Rgb,
+} from "../types.ts";
+
+// Every feature the UI knows about. `todo: true` = no driver implements it yet (grep
+// for TODO(<id>) to find every place that needs work for it). Features a driver
+// implements but a keyboard lacks just stay out of that driver's `capabilities`.
+export const FEATURES = {
+  actuation:     { label: "Actuation point", todo: false },
+  rapid_trigger: { label: "Rapid trigger", todo: false },
+  telemetry:     { label: "Live key travel", todo: false },
+  rgb_live:      { label: "Live per-key lighting", todo: false },
+  rgb_effects:   { label: "Saved lighting", todo: false },
+  profiles:      { label: "Onboard profiles", todo: false },
+  remap:         { label: "Key remapping", todo: false },
+  advanced_keys: { label: "Advanced keys", todo: false },
+  gamepad:       { label: "Gamepad mode", todo: false },
+  polling_rate:  { label: "Polling rate", todo: false },
+  os_mode:       { label: "Win / Mac mode", todo: false },
+  continuous_rt: { label: "Continuous rapid trigger", todo: false },
+  low_latency:   { label: "Low-latency mode", todo: false },
+} as const;
+
+export type Feature = keyof typeof FEATURES;
+
+export class FeatureNotImplemented extends Error {
+  readonly feature: Feature;
+  constructor(feature: Feature) {
+    super(`${FEATURES[feature].label} is not implemented for this keyboard yet`);
+    this.feature = feature;
+  }
+}
+
+export interface RapidTriggerChange {
+  enabled: boolean;
+  press?: number;    // mm
+  release?: number;  // mm
+}
+
+export abstract class Driver {
+  /** Unique driver id (registry.ts). */
+  static readonly id: string = "base";
+  /** Shown in the device picker. */
+  static readonly label: string = "Base";
+
+  abstract readonly capabilities: ReadonlySet<Feature>;
+  readonly definition: KeyboardDefinition;
+  readonly keyIds: string[];
+
+  constructor(definition: KeyboardDefinition) {
+    this.definition = definition;
+    this.keyIds = definition.layout.flat().map((k) => k.id);
+  }
+
+  get label(): string { return (this.constructor as typeof Driver).label; }
+  has(feature: Feature): boolean { return this.capabilities.has(feature); }
+
+  // ---- lifecycle -----------------------------------------------------------
+  async open(): Promise<void> {}
+  /** Must undo temporary state (e.g. a live-lighting takeover). */
+  async close(): Promise<void> {}
+  /** Free-form facts shown in the UI. */
+  info(): Record<string, string> { return {}; }
+
+  // ---- performance ---------------------------------------------------------
+  async getKeySettings(): Promise<KeyMap<KeySettings>> { throw new FeatureNotImplemented("actuation"); }
+  async setActuation(_keyIds: string[], _mm: number): Promise<void> { throw new FeatureNotImplemented("actuation"); }
+  async setRapidTrigger(_keyIds: string[], _change: RapidTriggerChange): Promise<void> {
+    throw new FeatureNotImplemented("rapid_trigger");
+  }
+
+  // ---- live data -----------------------------------------------------------
+  /** Key id -> current travel in mm. */
+  async telemetry(): Promise<KeyMap<number>> { throw new FeatureNotImplemented("telemetry"); }
+
+  // ---- lighting ------------------------------------------------------------
+  /** Show colours now; not saved on the keyboard. */
+  async rgbLiveSet(_colors: KeyMap<Rgb>): Promise<void> { throw new FeatureNotImplemented("rgb_live"); }
+  async rgbLiveRelease(): Promise<void> { throw new FeatureNotImplemented("rgb_live"); }
+
+  // ---- saved lighting (rgb_effects) -------------------------------------------
+  async getLighting(): Promise<LightingInfo> { throw new FeatureNotImplemented("rgb_effects"); }
+  /** Saved on the keyboard. superResponse needs low_latency. */
+  async setLighting(_change: Partial<LightingSettings>): Promise<void> { throw new FeatureNotImplemented("rgb_effects"); }
+  /** Saved per-key colours (the custom effect). */
+  async getKeyColors(): Promise<KeyMap<Rgb>> { throw new FeatureNotImplemented("rgb_effects"); }
+  async setKeyColors(_colors: KeyMap<Rgb>): Promise<void> { throw new FeatureNotImplemented("rgb_effects"); }
+
+  // ---- profiles -------------------------------------------------------------
+  async getProfiles(): Promise<ProfileInfo> { throw new FeatureNotImplemented("profiles"); }
+  /** Every setting changes with the profile; callers reload what they show. */
+  async setActiveProfile(_index: number): Promise<void> { throw new FeatureNotImplemented("profiles"); }
+  async renameProfile(_index: number, _name: string): Promise<void> { throw new FeatureNotImplemented("profiles"); }
+
+  // ---- remapping ------------------------------------------------------------
+  /** Keymap layers (0 = base). */
+  readonly layers: number = 0;
+  /** Name of the action-keycode catalogue: public/keycodes/<name>.json. */
+  readonly keycodeSet: string | null = null;
+  /** Key id -> action keycode. */
+  async getKeymap(_layer: number): Promise<KeyMap<number>> { throw new FeatureNotImplemented("remap"); }
+  async setKeymap(_layer: number, _changes: KeyMap<number>): Promise<void> { throw new FeatureNotImplemented("remap"); }
+
+  // ---- advanced keys --------------------------------------------------------
+  async getAdvancedKeys(): Promise<AdvancedKey[]> { throw new FeatureNotImplemented("advanced_keys"); }
+  /** Replaces whatever the key (and `other`, for pairs) had. */
+  async setAdvancedKey(_item: AdvancedKey): Promise<void> { throw new FeatureNotImplemented("advanced_keys"); }
+  /** Back to a normal key (a pair's partner too). */
+  async clearAdvancedKey(_keyId: string): Promise<void> { throw new FeatureNotImplemented("advanced_keys"); }
+
+  // ---- device settings (polling_rate, os_mode) ------------------------------
+  async getDeviceSettings(): Promise<DeviceSettings> { throw new FeatureNotImplemented("polling_rate"); }
+  /** A polling-rate change makes the keyboard re-enumerate on USB (WebHID: it disconnects
+   *  and comes back); `reconnects` tells the UI to expect that. */
+  async setDeviceSettings(_change: DeviceSettings): Promise<{ reconnects?: boolean } | void> {
+    throw new FeatureNotImplemented("polling_rate");
+  }
+}
+
+export type DriverClass = (new (definition: KeyboardDefinition) => Driver) & { id: string; label: string };

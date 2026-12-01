@@ -1,0 +1,188 @@
+<script lang="ts">
+  import Card from "../components/Card.svelte";
+  import FeatureGate from "../components/FeatureGate.svelte";
+  import KeyPicker from "../components/KeyPicker.svelte";
+  import Slider from "../components/Slider.svelte";
+  import { app } from "../lib/state.svelte";
+  import type { AdvancedKey, AdvancedKeyType } from "../lib/types";
+
+  type Editable = Exclude<AdvancedKeyType, "macro" | "unknown">;
+  const TYPES: { type: Editable; name: string; desc: string; pair?: boolean }[] = [
+    { type: "mod_tap", name: "Mod-tap", desc: "Tap for one action, hold for another." },
+    { type: "toggle", name: "Toggle", desc: "Tap to latch an action on, tap again to release it." },
+    { type: "release", name: "Release trigger", desc: "Fire an action when the key is released." },
+    { type: "dks", name: "Dynamic keystroke", desc: "Up to 4 actions on press, bottom-out and release stages." },
+    { type: "multi_point", name: "Multi-point", desc: "Different actions at up to 3 press depths." },
+    { type: "socd", name: "SOCD", desc: "Two keys that cancel each other (e.g. A / D strafing).", pair: true },
+    { type: "depth_duel", name: "Depth duel", desc: "Two keys face off: whichever is pressed deeper wins.", pair: true },
+  ];
+  const nameOf = (t: string) => TYPES.find((x) => x.type === t)?.name ?? t;
+  const SOCD_MODES = ["Last pressed wins", "First key wins", "Second key wins", "Neutral (both cancel)"];
+  // Dynamic-keystroke timeline: 4 press/release points and the spans between them (bit masks as the keyboard stores them).
+  const STAGES = [["Press", 0x01], ["…", 0x02], ["Bottom out", 0x04], ["Held", 0x18], ["Leave bottom", 0x20], ["…", 0x40], ["Release", 0x80]] as const;
+
+  const t = $derived(app.def!.travel);
+  const selected = $derived([...app.selection]);
+  let type = $state<Editable>("mod_tap");
+  const meta = $derived(TYPES.find((x) => x.type === type)!);
+
+  // form values
+  let tap = $state<number | null>(null), hold = $state<number | null>(null), holdMs = $state(200);
+  let code = $state<number | null>(null);
+  let codes = $state<(number | null)[]>([null, null, null, null]);
+  let masks = $state([0x01, 0, 0, 0]);
+  let depth = $state(1.5);
+  let depths = $state([1.0, 2.0, 3.0]);
+  let socdMode = $state(0);
+
+  $effect(() => {
+    void app.revision;
+    if (app.driver?.has("advanced_keys")) load();
+  });
+  async function load() {
+    try { app.advanced = await app.driver!.getAdvancedKeys(); } catch { app.advanced = []; }
+  }
+
+  function describe(a: AdvancedKey): string {
+    const n = (c: number) => app.keycodeName(c);
+    switch (a.type) {
+      case "mod_tap": return `Tap ${n(a.tap)} · hold ${n(a.hold)} (${a.holdMs} ms)`;
+      case "toggle": return `Toggles ${n(a.code)}`;
+      case "release": return `On release: ${n(a.code)}`;
+      case "dks": return `${a.codes.filter(Boolean).map(n).join(", ")} · ${a.depth.toFixed(2)} mm`;
+      case "multi_point": return a.codes.map((c, i) => (c ? `${n(c)} @ ${a.depths[i].toFixed(2)} mm` : "")).filter(Boolean).join(", ");
+      case "socd": return `With ${app.keyName(a.other)} · ${SOCD_MODES[a.mode] ?? a.mode}`;
+      case "depth_duel": return `With ${app.keyName(a.other)}`;
+      default: return "Set up in another app";
+    }
+  }
+
+  function edit(a: AdvancedKey) {
+    app.selection.clear();
+    app.selection.add(a.key);
+    if (a.type === "macro" || a.type === "unknown") return;
+    type = a.type;
+    if (a.type === "mod_tap") { tap = a.tap; hold = a.hold; holdMs = a.holdMs; }
+    if (a.type === "toggle") { code = a.code; holdMs = a.holdMs; }
+    if (a.type === "release") code = a.code;
+    if (a.type === "dks") { codes = a.codes.map((c) => c || null); masks = [...a.masks]; depth = a.depth; }
+    if (a.type === "multi_point") { codes = [...a.codes.map((c) => c || null), null]; depths = [...a.depths]; }
+    if ("other" in a) { app.selection.add(a.other); if (a.type === "socd") socdMode = a.mode; }
+  }
+
+  const item = $derived.by((): AdvancedKey | null => {
+    const [key, other] = selected;
+    if (!key || (meta.pair && (!other || selected.length !== 2))) return null;
+    const c = (v: number | null) => v ?? 0;
+    switch (type) {
+      case "mod_tap": return tap && hold ? { type, key, tap, hold, holdMs } : null;
+      case "toggle": return code ? { type, key, code, holdMs } : null;
+      case "release": return code ? { type, key, code } : null;
+      case "dks": return codes.some(Boolean) ? { type, key, codes: codes.map(c), masks: [...masks], depth } : null;
+      case "multi_point": return codes.slice(0, 3).some(Boolean) ? { type, key, codes: codes.slice(0, 3).map(c), depths: [...depths] } : null;
+      case "socd": return { type, key, other, mode: socdMode };
+      case "depth_duel": return { type, key, other };
+    }
+  });
+
+  /** Undo puts back whatever the involved keys had (or clears them). */
+  function undoFor(keys: string[]) {
+    const prev = app.advanced.filter((a) => keys.includes(a.key) || ("other" in a && keys.includes(a.other)));
+    return async (d: import("../lib/drivers/base").Driver) => {
+      for (const k of keys) await d.clearAdvancedKey(k);
+      for (const a of prev) if (a.type !== "macro" && a.type !== "unknown") await d.setAdvancedKey(a);
+    };
+  }
+
+  async function save() {
+    const a = item;
+    if (!a) return;
+    const keys = "other" in a ? [a.key, a.other] : [a.key];
+    if (await app.apply(`${nameOf(a.type)} on ${app.keyName(a.key)}`, (d) => d.setAdvancedKey(a), { reload: false, undo: undoFor(keys) })) await load();
+  }
+
+  async function remove(a: AdvancedKey) {
+    if (await app.apply(`Removed ${nameOf(a.type)} from ${app.keyName(a.key)}`, (d) => d.clearAdvancedKey(a.key),
+      { reload: false, undo: undoFor("other" in a ? [a.key, a.other] : [a.key]) })) await load();
+  }
+</script>
+
+<div class="page">
+  <div class="grid two">
+    <FeatureGate feature="advanced_keys">
+      <Card title="New advanced key" desc={meta.pair ? "Select exactly two keys on the keyboard." : "Select a key on the keyboard."}>
+        <div class="choice-grid" role="radiogroup" aria-label="Type">
+          {#each TYPES as x}
+            <button class="choice" class:active={type === x.type} role="radio" aria-checked={type === x.type} title={x.desc}
+              onclick={() => (type = x.type)}>{x.name}</button>
+          {/each}
+        </div>
+        <p class="note">{meta.desc}</p>
+
+        {#if type === "mod_tap"}
+          <div class="fields">
+            <label class="field"><span>Tap</span><KeyPicker label="Tap action" value={tap} onpick={(c) => (tap = c)} /></label>
+            <label class="field"><span>Hold</span><KeyPicker label="Hold action" value={hold} onpick={(c) => (hold = c)} /></label>
+          </div>
+        {:else if type === "toggle" || type === "release"}
+          <label class="field"><span>Action</span><KeyPicker label="Action" value={code} onpick={(c) => (code = c)} /></label>
+        {:else if type === "dks"}
+          <div class="field"><span>Press depth</span>
+            <Slider min={t.min} max={t.max} step={t.step} value={depth} label="Press depth" onchange={(v) => (depth = v)} /></div>
+          <div class="stage-grid" role="group" aria-label="Actions per stage">
+            <span></span>{#each STAGES as [label]}<span class="head">{label}</span>{/each}
+            {#each codes as c, i}
+              <KeyPicker label="Action {i + 1}" value={c} onpick={(v) => (codes[i] = v)} />
+              {#each STAGES as [label, bit]}
+                <input type="checkbox" aria-label="Action {i + 1}: {label}" checked={(masks[i] & bit) === bit}
+                  onchange={(e) => (masks[i] = e.currentTarget.checked ? masks[i] | bit : masks[i] & ~bit)} />
+              {/each}
+            {/each}
+          </div>
+          <p class="note">Experimental: the stage layout follows the official app; the firmware's exact timing per stage isn't verified yet.</p>
+        {:else if type === "multi_point"}
+          {#each [0, 1, 2] as i}
+            <div class="fields">
+              <label class="field"><span>Action {i + 1}</span><KeyPicker label="Action {i + 1}" value={codes[i]} onpick={(v) => (codes[i] = v)} /></label>
+              <div class="field"><span>Depth</span>
+                <Slider min={t.min} max={t.max} step={t.step} value={depths[i]} label="Depth {i + 1}" onchange={(v) => (depths[i] = v)} /></div>
+            </div>
+          {/each}
+        {:else if type === "socd"}
+          <label class="field"><span>When both are pressed</span>
+            <select class="input" bind:value={socdMode}>{#each SOCD_MODES as m, i}<option value={i}>{m}</option>{/each}</select></label>
+        {/if}
+        {#if type === "mod_tap" || type === "toggle"}
+          <div class="field"><span>Hold time</span>
+            <Slider min={10} max={1000} step={10} value={holdMs} unit="ms" label="Hold time" onchange={(v) => (holdMs = v)} /></div>
+        {/if}
+
+        <div class="row between wrap gap">
+          <span class="muted small">{selected.length ? selected.map((id) => app.keyName(id)).join(" + ") : "No key selected"}</span>
+          <button class="btn primary" disabled={!item} onclick={save}>Save</button>
+        </div>
+      </Card>
+    </FeatureGate>
+
+    {#if app.driver?.has("advanced_keys")}
+      <Card title="On this profile" desc="Saving over a key replaces what it had.">
+        {#if app.advanced.length}
+          <ul class="list">
+            {#each app.advanced as a (a.key)}
+              <li class="list-item">
+                <div class="grow">
+                  <strong>{app.keyName(a.key)}{"other" in a ? ` + ${app.keyName(a.other)}` : ""} · {nameOf(a.type)}</strong>
+                  <span class="muted small">{describe(a)}</span>
+                </div>
+                {#if a.type !== "macro" && a.type !== "unknown"}<button class="btn small" onclick={() => edit(a)}>Edit</button>{/if}
+                <button class="btn small ghost" onclick={() => remove(a)}>Remove</button>
+              </li>
+            {/each}
+          </ul>
+        {:else}
+          <p class="muted">No advanced keys yet.</p>
+        {/if}
+      </Card>
+    {/if}
+  </div>
+</div>

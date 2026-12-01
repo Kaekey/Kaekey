@@ -1,0 +1,26 @@
+{
+  "name": "viber-ui",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "build:wasm": "asc wasm/aula-core-as/assembly/index.ts --outFile public/wasm/aula_core.wasm --optimize --runtime stub --use abort= --noAssert",
+    "predev": "npm run build:wasm",
+    "dev": "vite",
+    "prebuild": "npm run build:wasm",
+    "build": "vite build",
+    "preview": "vite preview",
+    "check": "svelte-check --tsconfig ./tsconfig.json",
+    "test:core": "npm run build:wasm && node wasm/test-core.ts",
+    "test:hw": "npm run build:wasm && node wasm/test-driver-hw.ts"
+  },
+  "devDependencies": {
+    "@sveltejs/vite-plugin-svelte": "7.3.2",
+    "@tsconfig/svelte": "5.0.9",
+    "assemblyscript": "0.28.21",
+    "svelte": "5.59.2",
+    "svelte-check": "4.7.9",
+    "typescript": "6.0.3",
+    "vite": "8.4.0"
+  }
+}

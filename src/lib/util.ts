@@ -1,0 +1,21 @@
+import type { Rgb } from "./types";
+
+export const fmt = (v: number | null | undefined) => (v == null || Number.isNaN(v) ? "–" : v.toFixed(2));
+export const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
+
+export function hexToRgb(hex: string): Rgb {
+  return [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)) as Rgb;
+}
+
+export function hslToRgb(hue: number, s: number, l: number): Rgb {
+  const k = (n: number) => (n + hue / 30) % 12;
+  const a = s * Math.min(l, 1 - l);
+  const f = (n: number) => l - a * Math.max(-1, Math.min(k(n) - 3, Math.min(9 - k(n), 1)));
+  return [f(0), f(8), f(4)].map((v) => Math.round(v * 255)) as Rgb;
+}
+
+/** Black or white text, whichever reads better on the given colour. */
+export function inkFor([r, g, b]: Rgb): string {
+  const lin = (v: number) => (v / 255) ** 2.2;
+  return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b) > 0.18 ? "#111" : "#fff";
+}

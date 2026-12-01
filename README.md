@@ -1,0 +1,145 @@
+<p align="center"><img src="assets/logo.svg" width="96" height="96" alt="Viber logo"></p>
+
+<h1 align="center">Viber</h1>
+
+<p align="center">A web configurator for analog (Hall-effect) keyboards. No install, no account: open it in your browser and plug in your keyboard.</p>
+
+Viber is built with **Svelte 5 + TypeScript + Vite**. It runs entirely in the browser and talks to
+keyboards over **WebHID** (Chrome, Edge and other Chromium browsers, over HTTPS or localhost). The
+keyboard protocol lives in a small **WebAssembly** core.
+
+## Supported keyboards
+
+| Keyboard | Status |
+|---|---|
+| AULA WIN 68 HE MAX | Full support |
+
+More can be added with a JSON definition and a driver (see below). **Demo devices** let you try
+every page without hardware.
+
+## Features
+
+- **Per-key performance:** actuation point and rapid trigger, with a live key-travel view.
+- **Lighting:** saved effect, brightness, speed, direction, sleep timer and colour slots; live
+  painting; saving painted keys as per-key colours.
+- **Profiles:** switch and rename the onboard profiles.
+- **Remapping:** 4 layers (base + Fn1–3) with a searchable key picker; Win/Mac mode and Win-lock.
+- **Advanced keys:** mod-tap, toggle, release trigger, dynamic keystroke (experimental),
+  multi-point, SOCD and depth duel (of two keys, the deeper-pressed one wins).
+- **Device:** polling rate (125 Hz–8 kHz). The keyboard reconnects over USB and Viber follows it.
+- **Undo / redo** for every change (Ctrl+Z / Ctrl+Shift+Z).
+- **Key tester** with live analog travel.
+
+Everything is saved on the keyboard itself, so it keeps working without Viber.
+
+## Run it
+
+```bash
+npm install
+npm run dev        # http://127.0.0.1:5173 with hot reload
+npm run check      # type-check (svelte-check)
+npm run build      # static site in dist/
+npm run preview    # serve the build at http://127.0.0.1:4173
+
+npm run test:core  # protocol core vs golden vectors (any .wasm: npm run test:core -- x.wasm)
+npm run test:hw    # real driver + core against a plugged-in keyboard (Linux hidraw)
+```
+
+`dev`, `build` and the tests compile the AssemblyScript core first (`npm run build:wasm`).
+`dist/` is plain static files with relative paths, so it can go on any static host. WebHID needs
+HTTPS or `localhost`.
+
+Open **Devices → AULA (WebHID)** and pick your keyboard. After the first time it appears under
+**Paired keyboards** and reconnects automatically on reload.
+
+On Linux, Chromium needs read/write access to the keyboard's `/dev/hidraw*` node (usually a udev
+`uaccess` rule; it already works if the vendor's web driver works).
+
+## Architecture
+
+```
+UI (Svelte)  →  Driver interface (base.ts)  →  AulaDriver (aula.ts)
+                                                 ├─ protocol core: public/wasm/aula_core.wasm (ABI: wasm/ABI.md)
+                                                 └─ ReportTransport: WebHID (browser) · hidraw (tests)
+```
+
+- **Protocol core (WebAssembly):** builds and parses the keyboard's reports, plus rules such as
+  keeping the advanced-key type when switching modes. It is sans-I/O with zero imports, and its
+  ABI is plain `i32`s and fixed buffers, so another language can replace it file-for-file.
+- **Transport:** moves 64-byte reports. WebHID in the app; Linux hidraw for Node tests.
+- **Driver:** turns UI actions into core requests and transport exchanges. It knows no bytes and
+  no WebHID.
+
+The **Local server (Python)** device option talks to an optional local backend instead of WebHID.
+It's used to prototype new protocol features before they're ported to the core; the app doesn't
+need it.
+
+### Replacing the core (e.g. with Rust)
+
+1. Implement the exports in `wasm/ABI.md` as `#[no_mangle] extern "C"` functions with
+   `static mut` buffers (no wasm-bindgen), and build for `wasm32-unknown-unknown`.
+2. `npm run test:core -- path/to/core.wasm` must pass (golden vectors checked against real
+   keyboard replies).
+3. Make `build:wasm` in `package.json` produce `public/wasm/aula_core.wasm` from the new
+   implementation. Nothing else changes.
+
+## Layout
+
+```
+public/keyboards/        one JSON per keyboard + index.json listing them
+public/keycodes/         keycode catalogues for the remap picker
+src/App.svelte           shell: rail, sidebar, top bar, keyboard, page, polling
+src/pages/index.ts       page registry: nav, keyboard mode, live polling, key overlays
+src/pages/*.svelte       one component per page
+src/components/          keyboard view, cards, sliders, pickers, dialogs, ...
+src/lib/types.ts         keyboard definition + settings types
+src/lib/drivers/         driver interface (base.ts), demo, AULA driver, WebHID glue, registry
+src/lib/core/            typed wrapper around the wasm protocol core (only place that knows the ABI)
+src/lib/transport/       ReportTransport interface + WebHID implementation
+src/lib/state.svelte.ts  app state (runes) and actions (connect, apply, undo, ...)
+src/app.css              global styles and theme tokens (dark / light)
+wasm/ABI.md              protocol core ABI (the contract for any implementation)
+wasm/aula-core-as/       AssemblyScript implementation of the core
+wasm/fixtures/           golden vectors; wasm/test-core.ts, wasm/test-driver-hw.ts
+```
+
+`src/lib/{core,transport,drivers}` and `src/lib/types.ts` never import Svelte and use explicit
+`.ts` import paths, so Node runs them directly (that's how `test:hw` works).
+
+## Add a keyboard
+
+1. Create `public/keyboards/<id>.json` (the shape is `KeyboardDefinition` in `src/lib/types.ts`):
+   ```json
+   {
+     "id": "vendor-model", "name": "Vendor Model", "vendor": "Vendor", "driver": "aula",
+     "usb": [{ "vid": 7330, "pid": 6401, "usagePage": 65440 }],
+     "travel": { "min": 0.1, "max": 3.4, "step": 0.01, "rtMin": 0.01, "rtMax": 3.4 },
+     "layout": [
+       [ { "id": "esc", "label": "Esc", "code": 41 }, { "id": "bksp", "label": "Backspace", "w": 2 } ]
+     ]
+   }
+   ```
+   - `layout` is a list of rows. `w` is the key width in key units (default 1), and `x` is an
+     optional gap before the key.
+   - `name` is an optional long name ("Left Shift") used in lists and tooltips.
+   - Other per-key fields (like `code`) are for the driver; the UI ignores them.
+2. Add the filename to `public/keyboards/index.json`.
+
+It shows up under **Demo devices** right away. Talking to the real hardware also needs a driver.
+
+## Add a driver
+
+Extend `Driver` in `src/lib/drivers/<name>.ts` and implement the methods for the features it
+supports. List those features in `capabilities`, then add it to `DRIVERS` in `registry.ts`. Pages
+enable a feature only when the connected driver lists it; the rest show as not available.
+
+## Add a page
+
+Create `src/pages/<Name>.svelte` and add an entry to `PAGES` in `src/pages/index.ts` (title, icon,
+sidebar group, keyboard mode, optional `live` telemetry and per-key `overlay`).
+
+## Disclaimer
+
+Viber is an independent project, not affiliated with or endorsed by AULA or any keyboard maker.
+Product names are used only to say which keyboards it works with. Changing keyboard settings is at
+your own risk; Viber never updates or flashes firmware.

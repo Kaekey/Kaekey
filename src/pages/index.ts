@@ -1,0 +1,78 @@
+// Page registry. Each page declares its navigation entry, how the keyboard view
+// behaves, whether live telemetry should run, and what to draw on each key.
+
+import type { Component } from "svelte";
+import type { IconName } from "../lib/icons";
+import type { OverlayFn } from "../lib/overlay";
+import { app } from "../lib/state.svelte";
+import { fmt } from "../lib/util";
+import Actuation from "./Actuation.svelte";
+import AdvancedKeys from "./AdvancedKeys.svelte";
+import Gamepad from "./Gamepad.svelte";
+import Help from "./Help.svelte";
+import KeyTester from "./KeyTester.svelte";
+import Lighting from "./Lighting.svelte";
+import Profiles from "./Profiles.svelte";
+import QuickSettings from "./QuickSettings.svelte";
+import RapidTrigger from "./RapidTrigger.svelte";
+import Remap from "./Remap.svelte";
+import Settings from "./Settings.svelte";
+
+export interface PageDef {
+  id: string;
+  title: string;
+  icon: IconName;
+  /** Sidebar group; pages without one are reached from the icon rail. */
+  group?: "Profile" | "Configure";
+  /** "select": keys can be selected · "view": read-only · "hidden": no keyboard. */
+  keyboard: "select" | "view" | "hidden";
+  /** Poll telemetry while open. */
+  live?: boolean;
+  overlay?: OverlayFn;
+  component: Component;
+}
+
+const travel = () => app.def?.travel.max ?? 1;
+const shortName = (n: string) => (n.length > 6 ? n.slice(0, 5) + "…" : n);
+const ADV_SHORT: Record<string, string> = {
+  mod_tap: "MT", toggle: "TGL", release: "REL", dks: "DKS", multi_point: "MPT", socd: "SOCD", depth_duel: "DUEL", macro: "MAC",
+};
+
+export const PAGES: PageDef[] = [
+  { id: "quick", title: "Quick settings", icon: "bolt", group: "Profile", keyboard: "select", component: QuickSettings,
+    overlay: (id) => { const s = app.settings?.[id]; return s ? { sub: fmt(s.actuation), dot: s.rt } : {}; } },
+  { id: "profiles", title: "Profiles", icon: "profiles", group: "Profile", keyboard: "hidden", component: Profiles },
+  { id: "actuation", title: "Actuation point", icon: "actuation", group: "Configure", keyboard: "select", live: true,
+    component: Actuation,
+    overlay: (id) => {
+      const s = app.settings?.[id];
+      return s ? { sub: fmt(s.actuation), fill: (app.telemetry[id] ?? 0) / travel() } : {};
+    } },
+  { id: "rapid", title: "Rapid trigger", icon: "rapid", group: "Configure", keyboard: "select", component: RapidTrigger,
+    overlay: (id) => {
+      const s = app.settings?.[id];
+      if (!s) return {};
+      const sub = !s.rt ? "" : s.rtPress === s.rtRelease ? fmt(s.rtPress) : `${fmt(s.rtPress)}/${fmt(s.rtRelease)}`;
+      return { sub, dot: s.rt };
+    } },
+  { id: "lighting", title: "Lighting", icon: "light", group: "Configure", keyboard: "select", component: Lighting,
+    overlay: (id) => { const c = app.liveColors[id]; return c ? { bg: c } : {}; } },
+  { id: "remap", title: "Remap", icon: "remap", group: "Configure", keyboard: "select", component: Remap,
+    overlay: (id) => {
+      const code = app.remap.map?.[id];
+      if (code == null || code === app.defaultKeycode(id, app.remap.layer)) return {};
+      return { sub: shortName(app.keycodeName(code)), dot: true };
+    } },
+  { id: "advanced", title: "Advanced keys", icon: "advanced", group: "Configure", keyboard: "select", component: AdvancedKeys,
+    overlay: (id) => {
+      const a = app.advanced.find((x) => x.key === id || ("other" in x && x.other === id));
+      return a ? { sub: ADV_SHORT[a.type] ?? "ADV", dot: true } : {};
+    } },
+  { id: "tester", title: "Key tester", icon: "tester", group: "Configure", keyboard: "view", live: true, component: KeyTester,
+    overlay: (id) => { const v = app.telemetry[id] ?? 0; return { fill: v / travel(), sub: v > 0.005 ? fmt(v) : "" }; } },
+  { id: "gamepad", title: "Gamepad", icon: "gamepad", group: "Configure", keyboard: "view", component: Gamepad },
+  { id: "settings", title: "Settings", icon: "settings", keyboard: "hidden", component: Settings },
+  { id: "help", title: "Help", icon: "help", keyboard: "hidden", component: Help },
+];
+
+export const NAV_GROUPS = ["Profile", "Configure"] as const;

@@ -1,0 +1,843 @@
+{
+"source": "AULA web driver keycode table (Keyboard_Text), names cleaned up; 0xF344 per firmware report",
+"transparent": 1,
+"keycodes": [
+{
+"code": 0,
+"name": "None (disabled)",
+"group": "Basic"
+},
+{
+"code": 4,
+"name": "A",
+"group": "Letters"
+},
+{
+"code": 5,
+"name": "B",
+"group": "Letters"
+},
+{
+"code": 6,
+"name": "C",
+"group": "Letters"
+},
+{
+"code": 7,
+"name": "D",
+"group": "Letters"
+},
+{
+"code": 8,
+"name": "E",
+"group": "Letters"
+},
+{
+"code": 9,
+"name": "F",
+"group": "Letters"
+},
+{
+"code": 10,
+"name": "G",
+"group": "Letters"
+},
+{
+"code": 11,
+"name": "H",
+"group": "Letters"
+},
+{
+"code": 12,
+"name": "I",
+"group": "Letters"
+},
+{
+"code": 13,
+"name": "J",
+"group": "Letters"
+},
+{
+"code": 14,
+"name": "K",
+"group": "Letters"
+},
+{
+"code": 15,
+"name": "L",
+"group": "Letters"
+},
+{
+"code": 16,
+"name": "M",
+"group": "Letters"
+},
+{
+"code": 17,
+"name": "N",
+"group": "Letters"
+},
+{
+"code": 18,
+"name": "O",
+"group": "Letters"
+},
+{
+"code": 19,
+"name": "P",
+"group": "Letters"
+},
+{
+"code": 20,
+"name": "Q",
+"group": "Letters"
+},
+{
+"code": 21,
+"name": "R",
+"group": "Letters"
+},
+{
+"code": 22,
+"name": "S",
+"group": "Letters"
+},
+{
+"code": 23,
+"name": "T",
+"group": "Letters"
+},
+{
+"code": 24,
+"name": "U",
+"group": "Letters"
+},
+{
+"code": 25,
+"name": "V",
+"group": "Letters"
+},
+{
+"code": 26,
+"name": "W",
+"group": "Letters"
+},
+{
+"code": 27,
+"name": "X",
+"group": "Letters"
+},
+{
+"code": 28,
+"name": "Y",
+"group": "Letters"
+},
+{
+"code": 29,
+"name": "Z",
+"group": "Letters"
+},
+{
+"code": 30,
+"name": "1",
+"group": "Numbers"
+},
+{
+"code": 31,
+"name": "2",
+"group": "Numbers"
+},
+{
+"code": 32,
+"name": "3",
+"group": "Numbers"
+},
+{
+"code": 33,
+"name": "4",
+"group": "Numbers"
+},
+{
+"code": 34,
+"name": "5",
+"group": "Numbers"
+},
+{
+"code": 35,
+"name": "6",
+"group": "Numbers"
+},
+{
+"code": 36,
+"name": "7",
+"group": "Numbers"
+},
+{
+"code": 37,
+"name": "8",
+"group": "Numbers"
+},
+{
+"code": 38,
+"name": "9",
+"group": "Numbers"
+},
+{
+"code": 39,
+"name": "0",
+"group": "Numbers"
+},
+{
+"code": 40,
+"name": "Enter",
+"group": "Basic"
+},
+{
+"code": 41,
+"name": "Esc",
+"group": "Basic"
+},
+{
+"code": 42,
+"name": "Backspace",
+"group": "Basic"
+},
+{
+"code": 43,
+"name": "Tab",
+"group": "Basic"
+},
+{
+"code": 44,
+"name": "Space",
+"group": "Basic"
+},
+{
+"code": 45,
+"name": "-",
+"group": "Basic"
+},
+{
+"code": 46,
+"name": "=",
+"group": "Basic"
+},
+{
+"code": 47,
+"name": "[",
+"group": "Basic"
+},
+{
+"code": 48,
+"name": "]",
+"group": "Basic"
+},
+{
+"code": 49,
+"name": "\\",
+"group": "Basic"
+},
+{
+"code": 50,
+"name": "Non-US #",
+"group": "Basic"
+},
+{
+"code": 51,
+"name": ";",
+"group": "Basic"
+},
+{
+"code": 52,
+"name": "'",
+"group": "Basic"
+},
+{
+"code": 53,
+"name": "`",
+"group": "Basic"
+},
+{
+"code": 54,
+"name": ",",
+"group": "Basic"
+},
+{
+"code": 55,
+"name": ".",
+"group": "Basic"
+},
+{
+"code": 56,
+"name": "/",
+"group": "Basic"
+},
+{
+"code": 57,
+"name": "Caps Lock",
+"group": "Basic"
+},
+{
+"code": 100,
+"name": "Non-US \\",
+"group": "Basic"
+},
+{
+"code": 101,
+"name": "Menu",
+"group": "Basic"
+},
+{
+"code": 58,
+"name": "F1",
+"group": "Function"
+},
+{
+"code": 59,
+"name": "F2",
+"group": "Function"
+},
+{
+"code": 60,
+"name": "F3",
+"group": "Function"
+},
+{
+"code": 61,
+"name": "F4",
+"group": "Function"
+},
+{
+"code": 62,
+"name": "F5",
+"group": "Function"
+},
+{
+"code": 63,
+"name": "F6",
+"group": "Function"
+},
+{
+"code": 64,
+"name": "F7",
+"group": "Function"
+},
+{
+"code": 65,
+"name": "F8",
+"group": "Function"
+},
+{
+"code": 66,
+"name": "F9",
+"group": "Function"
+},
+{
+"code": 67,
+"name": "F10",
+"group": "Function"
+},
+{
+"code": 68,
+"name": "F11",
+"group": "Function"
+},
+{
+"code": 69,
+"name": "F12",
+"group": "Function"
+},
+{
+"code": 104,
+"name": "F13",
+"group": "Function"
+},
+{
+"code": 105,
+"name": "F14",
+"group": "Function"
+},
+{
+"code": 106,
+"name": "F15",
+"group": "Function"
+},
+{
+"code": 107,
+"name": "F16",
+"group": "Function"
+},
+{
+"code": 108,
+"name": "F17",
+"group": "Function"
+},
+{
+"code": 109,
+"name": "F18",
+"group": "Function"
+},
+{
+"code": 110,
+"name": "F19",
+"group": "Function"
+},
+{
+"code": 111,
+"name": "F20",
+"group": "Function"
+},
+{
+"code": 112,
+"name": "F21",
+"group": "Function"
+},
+{
+"code": 113,
+"name": "F22",
+"group": "Function"
+},
+{
+"code": 114,
+"name": "F23",
+"group": "Function"
+},
+{
+"code": 115,
+"name": "F24",
+"group": "Function"
+},
+{
+"code": 70,
+"name": "Print Screen",
+"group": "Navigation"
+},
+{
+"code": 71,
+"name": "Scroll Lock",
+"group": "Navigation"
+},
+{
+"code": 72,
+"name": "Pause",
+"group": "Navigation"
+},
+{
+"code": 73,
+"name": "Insert",
+"group": "Navigation"
+},
+{
+"code": 74,
+"name": "Home",
+"group": "Navigation"
+},
+{
+"code": 75,
+"name": "Page Up",
+"group": "Navigation"
+},
+{
+"code": 76,
+"name": "Delete",
+"group": "Navigation"
+},
+{
+"code": 77,
+"name": "End",
+"group": "Navigation"
+},
+{
+"code": 78,
+"name": "Page Down",
+"group": "Navigation"
+},
+{
+"code": 79,
+"name": "Right",
+"group": "Navigation"
+},
+{
+"code": 80,
+"name": "Left",
+"group": "Navigation"
+},
+{
+"code": 81,
+"name": "Down",
+"group": "Navigation"
+},
+{
+"code": 82,
+"name": "Up",
+"group": "Navigation"
+},
+{
+"code": 83,
+"name": "Num Lock",
+"group": "Numpad"
+},
+{
+"code": 84,
+"name": "Num /",
+"group": "Numpad"
+},
+{
+"code": 85,
+"name": "Num *",
+"group": "Numpad"
+},
+{
+"code": 86,
+"name": "Num -",
+"group": "Numpad"
+},
+{
+"code": 87,
+"name": "Num +",
+"group": "Numpad"
+},
+{
+"code": 88,
+"name": "Num Enter",
+"group": "Numpad"
+},
+{
+"code": 89,
+"name": "Num 1",
+"group": "Numpad"
+},
+{
+"code": 90,
+"name": "Num 2",
+"group": "Numpad"
+},
+{
+"code": 91,
+"name": "Num 3",
+"group": "Numpad"
+},
+{
+"code": 92,
+"name": "Num 4",
+"group": "Numpad"
+},
+{
+"code": 93,
+"name": "Num 5",
+"group": "Numpad"
+},
+{
+"code": 94,
+"name": "Num 6",
+"group": "Numpad"
+},
+{
+"code": 95,
+"name": "Num 7",
+"group": "Numpad"
+},
+{
+"code": 96,
+"name": "Num 8",
+"group": "Numpad"
+},
+{
+"code": 97,
+"name": "Num 9",
+"group": "Numpad"
+},
+{
+"code": 98,
+"name": "Num 0",
+"group": "Numpad"
+},
+{
+"code": 99,
+"name": "Num .",
+"group": "Numpad"
+},
+{
+"code": 103,
+"name": "Num =",
+"group": "Numpad"
+},
+{
+"code": 224,
+"name": "Left Ctrl",
+"group": "Modifiers"
+},
+{
+"code": 225,
+"name": "Left Shift",
+"group": "Modifiers"
+},
+{
+"code": 226,
+"name": "Left Alt",
+"group": "Modifiers"
+},
+{
+"code": 227,
+"name": "Left Win / Cmd",
+"group": "Modifiers"
+},
+{
+"code": 228,
+"name": "Right Ctrl",
+"group": "Modifiers"
+},
+{
+"code": 229,
+"name": "Right Shift",
+"group": "Modifiers"
+},
+{
+"code": 230,
+"name": "Right Alt",
+"group": "Modifiers"
+},
+{
+"code": 231,
+"name": "Right Win / Cmd",
+"group": "Modifiers"
+},
+{
+"code": 4301,
+"name": "Play / Pause",
+"group": "Media"
+},
+{
+"code": 4277,
+"name": "Next track",
+"group": "Media"
+},
+{
+"code": 4278,
+"name": "Previous track",
+"group": "Media"
+},
+{
+"code": 4279,
+"name": "Stop",
+"group": "Media"
+},
+{
+"code": 4322,
+"name": "Mute",
+"group": "Media"
+},
+{
+"code": 4329,
+"name": "Volume up",
+"group": "Media"
+},
+{
+"code": 4330,
+"name": "Volume down",
+"group": "Media"
+},
+{
+"code": 4207,
+"name": "Screen brightness up",
+"group": "Media"
+},
+{
+"code": 4208,
+"name": "Screen brightness down",
+"group": "Media"
+},
+{
+"code": 4483,
+"name": "Media player",
+"group": "Media"
+},
+{
+"code": 4490,
+"name": "Email",
+"group": "Media"
+},
+{
+"code": 4498,
+"name": "Calculator",
+"group": "Media"
+},
+{
+"code": 4500,
+"name": "File browser",
+"group": "Media"
+},
+{
+"code": 4643,
+"name": "Browser",
+"group": "Media"
+},
+{
+"code": 4767,
+"name": "Show desktop",
+"group": "Media"
+},
+{
+"code": 29441,
+"name": "Left click",
+"group": "Mouse"
+},
+{
+"code": 29442,
+"name": "Right click",
+"group": "Mouse"
+},
+{
+"code": 29443,
+"name": "Middle click",
+"group": "Mouse"
+},
+{
+"code": 29444,
+"name": "Mouse left",
+"group": "Mouse"
+},
+{
+"code": 29445,
+"name": "Mouse right",
+"group": "Mouse"
+},
+{
+"code": 29446,
+"name": "Mouse down",
+"group": "Mouse"
+},
+{
+"code": 29447,
+"name": "Mouse up",
+"group": "Mouse"
+},
+{
+"code": 29448,
+"name": "Scroll up",
+"group": "Mouse"
+},
+{
+"code": 29449,
+"name": "Scroll down",
+"group": "Mouse"
+},
+{
+"code": 1,
+"name": "Fn / transparent",
+"group": "Layers"
+},
+{
+"code": 61441,
+"name": "Fn1 layer",
+"group": "Layers"
+},
+{
+"code": 61442,
+"name": "Fn2 layer",
+"group": "Layers"
+},
+{
+"code": 61443,
+"name": "Fn3 layer",
+"group": "Layers"
+},
+{
+"code": 61704,
+"name": "Profile 1",
+"group": "Keyboard"
+},
+{
+"code": 61705,
+"name": "Profile 2",
+"group": "Keyboard"
+},
+{
+"code": 61706,
+"name": "Profile 3",
+"group": "Keyboard"
+},
+{
+"code": 61708,
+"name": "Profile 4",
+"group": "Keyboard"
+},
+{
+"code": 61707,
+"name": "Swap WASD / arrows",
+"group": "Keyboard"
+},
+{
+"code": 61697,
+"name": "Windows mode (hold 3 s)",
+"group": "Keyboard"
+},
+{
+"code": 61698,
+"name": "macOS mode (hold 3 s)",
+"group": "Keyboard"
+},
+{
+"code": 62217,
+"name": "Lock Win key",
+"group": "Keyboard"
+},
+{
+"code": 61699,
+"name": "Calibrate",
+"group": "Keyboard",
+"warn": "Starts travel calibration"
+},
+{
+"code": 61696,
+"name": "Factory reset (hold 3 s)",
+"group": "Keyboard",
+"warn": "Holding it for 3 s erases every setting on the keyboard"
+},
+{
+"code": 62224,
+"name": "Next lighting effect",
+"group": "Lighting"
+},
+{
+"code": 62255,
+"name": "Previous lighting effect",
+"group": "Lighting"
+},
+{
+"code": 62225,
+"name": "Lighting direction",
+"group": "Lighting"
+},
+{
+"code": 62226,
+"name": "Brightness +",
+"group": "Lighting"
+},
+{
+"code": 62227,
+"name": "Brightness -",
+"group": "Lighting"
+},
+{
+"code": 62228,
+"name": "Effect speed +",
+"group": "Lighting"
+},
+{
+"code": 62229,
+"name": "Effect speed -",
+"group": "Lighting"
+},
+{
+"code": 62231,
+"name": "Lighting on / off",
+"group": "Lighting"
+},
+{
+"code": 62276,
+"name": "Next lighting colour",
+"group": "Lighting"
+}
+]
+}

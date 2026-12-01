@@ -1,0 +1,151 @@
+<script lang="ts">
+  import DeviceDialog from "./components/DeviceDialog.svelte";
+  import EmptyState from "./components/EmptyState.svelte";
+  import Icon from "./components/Icon.svelte";
+  import Keyboard from "./components/Keyboard.svelte";
+  import Toasts from "./components/Toasts.svelte";
+  import { DRIVERS } from "./lib/drivers/registry";
+  import { route } from "./lib/router.svelte";
+  import { app } from "./lib/state.svelte";
+  import { toast } from "./lib/toasts.svelte";
+  import { NAV_GROUPS, PAGES } from "./pages";
+
+  const page = $derived(PAGES.find((p) => p.id === route.id) ?? PAGES[0]);
+  const showKeyboard = $derived(app.connected && page.keyboard !== "hidden");
+  const rail = $derived(page.id === "settings" || page.id === "help" ? page.id : "keyboard");
+
+  // Boot: definitions, then the last demo device (if any).
+  $effect(() => { app.loadDefinitions().then(() => app.restoreLastDevice(DRIVERS)); });
+
+  // Theme on <html>.
+  $effect(() => {
+    if (app.theme === "system") delete document.documentElement.dataset.theme;
+    else document.documentElement.dataset.theme = app.theme;
+  });
+
+  // Selection only makes sense on "select" pages.
+  $effect(() => { if (page.keyboard !== "select") app.selection.clear(); });
+
+  // Live telemetry while a live page is open (~30 updates per second).
+  $effect(() => {
+    const driver = app.driver;
+    if (!driver || !page.live || !driver.has("telemetry")) return;
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const tick = async () => {
+      if (stopped) return;
+      timer = setTimeout(tick, 33);
+      try {
+        app.telemetry = await driver.telemetry();
+      } catch (e) {
+        stopped = true;
+        toast(`Live data stopped: ${(e as Error).message}`, "error");
+      }
+    };
+    tick();
+    return () => { stopped = true; clearTimeout(timer); };
+  });
+
+  function shortcuts(e: KeyboardEvent) {
+    if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+    const t = e.target as HTMLElement;
+    if (t.closest("input, textarea, select, [contenteditable]")) return; // keep native text undo
+    const k = e.key.toLowerCase();
+    if (k === "z" && !e.shiftKey) { e.preventDefault(); app.undo(); }
+    else if ((k === "z" && e.shiftKey) || k === "y") { e.preventDefault(); app.redo(); }
+  }
+</script>
+
+<svelte:window onkeydown={shortcuts} />
+
+<div class="app" class:nav-collapsed={app.navCollapsed}>
+  <nav class="rail" aria-label="Main">
+    <div class="logo" aria-label="Viber"><span>V</span></div>
+    <a class="rail-btn" class:active={rail === "keyboard"} href="#/quick"><Icon name="keyboard" /><span>Keyboard</span></a>
+    <a class="rail-btn" class:active={rail === "settings"} href="#/settings"><Icon name="settings" /><span>Settings</span></a>
+    <div class="rail-spacer"></div>
+    <a class="rail-btn" class:active={rail === "help"} href="#/help"><Icon name="help" /><span>Help</span></a>
+  </nav>
+
+  <aside class="sidebar" aria-label="Keyboard configuration">
+    <div class="sidebar-head">
+      <span class="sidebar-title">Configuration</span>
+      <button class="icon-btn collapse" aria-label={app.navCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+        onclick={() => app.toggleNav()}><Icon name="sidebar" /></button>
+    </div>
+    <button class="device-card" class:connected={app.connected} aria-haspopup="dialog"
+      onclick={() => (app.deviceDialogOpen = true)}>
+      <span class="device-thumb" aria-hidden="true"><span></span><span></span><span></span></span>
+      <span class="device-text">
+        <small class="muted">{app.connected ? app.driverEntry?.label : "Choose a device"}</small>
+        <strong>{app.def?.name ?? "No keyboard"}</strong>
+      </span>
+      <span class="chev" aria-hidden="true"><Icon name="chevron" /></span>
+    </button>
+    <div class="nav">
+      {#each NAV_GROUPS as group}
+        <div class="nav-group">
+          <p class="nav-title">{group}</p>
+          {#each PAGES.filter((p) => p.group === group) as p (p.id)}
+            <a href="#/{p.id}" class="nav-item" class:active={page.id === p.id}><Icon name={p.icon} /><span>{p.title}</span></a>
+          {/each}
+        </div>
+      {/each}
+    </div>
+    <p class="sidebar-foot muted">Viber · prototype</p>
+  </aside>
+
+  <main class="main">
+    <header class="topbar">
+      {#if app.profiles}
+        <label class="profile">
+          <span class="profile-dot" aria-hidden="true"></span>
+          <select aria-label="Active profile" value={app.profiles.active}
+            onchange={(e) => app.switchProfile(+e.currentTarget.value)}>
+            {#each app.profiles.names as _, i}<option value={i}>{app.profileName(i)}</option>{/each}
+          </select>
+        </label>
+      {:else}
+        <span class="profile muted"><span class="profile-dot" aria-hidden="true"></span>{app.connected ? "Single profile" : "—"}</span>
+      {/if}
+      <div class="topbar-actions">
+        <button class="icon-btn" aria-label="Undo" disabled={!app.past.length} onclick={() => app.undo()}
+          title={app.past.length ? `Undo: ${app.past.at(-1)!.label} (Ctrl+Z)` : "Nothing to undo"}><Icon name="undo" /></button>
+        <button class="icon-btn" aria-label="Redo" disabled={!app.future.length} onclick={() => app.redo()}
+          title={app.future.length ? `Redo: ${app.future.at(-1)!.label} (Ctrl+Shift+Z)` : "Nothing to redo"}><Icon name="redo" /></button>
+        {#if app.connected}<button class="btn ghost" onclick={() => app.disconnect()}>Disconnect</button>{/if}
+      </div>
+    </header>
+
+    {#if showKeyboard && app.def}
+      <section class="kb-area" aria-label="Keyboard">
+        <Keyboard def={app.def} overlay={page.overlay} mode={page.keyboard === "select" ? "select" : "view"} />
+      </section>
+    {/if}
+
+    <div class="page-head">
+      <h2>{page.title}</h2>
+      {#if showKeyboard && page.keyboard === "select"}
+        <div class="row gap">
+          {#if app.selection.size}<span class="muted small">{app.selection.size} selected</span>{/if}
+          <button class="btn small" onclick={() => app.selectAll()}>Select all</button>
+          <button class="btn small ghost" disabled={!app.selection.size} onclick={() => app.selection.clear()}>Clear</button>
+        </div>
+      {/if}
+    </div>
+
+    {#if app.defsError}
+      <EmptyState icon="info" title="Couldn't load keyboard definitions" text={app.defsError} />
+    {:else if !app.connected && page.keyboard !== "hidden"}
+      <EmptyState icon="keyboard" title="No keyboard connected"
+        text="Connect your keyboard (Chrome, Edge or another Chromium browser), or pick a demo device to explore.">
+        <button class="btn primary" onclick={() => (app.deviceDialogOpen = true)}>Choose a device</button>
+      </EmptyState>
+    {:else}
+      {#key page.id}<page.component />{/key}
+    {/if}
+  </main>
+</div>
+
+<DeviceDialog />
+<Toasts />

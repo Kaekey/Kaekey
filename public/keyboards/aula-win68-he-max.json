@@ -1,0 +1,400 @@
+{
+ "id": "aula-win68-he-max",
+ "name": "AULA WIN 68 HE MAX",
+ "vendor": "AULA",
+ "driver": "aula",
+ "usb": [
+  {
+   "vid": 7330,
+   "pid": 6401,
+   "usagePage": 65440
+  }
+ ],
+ "travel": {
+  "min": 0.1,
+  "max": 3.4,
+  "step": 0.01,
+  "rtMin": 0.01,
+  "rtMax": 3.4
+ },
+ "layout": [
+  [
+   {
+    "id": "esc",
+    "label": "Esc",
+    "code": 41
+   },
+   {
+    "id": "1",
+    "label": "1",
+    "code": 30
+   },
+   {
+    "id": "2",
+    "label": "2",
+    "code": 31
+   },
+   {
+    "id": "3",
+    "label": "3",
+    "code": 32
+   },
+   {
+    "id": "4",
+    "label": "4",
+    "code": 33
+   },
+   {
+    "id": "5",
+    "label": "5",
+    "code": 34
+   },
+   {
+    "id": "6",
+    "label": "6",
+    "code": 35
+   },
+   {
+    "id": "7",
+    "label": "7",
+    "code": 36
+   },
+   {
+    "id": "8",
+    "label": "8",
+    "code": 37
+   },
+   {
+    "id": "9",
+    "label": "9",
+    "code": 38
+   },
+   {
+    "id": "0",
+    "label": "0",
+    "code": 39
+   },
+   {
+    "id": "minus",
+    "label": "-",
+    "code": 45
+   },
+   {
+    "id": "equal",
+    "label": "=",
+    "code": 46
+   },
+   {
+    "id": "bksp",
+    "label": "Backspace",
+    "code": 42,
+    "w": 2,
+    "name": "Backspace"
+   },
+   {
+    "id": "ins",
+    "label": "Ins",
+    "code": 73,
+    "name": "Insert"
+   }
+  ],
+  [
+   {
+    "id": "tab",
+    "label": "Tab",
+    "code": 43,
+    "w": 1.5
+   },
+   {
+    "id": "q",
+    "label": "Q",
+    "code": 20
+   },
+   {
+    "id": "w",
+    "label": "W",
+    "code": 26
+   },
+   {
+    "id": "e",
+    "label": "E",
+    "code": 8
+   },
+   {
+    "id": "r",
+    "label": "R",
+    "code": 21
+   },
+   {
+    "id": "t",
+    "label": "T",
+    "code": 23
+   },
+   {
+    "id": "y",
+    "label": "Y",
+    "code": 28
+   },
+   {
+    "id": "u",
+    "label": "U",
+    "code": 24
+   },
+   {
+    "id": "i",
+    "label": "I",
+    "code": 12
+   },
+   {
+    "id": "o",
+    "label": "O",
+    "code": 18
+   },
+   {
+    "id": "p",
+    "label": "P",
+    "code": 19
+   },
+   {
+    "id": "lbracket",
+    "label": "[",
+    "code": 47
+   },
+   {
+    "id": "rbracket",
+    "label": "]",
+    "code": 48
+   },
+   {
+    "id": "backslash",
+    "label": "\\",
+    "code": 49,
+    "w": 1.5
+   },
+   {
+    "id": "del",
+    "label": "Del",
+    "code": 76,
+    "name": "Delete"
+   }
+  ],
+  [
+   {
+    "id": "caps",
+    "label": "Caps",
+    "code": 57,
+    "w": 1.75,
+    "name": "Caps Lock"
+   },
+   {
+    "id": "a",
+    "label": "A",
+    "code": 4
+   },
+   {
+    "id": "s",
+    "label": "S",
+    "code": 22
+   },
+   {
+    "id": "d",
+    "label": "D",
+    "code": 7
+   },
+   {
+    "id": "f",
+    "label": "F",
+    "code": 9
+   },
+   {
+    "id": "g",
+    "label": "G",
+    "code": 10
+   },
+   {
+    "id": "h",
+    "label": "H",
+    "code": 11
+   },
+   {
+    "id": "j",
+    "label": "J",
+    "code": 13
+   },
+   {
+    "id": "k",
+    "label": "K",
+    "code": 14
+   },
+   {
+    "id": "l",
+    "label": "L",
+    "code": 15
+   },
+   {
+    "id": "semicolon",
+    "label": ";",
+    "code": 51
+   },
+   {
+    "id": "quote",
+    "label": "'",
+    "code": 52
+   },
+   {
+    "id": "enter",
+    "label": "Enter",
+    "code": 40,
+    "w": 2.25
+   },
+   {
+    "id": "pgup",
+    "label": "PgUp",
+    "code": 75,
+    "name": "Page Up"
+   }
+  ],
+  [
+   {
+    "id": "lshift",
+    "label": "Shift",
+    "code": 225,
+    "w": 2.25,
+    "name": "Left Shift"
+   },
+   {
+    "id": "z",
+    "label": "Z",
+    "code": 29
+   },
+   {
+    "id": "x",
+    "label": "X",
+    "code": 27
+   },
+   {
+    "id": "c",
+    "label": "C",
+    "code": 6
+   },
+   {
+    "id": "v",
+    "label": "V",
+    "code": 25
+   },
+   {
+    "id": "b",
+    "label": "B",
+    "code": 5
+   },
+   {
+    "id": "n",
+    "label": "N",
+    "code": 17
+   },
+   {
+    "id": "m",
+    "label": "M",
+    "code": 16
+   },
+   {
+    "id": "comma",
+    "label": ",",
+    "code": 54
+   },
+   {
+    "id": "period",
+    "label": ".",
+    "code": 55
+   },
+   {
+    "id": "slash",
+    "label": "/",
+    "code": 56
+   },
+   {
+    "id": "rshift",
+    "label": "Shift",
+    "code": 229,
+    "w": 1.75,
+    "name": "Right Shift"
+   },
+   {
+    "id": "up",
+    "label": "↑",
+    "code": 82,
+    "name": "Up"
+   },
+   {
+    "id": "pgdn",
+    "label": "PgDn",
+    "code": 78,
+    "name": "Page Down"
+   }
+  ],
+  [
+   {
+    "id": "lctrl",
+    "label": "Ctrl",
+    "code": 224,
+    "w": 1.25,
+    "name": "Left Ctrl"
+   },
+   {
+    "id": "lgui",
+    "label": "Win",
+    "code": 227,
+    "w": 1.25,
+    "name": "Windows"
+   },
+   {
+    "id": "lalt",
+    "label": "Alt",
+    "code": 226,
+    "w": 1.25,
+    "name": "Left Alt"
+   },
+   {
+    "id": "space",
+    "label": "Space",
+    "code": 44,
+    "w": 6.25
+   },
+   {
+    "id": "ralt",
+    "label": "Alt",
+    "code": 230,
+    "name": "Right Alt"
+   },
+   {
+    "id": "fn",
+    "label": "Fn",
+    "code": 1
+   },
+   {
+    "id": "rctrl",
+    "label": "Ctrl",
+    "code": 228,
+    "name": "Right Ctrl"
+   },
+   {
+    "id": "left",
+    "label": "←",
+    "code": 80,
+    "name": "Left"
+   },
+   {
+    "id": "down",
+    "label": "↓",
+    "code": 81,
+    "name": "Down"
+   },
+   {
+    "id": "right",
+    "label": "→",
+    "code": 79,
+    "name": "Right"
+   }
+  ]
+ ]
+}

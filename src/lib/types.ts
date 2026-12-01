@@ -1,0 +1,118 @@
+// Shared types. Framework-free: drivers and definitions never import Svelte.
+
+/** One key in a keyboard definition (public/keyboards/*.json). */
+export interface KeyDef {
+  /** Unique id within the keyboard; how the UI and drivers address the key. */
+  id: string;
+  /** Short text printed on the key. */
+  label: string;
+  /** Optional long, unambiguous name ("Left Shift") for lists and tooltips. */
+  name?: string;
+  /** Width in key units (default 1). */
+  w?: number;
+  /** Gap before the key, in key units (default 0). */
+  x?: number;
+  /** Driver-specific fields (e.g. AULA matrix keycode). The UI ignores them. */
+  [driverField: string]: unknown;
+}
+
+export interface TravelLimits {
+  min: number;    // actuation range, mm
+  max: number;
+  step: number;
+  rtMin: number;  // rapid-trigger sensitivity range, mm
+  rtMax: number;
+}
+
+export interface UsbId {
+  vid: number;
+  pid: number;
+  usagePage?: number;
+}
+
+export interface KeyboardDefinition {
+  id: string;
+  name: string;
+  vendor?: string;
+  /** Hardware driver id for real devices (see drivers/registry.ts). */
+  driver: string;
+  usb?: UsbId[];
+  travel: TravelLimits;
+  /** Rows of keys, top to bottom. */
+  layout: KeyDef[][];
+  /** Driver-specific switches (e.g. AULA: {"superResponse": true} where the keyboard has it). */
+  driverOptions?: Record<string, unknown>;
+}
+
+export interface KeySettings {
+  actuation: number;  // mm
+  rt: boolean;
+  rtPress: number;    // mm
+  rtRelease: number;  // mm
+}
+
+export type Rgb = [number, number, number];
+export type KeyMap<T> = Record<string, T>;
+
+/** Saved lighting (rgb_effects). */
+export interface LightingSettings {
+  on: boolean;
+  /** Index into LightingInfo.effects. */
+  effect: number;
+  brightness: number;    // 0..LightingInfo.maxBrightness
+  speed: number;         // 0..LightingInfo.maxSpeed
+  direction: boolean;    // reversed animation direction
+  sleepMinutes: number;  // 0 = never
+  /** Static effect: colour slot 0-6, or 7 = multicolour. */
+  staticColor: number;
+  /** Animated effects: 0 = rainbow, 1-7 = colour slot. */
+  effectColor: number;
+  colors: Rgb[];         // colour slots
+  superResponse: boolean;
+}
+
+export interface LightingInfo {
+  settings: LightingSettings;
+  effects: string[];
+  /** Effect index that shows the saved per-key colours, if any. */
+  customEffect?: number;
+  staticEffect?: number;
+  maxBrightness: number;
+  maxSpeed: number;
+  sleepOptions: number[];
+}
+
+export interface ProfileInfo {
+  active: number;
+  /** One per onboard profile; "" = unnamed. */
+  names: string[];
+}
+
+export interface DeviceSettings {
+  pollingRate?: number;     // Hz
+  pollingRates?: number[];
+  osMode?: "win" | "mac";
+  winLock?: boolean;
+}
+
+/** One entry of a driver's action-keycode catalogue (public/keycodes/<driver>.json). */
+export interface Keycode {
+  code: number;
+  name: string;
+  group: string;
+  /** Shown before assigning (e.g. factory reset). */
+  warn?: string;
+}
+
+/** Advanced keys. `key` / `other` are key ids; actions are keycodes; depths in mm. */
+export type AdvancedKey =
+  | { type: "mod_tap"; key: string; tap: number; hold: number; holdMs: number }
+  | { type: "toggle"; key: string; code: number; holdMs: number }
+  | { type: "release"; key: string; code: number }
+  | { type: "dks"; key: string; codes: number[]; masks: number[]; depth: number }
+  | { type: "multi_point"; key: string; codes: number[]; depths: number[] }
+  | { type: "socd"; key: string; other: string; mode: number }
+  | { type: "depth_duel"; key: string; other: string }
+  | { type: "macro" | "unknown"; key: string };
+
+export type AdvancedKeyType = AdvancedKey["type"];
