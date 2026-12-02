@@ -4,7 +4,9 @@
 //
 // Transport-agnostic: protocol bytes come from the WebAssembly core (EpomakerCore) and
 // travel over any FeatureReportTransport (WebHID in the browser, mock/hidraw in tests).
-// Keyboard definitions give each key a `slot` (0..127 RY5088 column-major matrix index).
+// Keyboard definitions give each key a `slot` (0..127 RY5088 column-major matrix index,
+// also used by saved 0x0C USERPIC per-key RGB) and an optional `sync` index or index list
+// (0..125 row-major 6x21 LED grid index used by live 0x0F SYNC_COLOR frames).
 
 import {
   COMMON_COLORS,
@@ -112,6 +114,7 @@ export class EpomakerDriver extends Driver {
   private readonly core: EpomakerCore;
   private readonly transport: FeatureReportTransport;
   private readonly slot = new Map<string, number>();
+  private readonly sync = new Map<string, number[]>();
   private readonly idBySlot = new Map<number, string>();
   private readonly defaultCode = new Map<number, number>();
   private readonly sendDelayMs: number;
@@ -123,7 +126,7 @@ export class EpomakerDriver extends Driver {
   private queue: Promise<unknown> = Promise.resolve();
   private facts: Record<string, string> = {};
   private savedLighting: EpomakerLightSetting | null = null;
-  private liveFrame = new Map<number, Rgb>();
+  private liveFrame = new Map<string, Rgb>();
   private lastEffectIdx = 0;
   private palette: Rgb[] = COMMON_COLORS.map(([r, g, b]) => [r, g, b]);
   private colorSlot = 0;
@@ -150,6 +153,15 @@ export class EpomakerDriver extends Driver {
       this.slot.set(k.id, k.slot);
       this.idBySlot.set(k.slot, k.id);
       if (typeof k.code === "number") this.defaultCode.set(k.slot, k.code & 0xff);
+
+      const rawSync = k.sync;
+      const syncIndices = rawSync == null
+        ? [k.slot]
+        : (Array.isArray(rawSync) ? rawSync : [rawSync]);
+      if (!syncIndices.length || syncIndices.some((v) => typeof v !== "number" || v < 0 || v >= TOTAL_MATRIX_SLOTS)) {
+        throw new Error(`key "${k.id}" has invalid "sync" index in ${definition.id}`);
+      }
+      this.sync.set(k.id, syncIndices as number[]);
     }
   }
 
@@ -337,12 +349,13 @@ export class EpomakerDriver extends Driver {
         this.savedLighting = current;
       }
       for (const [id, rgb] of Object.entries(colors)) {
-        const s = this.slot.get(id);
-        if (s != null) this.liveFrame.set(s, [rgb[0] & 0xff, rgb[1] & 0xff, rgb[2] & 0xff]);
+        if (this.sync.has(id)) this.liveFrame.set(id, [rgb[0] & 0xff, rgb[1] & 0xff, rgb[2] & 0xff]);
       }
       const buf = new Uint8Array(TOTAL_MATRIX_SLOTS * 3);
-      for (const [s, [r, g, b]] of this.liveFrame) {
-        buf[s * 3] = r; buf[s * 3 + 1] = g; buf[s * 3 + 2] = b;
+      for (const [id, [r, g, b]] of this.liveFrame) {
+        for (const idx of this.sync.get(id)!) {
+          buf[idx * 3] = r; buf[idx * 3 + 1] = g; buf[idx * 3 + 2] = b;
+        }
       }
       for (const pkt of this.core.syncColorPackets(buf)) {
         await this.sendRaw(pkt, this.livePacketDelayMs);

@@ -39,6 +39,7 @@ class MockG84Transport implements FeatureReportTransport {
   dksStates = new Uint8Array(512);
   liveTravel = new Uint8Array(256);
   userPic = new Uint8Array(6 * 64);
+  syncColor = new Uint8Array(7 * 56);
   layers = Array.from({ length: 4 }, () => new Uint8Array(8 * 64));
   fnLayers = [
     Array.from({ length: 4 }, () => new Uint8Array(8 * 64)),
@@ -111,6 +112,10 @@ class MockG84Transport implements FeatureReportTransport {
       const pkt = report[3];
       const len = report[4];
       this.userPic.set(report.subarray(8, 8 + len), pkt * 56);
+    } else if (cmd === 0x0f) {
+      const pkt = report[2];
+      const len = report[3];
+      this.syncColor.set(report.subarray(8, 8 + len), pkt * 56);
     } else if (cmd === 0x8a) {
       const page = report[3], layer = report[4];
       reply.set(this.layers[layer].subarray(page * 64, (page + 1) * 64));
@@ -222,14 +227,25 @@ await drv.setKeyColors({ w: [10, 20, 30] });
 await drv.setKeyColors({ kana: [40, 50, 60] });
 const kc = await drv.getKeyColors();
 eq("per-key static preserves untouched keys", [kc.w, kc.kana], [[10, 20, 30], [40, 50, 60]]);
+eq("0x0C userPic writes column-major slots (w=14, kana=65)", [
+  Array.from(tr.userPic.subarray(14 * 3, 14 * 3 + 3)),
+  Array.from(tr.userPic.subarray(65 * 3, 65 * 3 + 3)),
+], [[10, 20, 30], [40, 50, 60]]);
 
-// Live RGB takeover, incremental painting & restore
+// Live RGB takeover, incremental painting (6x21 row-major sync map) & restore
 const beforeLive = tr.sent.length;
-await drv.rgbLiveSet({ w: [0, 255, 0] });
-await drv.rgbLiveSet({ a: [255, 0, 0] });
+await drv.rgbLiveSet({ w: [0, 255, 0], enter: [1, 2, 3], f9: [4, 5, 6] });
+await drv.rgbLiveSet({ a: [255, 0, 0], lgui: [7, 8, 9], space: [10, 11, 12], right: [13, 14, 15] });
 const liveSlice = tr.sent.slice(beforeLive);
 eq("live enters SCREEN_COLOR", [liveSlice[1][0], liveSlice[1][1]], [0x07, KEY_LIGHT_MODE.screenColor]);
 eq("live streams SYNC_COLOR", liveSlice[2][0], 0x0f);
+const syncRgb = (idx: number) => Array.from(tr.syncColor.subarray(idx * 3, idx * 3 + 3));
+eq("live 0x0F maps w->45, a->65 (not column-major slot 14/9)", [
+  syncRgb(45), syncRgb(65), syncRgb(14), syncRgb(9),
+], [[0, 255, 0], [255, 0, 0], [0, 0, 0], [0, 0, 0]]);
+eq("live 0x0F maps previously dark keys (f9->10, enter->56, lgui->106&107, space->112, right->121)", [
+  syncRgb(10), syncRgb(56), syncRgb(106), syncRgb(107), syncRgb(112), syncRgb(121),
+], [[4, 5, 6], [1, 2, 3], [7, 8, 9], [7, 8, 9], [10, 11, 12], [13, 14, 15]]);
 await drv.rgbLiveRelease();
 eq("live release restores saved effect", [tr.sent.at(-1)![0], tr.sent.at(-1)![1]], [0x07, KEY_LIGHT_MODE.wave]);
 
