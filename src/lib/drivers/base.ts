@@ -16,7 +16,7 @@
 
 import type {
   AdvancedKey, DeadzoneChange, DeviceSettings, KeyboardDefinition, KeyMap, KeySettings, LightingInfo, LightingSettings,
-  MacroEvent, MacroInfo, ProfileInfo, Rgb, SideLightingInfo, SideLightingSettings,
+  MacroEvent, MacroInfo, ProfileInfo, Rgb, SideLightingInfo, SideLightingSettings, SwitchOption,
 } from "../types.ts";
 
 // Every feature the UI knows about. `todo: true` = no driver implements it yet (grep
@@ -66,6 +66,8 @@ export abstract class Driver {
   abstract readonly capabilities: ReadonlySet<Feature>;
   readonly definition: KeyboardDefinition;
   readonly keyIds: string[];
+  /** Firmware-supported magnetic switch calibration presets (empty if unsupported). */
+  readonly switchTypes: readonly SwitchOption[] = [];
 
   constructor(definition: KeyboardDefinition) {
     this.definition = definition;
@@ -89,6 +91,9 @@ export abstract class Driver {
     throw new FeatureNotImplemented("rapid_trigger");
   }
   async setDeadzones(_keyIds: string[], _change: DeadzoneChange): Promise<void> {
+    throw new FeatureNotImplemented("deadzones");
+  }
+  async setSwitchType(_keyIds: string[], _switchId: number): Promise<void> {
     throw new FeatureNotImplemented("deadzones");
   }
 

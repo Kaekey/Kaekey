@@ -167,6 +167,20 @@ export async function importBackup(
       }
     }
 
+    if (driver.switchTypes.length > 0) {
+      const bySw = new Map<number, string[]>();
+      for (const [id, s] of entries) {
+        if (typeof s.switchType !== "number") continue;
+        const list = bySw.get(s.switchType) ?? [];
+        list.push(id);
+        bySw.set(s.switchType, list);
+      }
+      if (bySw.size > 0) {
+        onProgress?.("Restoring per-key switch profiles…");
+        for (const [swId, ids] of bySw) await driver.setSwitchType(ids, swId);
+      }
+    }
+
     if (driver.has("rapid_trigger")) {
       onProgress?.("Restoring rapid trigger…");
       const byRt = new Map<string, { ids: string[]; enabled: boolean; press: number; release: number }>();
@@ -257,7 +271,11 @@ export async function importBackup(
   // 6. Device settings (polling rate last since changing it may trigger USB reconnect)
   if (backup.device && (driver.has("polling_rate") || driver.has("os_mode"))) {
     onProgress?.("Restoring device settings…");
-    const { pollingRate, pollingRates: _omit, ...immediate } = backup.device;
+    const hasPerKeySwitches = driver.switchTypes.length > 0
+      && !!backup.keys
+      && Object.values(backup.keys).some((s) => typeof s.switchType === "number");
+    const { pollingRate, pollingRates: _omit, switchType, ...rest } = backup.device;
+    const immediate: DeviceSettings = hasPerKeySwitches ? rest : { ...rest, ...(switchType !== undefined ? { switchType } : {}) };
     if (Object.values(immediate).some((v) => v !== undefined)) {
       const r = await driver.setDeviceSettings(immediate);
       if (r?.reconnects) reconnects = true;

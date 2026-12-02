@@ -280,6 +280,9 @@ class AppState {
         if (d.has("deadzones") && (s.topDeadzone != null || s.bottomDeadzone != null || s.release != null)) {
           await d.setDeadzones(ids, { top: s.topDeadzone, bottom: s.bottomDeadzone, release: s.release });
         }
+        if (d.switchTypes.length > 0 && s.switchType != null) {
+          await d.setSwitchType(ids, s.switchType);
+        }
         if (d.has("rapid_trigger")) {
           await d.setRapidTrigger(ids, s.rt ? { enabled: true, press: s.rtPress, release: s.rtRelease } : { enabled: false });
         }

@@ -4,9 +4,10 @@
 import { MACRO_TOTAL_BYTES, MAX_MACRO_SLOTS, measureEpomakerMacroBytes } from "../epomaker-macro";
 import type {
   AdvancedKey, DeadzoneChange, DeviceSettings, EffectDirectionControl, KeyboardDefinition, KeyDef, KeyMap, KeySettings,
-  LightingSettings, MacroEvent, MacroInfo, MacroSlot, ProfileInfo, Rgb, SideLightingInfo, SideLightingSettings,
+  LightingSettings, MacroEvent, MacroInfo, MacroSlot, ProfileInfo, Rgb, SideLightingInfo, SideLightingSettings, SwitchOption,
 } from "../types";
 import { Driver, type Feature, type RapidTriggerChange } from "./base";
+import { EPOMAKER_SWITCH_TYPES } from "./epomaker";
 
 const DEMO_DIRECTIONS: Record<number, EffectDirectionControl> = {
   1: {
@@ -33,6 +34,7 @@ export class DemoDriver extends Driver {
   readonly capabilities: ReadonlySet<Feature>;
   readonly layers = 4;
   readonly keycodeSet: string;
+  readonly switchTypes: readonly SwitchOption[];
 
   private lighting: LightingSettings = {
     on: true, effect: 1, brightness: 3, speed: 2, direction: false, option: 0, sleepMinutes: 5, staticColor: 0, effectColor: 0,
@@ -61,6 +63,7 @@ export class DemoDriver extends Driver {
     if (definition.driverOptions?.sideLight) caps.push("rgb_side");
     this.capabilities = new Set(caps);
     this.keycodeSet = definition.driver || "aula";
+    this.switchTypes = isEpomaker ? EPOMAKER_SWITCH_TYPES : [];
     this.device = isEpomaker
       ? {
           pollingRate: 1000,
@@ -84,6 +87,7 @@ export class DemoDriver extends Driver {
         rtRelease: 0.4,
         topDeadzone: 0.1,
         bottomDeadzone: 0.1,
+        ...(isEpomaker ? { switchType: 0 } : {}),
       }]),
     );
     const own = (k: KeyDef) => (typeof k.code === "number" ? k.code : 0);
@@ -115,6 +119,10 @@ export class DemoDriver extends Driver {
       if (bottom != null) s.bottomDeadzone = bottom;
       if (release != null) s.release = release;
     }
+  }
+
+  async setSwitchType(keyIds: string[], switchId: number) {
+    for (const id of keyIds) this.settings[id].switchType = switchId;
   }
 
   async setRapidTrigger(keyIds: string[], { enabled, press, release }: RapidTriggerChange) {
@@ -206,5 +214,10 @@ export class DemoDriver extends Driver {
   }
 
   async getDeviceSettings() { return structuredClone(this.device); }
-  async setDeviceSettings(change: DeviceSettings) { Object.assign(this.device, change); }
+  async setDeviceSettings(change: DeviceSettings) {
+    Object.assign(this.device, change);
+    if (change.switchType !== undefined) {
+      for (const id of this.keyIds) this.settings[id].switchType = change.switchType;
+    }
+  }
 }

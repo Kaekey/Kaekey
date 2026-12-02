@@ -283,11 +283,11 @@ eq("advertises deadzones, continuous_rt, macros", [
   drv.has("deadzones"), drv.has("continuous_rt"), drv.has("macros"),
 ], [true, true, true]);
 
-// Performance: actuation, deadzones, release travel & rapid trigger
+// Performance: actuation, deadzones, release travel, per-key switch type & rapid trigger
 const ks0 = await drv.getKeySettings();
 eq("all 88 key settings", Object.keys(ks0).length, 88);
 eq("W initial settings", ks0.w, {
-  actuation: 1.1, release: 1.1, rt: true, rtPress: 0.2, rtRelease: 0.2, topDeadzone: 0.1, bottomDeadzone: 0.15,
+  actuation: 1.1, release: 1.1, rt: true, rtPress: 0.2, rtRelease: 0.2, topDeadzone: 0.1, bottomDeadzone: 0.15, switchType: 0,
 });
 
 await drv.setActuation(["w", "kana"], 0.65);
@@ -304,10 +304,16 @@ eq("W deadzones & independent release updated", {
   bottomDeadzone: ksDz.w.bottomDeadzone,
 }, { actuation: 0.65, release: 0.9, topDeadzone: 0.25, bottomDeadzone: 0.35 });
 
+await drv.setSwitchType(["w", "space"], 5);
+const ksSw = await drv.getKeySettings();
+eq("per-key switchType sets only w & space to 5, leaving a=0", [
+  ksSw.w.switchType, ksSw.space.switchType, ksSw.a.switchType,
+], [5, 5, 0]);
+
 await drv.setRapidTrigger(["w"], { enabled: true, press: 0.1, release: 0.15 });
 const ks2 = await drv.getKeySettings();
 eq("W RT updated", ks2.w, {
-  actuation: 0.65, release: 0.9, rt: true, rtPress: 0.1, rtRelease: 0.15, topDeadzone: 0.25, bottomDeadzone: 0.35,
+  actuation: 0.65, release: 0.9, rt: true, rtPress: 0.1, rtRelease: 0.15, topDeadzone: 0.25, bottomDeadzone: 0.35, switchType: 5,
 });
 
 await drv.setRapidTrigger(["w"], { enabled: false });
@@ -534,7 +540,8 @@ const pollRes = await drv.setDeviceSettings({ pollingRate: 4000 });
 eq("polling rate signals reconnects", pollRes, { reconnects: true });
 eq("polling rate updated", (await drv.getDeviceSettings()).pollingRate, 4000);
 
-// JSON backup export & full import into a fresh MockG84Transport
+// JSON backup export & full import into a fresh MockG84Transport (including mixed per-key switches)
+await drv.setSwitchType(["w"], 4);
 const backup = validateBackup(JSON.parse(JSON.stringify(await exportBackup(drv))));
 eq("backup format & keyboardId", [backup.format, backup.version, backup.keyboardId], ["viber-backup", 1, def.id]);
 const tr2 = new MockG84Transport();
@@ -545,12 +552,14 @@ await drv2.open();
 const imp = await importBackup(drv2, backup);
 eq("backup import no warnings & flags polling reconnect", [imp.warnings.length, imp.reconnects], [0, true]);
 const ks2Imp = await drv2.getKeySettings();
-eq("backup restored W actuation, deadzones, release", {
+eq("backup restored W actuation, deadzones, release & per-key switch", {
   actuation: ks2Imp.w.actuation,
   release: ks2Imp.w.release,
   topDeadzone: ks2Imp.w.topDeadzone,
   bottomDeadzone: ks2Imp.w.bottomDeadzone,
-}, { actuation: 0.65, release: 0.9, topDeadzone: 0.25, bottomDeadzone: 0.35 });
+  wSwitch: ks2Imp.w.switchType,
+  aSwitch: ks2Imp.a.switchType,
+}, { actuation: 0.65, release: 0.9, topDeadzone: 0.25, bottomDeadzone: 0.35, wSwitch: 4, aSwitch: 2 });
 eq("backup restored Ctrl+C & Macro bind on base keymap", {
   f1: (await drv2.getKeymap(0)).f1,
   f4: (await drv2.getKeymap(0)).f4,

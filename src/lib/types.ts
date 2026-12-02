@@ -49,6 +49,15 @@ export interface KeyboardDefinition {
   driverOptions?: Record<string, unknown>;
 }
 
+export interface SwitchOption {
+  id: number;
+  name: string;
+  /** Published total travel range (informational). */
+  travel?: string;
+  /** Published initial -> bottom-out magnetic flux (informational). */
+  flux?: string;
+}
+
 export interface KeySettings {
   actuation: number;       // mm
   release?: number;        // mm (independent release point, if supported)
@@ -57,6 +66,7 @@ export interface KeySettings {
   rtRelease: number;       // mm
   topDeadzone?: number;    // mm (0.00..1.00)
   bottomDeadzone?: number; // mm (0.00..1.00)
+  switchType?: number;     // per-key firmware magnetic switch LUT index
 }
 
 export interface DeadzoneChange {

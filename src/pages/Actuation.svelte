@@ -19,10 +19,35 @@
   const releasePt = $derived(sel?.release ?? sel?.actuation ?? 2.0);
   const disabled = $derived(!selected.length);
 
+  const switchTypes = $derived(app.driver?.switchTypes ?? []);
+  const selectedSwitchIds = $derived(
+    new Set(selected.map((id) => app.settings?.[id]?.switchType).filter((v): v is number => v != null)),
+  );
+  const activeSwitchId = $derived(selectedSwitchIds.size === 1 ? [...selectedSwitchIds][0] : null);
+  const activeSwitch = $derived(activeSwitchId != null ? switchTypes.find((s) => s.id === activeSwitchId) ?? null : null);
+  const switchSummary = $derived.by(() => {
+    if (!switchTypes.length || !app.settings) return [];
+    const counts = new Map<number, number>();
+    for (const s of Object.values(app.settings)) {
+      if (s.switchType != null) counts.set(s.switchType, (counts.get(s.switchType) ?? 0) + 1);
+    }
+    return [...counts.entries()].map(([id, count]) => ({
+      name: switchTypes.find((x) => x.id === id)?.name ?? `Switch ${id}`,
+      count,
+    }));
+  });
+
   function setDz(change: DeadzoneChange, label: string) {
     if (!selected.length) return;
     const keys = [...selected];
     app.apply(`${label} on ${plural(keys.length, "key")}`, (d) => d.setDeadzones(keys, change), { keys });
+  }
+
+  function setSwitch(switchId: number) {
+    if (!selected.length) return;
+    const keys = [...selected];
+    const name = switchTypes.find((s) => s.id === switchId)?.name ?? `Switch ${switchId}`;
+    app.apply(`${name} on ${plural(keys.length, "key")}`, (d) => d.setSwitchType(keys, switchId), { keys });
   }
 </script>
 
@@ -82,5 +107,38 @@
         </div>
       </Card>
     </FeatureGate>
+  {/if}
+
+  {#if switchTypes.length > 0}
+    <Card title="Magnetic switch profile (per-key)"
+      desc="Match the firmware's Hall-effect flux-to-mm lookup table to the physical switch installed on one or more selected keys.">
+      <div class="row between wrap gap">
+        <span class="muted small">
+          {#if !selected.length}
+            Select one or more keys above to assign a switch profile.
+          {:else if selectedSwitchIds.size > 1}
+            {plural(selected.length, "key")} selected · <strong>Mixed switches</strong>
+          {:else if activeSwitch}
+            {selected.length === 1 ? app.keyName(selected[0]) : plural(selected.length, "key")} · <strong>{activeSwitch.name}</strong>
+          {/if}
+        </span>
+        {#if switchSummary.length > 0}
+          <span class="muted small">
+            Board: {switchSummary.map((s) => `${s.name} (${s.count})`).join(" · ")}
+          </span>
+        {/if}
+      </div>
+      <div class="choice-grid" role="radiogroup" aria-label="Magnetic switch profile">
+        {#each switchTypes as sw (sw.id)}
+          <button class="choice" class:active={activeSwitchId === sw.id} role="radio"
+            aria-checked={activeSwitchId === sw.id} {disabled} onclick={() => setSwitch(sw.id)}>
+            <div>{sw.name}</div>
+            {#if sw.travel || sw.flux}
+              <div class="muted small">{[sw.travel, sw.flux].filter(Boolean).join(" · ")}</div>
+            {/if}
+          </button>
+        {/each}
+      </div>
+    </Card>
   {/if}
 </div>

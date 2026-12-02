@@ -49,8 +49,19 @@ import type {
   Rgb,
   SideLightingInfo,
   SideLightingSettings,
+  SwitchOption,
 } from "../types.ts";
 import { Driver, type Feature, type RapidTriggerChange } from "./base.ts";
+
+/** Hardcoded RY5088 firmware switch calibration LUT presets (SUBOP 252, IDs 0..5). */
+export const EPOMAKER_SWITCH_TYPES: readonly SwitchOption[] = [
+  { id: 0, name: "Outemu (高特 / Stock)", travel: "3.5–4.0 mm", flux: "~100–150 → 580–800+ Gs" },
+  { id: 1, name: "Gateron Magnetic Jade (磁玉)", travel: "3.5 ± 0.2 mm", flux: "120±15 → 700–800±80 Gs" },
+  { id: 2, name: "Gateron Magnetic Jade Pro (磁玉pro)", travel: "3.5 ± 0.1 mm", flux: "120±8 → 700±30 Gs" },
+  { id: 3, name: "Gateron Magnetic Jade Gaming (磁玉gaming)", travel: "3.5 ± 0.1 mm", flux: "120±8 → 700±30 Gs" },
+  { id: 4, name: "TTC Uranus (天王 / Tianwang)", travel: "3.5 ± 0.2 mm", flux: "90±15 → 480±70 Gs" },
+  { id: 5, name: "TTC Magneto / KOM (万磁王 / WanCiWang)", travel: "3.4–3.5 mm", flux: "90–100±15 → 480–640±60 Gs" },
+];
 
 export const EPOMAKER_EFFECT_ENTRIES: readonly [number, string][] = [
   [KEY_LIGHT_MODE.alwaysOn, "Static"],
@@ -167,6 +178,7 @@ export class EpomakerDriver extends Driver {
   readonly keycodeSet = "epomaker";
   readonly canRenameProfiles = false;
   readonly advancedKeyTypes = EPOMAKER_ADVANCED_KEY_TYPES;
+  readonly switchTypes = EPOMAKER_SWITCH_TYPES;
 
   private readonly core: EpomakerCore;
   private readonly transport: FeatureReportTransport;
@@ -331,6 +343,7 @@ export class EpomakerDriver extends Driver {
       const rtr = await this.readMagneticBulkRaw(SUBOP.rtRelease);
       const top = await this.readMagneticBulkRaw(SUBOP.topDeadzone);
       const bot = await this.readMagneticBulkRaw(SUBOP.bottomDeadzone);
+      const sw = await this.readMagneticBulkRaw(SUBOP.switchType);
       const out: KeyMap<KeySettings> = {};
       for (const [id, s] of this.slot) {
         const actRaw = u16le(act, s * 2);
@@ -350,6 +363,7 @@ export class EpomakerDriver extends Driver {
           rtRelease: rt ? round2(rtrRaw / STROKE_SCALE) : (rtrRaw > 0 ? round2(rtrRaw / STROKE_SCALE) : 0.2),
           topDeadzone: round2(clamp(topRaw, 0, MAX_DEADZONE_MM * STROKE_SCALE) / STROKE_SCALE),
           bottomDeadzone: round2(clamp(botRaw, 0, MAX_DEADZONE_MM * STROKE_SCALE) / STROKE_SCALE),
+          switchType: clamp(sw[s] ?? 0, 0, EPOMAKER_SWITCH_TYPES.length - 1),
         };
       }
       return out;
@@ -396,6 +410,18 @@ export class EpomakerDriver extends Driver {
             : this.core.setMagneticU8(op.subOp, s, op.raw, save);
           await this.sendRaw(pkt);
         }
+      }
+      await sleep(this.flashCommitMs);
+    });
+  }
+
+  async setSwitchType(keyIds: string[], switchId: number) {
+    if (!keyIds.length) return;
+    const val = clamp(Math.round(switchId), 0, EPOMAKER_SWITCH_TYPES.length - 1);
+    const slots = keyIds.map((id) => this.slotOf(id));
+    await this.serialize(async () => {
+      for (let i = 0; i < slots.length; i++) {
+        await this.sendRaw(this.core.setMagneticU8(SUBOP.switchType, slots[i], val, i === slots.length - 1));
       }
       await sleep(this.flashCommitMs);
     });

@@ -9,16 +9,13 @@
   const themes: Theme[] = ["system", "dark", "light"];
   const hz = (r: number) => (r >= 1000 ? `${r / 1000} kHz` : `${r} Hz`);
   const RT_STABILITY = ["Off", "Low", "Medium", "High"];
-  const SWITCH_PROFILES = [
-    "Default magnetic (0)",
-    "Switch profile 1",
-    "Switch profile 2",
-    "Switch profile 3",
-    "Switch profile 4",
-    "Switch profile 5",
-  ];
 
   let device = $state<DeviceSettings | null>(null);
+  const switchTypes = $derived(app.driver?.switchTypes ?? []);
+  const boardSwitchIds = $derived(
+    new Set(Object.values(app.settings ?? {}).map((s) => s.switchType).filter((v): v is number => v != null)),
+  );
+  const uniformSwitchId = $derived(boardSwitchIds.size === 1 ? [...boardSwitchIds][0] : (boardSwitchIds.size > 1 ? -1 : device?.switchType));
   const hasTuning = $derived(
     device != null && (
       device.debounce !== undefined
@@ -53,10 +50,17 @@
       Object.keys(change).map((k) => [k, device![k as keyof DeviceSettings]]),
     ) as DeviceSettings;
     const ok = await app.apply(label, (d) => d.setDeviceSettings(change), {
-      reload: false,
+      reload: change.switchType !== undefined,
       undo: (d) => d.setDeviceSettings(prev),
     });
     if (ok) device = { ...device, ...change };
+  }
+
+  function setAllSwitches(switchId: number) {
+    const keys = app.driver?.keyIds ?? [];
+    if (!keys.length) return;
+    const name = switchTypes.find((s) => s.id === switchId)?.name ?? `Switch ${switchId}`;
+    app.apply(`${name} on all keys`, (d) => d.setSwitchType(keys, switchId), { keys });
   }
 </script>
 
@@ -127,18 +131,22 @@
             <span>Swap WASD and Arrow keys</span>
           </label>
         {/if}
-        {#if device.switchType !== undefined}
+        {#if switchTypes.length > 0}
           <label class="field">
-            <span>Magnetic switch profile</span>
-            <select class="input" value={device.switchType}
+            <span>Magnetic switch profile (all keys)</span>
+            <select class="input" value={uniformSwitchId}
               onchange={(e) => {
                 const v = +e.currentTarget.value;
-                setTuning({ switchType: v }, `Switch profile ${v}`);
+                if (v >= 0) setAllSwitches(v);
               }}>
-              {#each SWITCH_PROFILES as label, i}
-                <option value={i}>{label}</option>
+              {#if uniformSwitchId === -1}
+                <option value={-1} disabled>Mixed (assigned per-key)</option>
+              {/if}
+              {#each switchTypes as sw (sw.id)}
+                <option value={sw.id}>{sw.name}</option>
               {/each}
             </select>
+            <span class="note">To mix switches on specific keys, select them on the Actuation point page.</span>
           </label>
         {/if}
       </Card>
