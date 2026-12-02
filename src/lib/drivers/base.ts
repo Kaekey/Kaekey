@@ -16,6 +16,7 @@
 
 import type {
   AdvancedKey, DeviceSettings, KeyboardDefinition, KeyMap, KeySettings, LightingInfo, LightingSettings, ProfileInfo, Rgb,
+  SideLightingInfo, SideLightingSettings,
 } from "../types.ts";
 
 // Every feature the UI knows about. `todo: true` = no driver implements it yet (grep
@@ -27,6 +28,7 @@ export const FEATURES = {
   telemetry:     { label: "Live key travel", todo: false },
   rgb_live:      { label: "Live per-key lighting", todo: false },
   rgb_effects:   { label: "Saved lighting", todo: false },
+  rgb_side:      { label: "Light bar & side lighting", todo: false },
   profiles:      { label: "Onboard profiles", todo: false },
   remap:         { label: "Key remapping", todo: false },
   advanced_keys: { label: "Advanced keys", todo: false },
@@ -101,6 +103,10 @@ export abstract class Driver {
   /** Saved per-key colours (the custom effect). */
   async getKeyColors(): Promise<KeyMap<Rgb>> { throw new FeatureNotImplemented("rgb_effects"); }
   async setKeyColors(_colors: KeyMap<Rgb>): Promise<void> { throw new FeatureNotImplemented("rgb_effects"); }
+
+  // ---- light bar / side lighting (rgb_side) -----------------------------------
+  async getSideLighting(): Promise<SideLightingInfo> { throw new FeatureNotImplemented("rgb_side"); }
+  async setSideLighting(_change: Partial<SideLightingSettings>): Promise<void> { throw new FeatureNotImplemented("rgb_side"); }
 
   // ---- profiles -------------------------------------------------------------
   /** False when the keyboard stores numbered profiles without text names. */

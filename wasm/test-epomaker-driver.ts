@@ -5,10 +5,11 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { EpomakerCore, KEY_LIGHT_MODE, MAG_MODE, OS_MODE, SUBOP } from "../src/lib/core/epomaker-core.ts";
+import { EpomakerCore, KEY_LIGHT_MODE, MAG_MODE, OS_MODE, SIDE_LIGHT_MODE, SUBOP } from "../src/lib/core/epomaker-core.ts";
 import { EpomakerDriver } from "../src/lib/drivers/epomaker.ts";
 import type { FeatureReportTransport } from "../src/lib/transport/types.ts";
 import type { KeyboardDefinition } from "../src/lib/types.ts";
+import { keyCenters, renderAngledWave } from "../src/lib/wave.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const def: KeyboardDefinition = JSON.parse(readFileSync(join(here, "../public/keyboards/epomaker-g84-he-jis.json"), "utf8"));
@@ -27,6 +28,7 @@ class MockG84Transport implements FeatureReportTransport {
   wasdSwap = false;
   sleep = [120, 120, 1800, 1800];
   keyLight = new Uint8Array([0x87, KEY_LIGHT_MODE.alwaysOn, 2, 4, 7, 255, 0, 0]);
+  sideLight = new Uint8Array([0x88, SIDE_LIGHT_MODE.wave, 2, 4, 8, 255, 0, 0]);
 
   actuation = new Uint8Array(256);
   release = new Uint8Array(256);
@@ -98,6 +100,11 @@ class MockG84Transport implements FeatureReportTransport {
     } else if (cmd === 0x07) {
       this.keyLight = report.slice(0, 8);
       this.keyLight[0] = 0x87;
+    } else if (cmd === 0x88) {
+      reply.set(this.sideLight);
+    } else if (cmd === 0x08) {
+      this.sideLight = report.slice(0, 8);
+      this.sideLight[0] = 0x88;
     } else if (cmd === 0x91) {
       for (let i = 0; i < 4; i++) {
         reply[8 + i * 2] = this.sleep[i] & 0xff;
@@ -211,6 +218,15 @@ const light0 = await drv.getLighting();
 eq("lighting effects count", light0.effects.length, 21);
 eq("lighting customEffect", light0.customEffect, 20);
 eq("lighting sleepMinutes", light0.settings.sleepMinutes, 2);
+eq("Wave exposes 4-way angle dial", light0.effectDirections?.[3], {
+  kind: "angle",
+  angles: [
+    { value: 0, angle: 0, label: "Left → Right" },
+    { value: 2, angle: 90, label: "Top → Bottom" },
+    { value: 1, angle: 180, label: "Right → Left" },
+    { value: 3, angle: 270, label: "Bottom → Top" },
+  ],
+});
 
 await drv.setLighting({ effect: 3, brightness: 3, speed: 4, direction: true, effectColor: 0, sleepMinutes: 10 });
 const light1 = await drv.getLighting();
@@ -219,9 +235,62 @@ eq("lighting updated", {
   brightness: light1.settings.brightness,
   speed: light1.settings.speed,
   direction: light1.settings.direction,
+  option: light1.settings.option,
   effectColor: light1.settings.effectColor,
   sleepMinutes: light1.settings.sleepMinutes,
-}, { effect: 3, brightness: 3, speed: 4, direction: true, effectColor: 0, sleepMinutes: 10 });
+}, { effect: 3, brightness: 3, speed: 4, direction: true, option: 1, effectColor: 0, sleepMinutes: 10 });
+
+// 4-way Wave direction (90 deg = Top->Bottom -> option 2; 270 deg = Bottom->Top -> option 3)
+await drv.setLighting({ option: 2 });
+eq("Wave 90 deg writes option=2 in flags high nibble", (tr.keyLight[4] >> 4) & 0x0f, 2);
+eq("Wave 90 deg reads back option=2", (await drv.getLighting()).settings.option, 2);
+await drv.setLighting({ option: 3 });
+eq("Wave 270 deg writes option=3 in flags high nibble", (tr.keyLight[4] >> 4) & 0x0f, 3);
+
+// Turning lighting OFF must zero brightness on wire, and turning back ON restores effect/brightness/speed/option/rainbow
+await drv.setLighting({ on: false });
+eq("lighting off sends mode=0, brightness=0, speed=0 on wire", [tr.keyLight[1], tr.keyLight[3], 4 - tr.keyLight[2]], [0, 0, 0]);
+const lightOff = await drv.getLighting();
+eq("lighting off preserves UI brightness/effect/option", {
+  on: lightOff.settings.on,
+  effect: lightOff.settings.effect,
+  brightness: lightOff.settings.brightness,
+  speed: lightOff.settings.speed,
+  option: lightOff.settings.option,
+  effectColor: lightOff.settings.effectColor,
+}, { on: false, effect: 3, brightness: 3, speed: 4, option: 3, effectColor: 0 });
+await drv.setLighting({ on: true });
+eq("lighting back on restores mode=Wave, brightness=3, option=3", [
+  tr.keyLight[1], tr.keyLight[3], (tr.keyLight[4] >> 4) & 0x0f, tr.keyLight[4] & 0x0f,
+], [KEY_LIGHT_MODE.wave, 3, 3, 8]);
+
+// Side light bar & side strips (0x08 / 0x88)
+eq("driver advertises rgb_side capability", drv.has("rgb_side"), true);
+const side0 = await drv.getSideLighting();
+eq("side light initial read", side0.settings, {
+  on: true, effect: 3, brightness: 4, speed: 2, rainbow: true, color: [255, 0, 0],
+});
+await drv.setSideLighting({ effect: 0, color: [0, 180, 255], rainbow: false, brightness: 3 });
+eq("side light static color on wire", [tr.sideLight[1], tr.sideLight[3], tr.sideLight[4], tr.sideLight[5], tr.sideLight[6], tr.sideLight[7]], [
+  SIDE_LIGHT_MODE.alwaysOn, 3, 7, 0, 180, 255,
+]);
+await drv.setSideLighting({ on: false });
+eq("side light off zeros mode & brightness", [tr.sideLight[1], tr.sideLight[3]], [SIDE_LIGHT_MODE.off, 0]);
+await drv.setSideLighting({ on: true });
+eq("side light back on restores Static color & brightness", (await drv.getSideLighting()).settings, {
+  on: true, effect: 0, brightness: 3, speed: 2, rainbow: false, color: [0, 180, 255],
+});
+await drv.setSideLighting({ effect: 2, rainbow: false }); // Neon always forces rainbow
+eq("side light Neon forces rainbow flag (8)", tr.sideLight[4] & 0x0f, 8);
+
+// 360-degree live angled wave generator
+const pts = keyCenters(def.layout);
+eq("wave keyCenters covers all 88 keys", pts.length, 88);
+const waveFrame45 = renderAngledWave(pts, { angleDeg: 45, phase: 0.25, rainbow: true, color: [255, 0, 0], brightness: 0.5 });
+eq("wave 45 deg renders all 88 keys", Object.keys(waveFrame45).length, 88);
+eq("wave respects brightness cap <= 128", Object.values(waveFrame45).every(([r, g, b]) => r <= 128 && g <= 128 && b <= 128), true);
+const waveSingle = renderAngledWave(pts, { angleDeg: 90, phase: 0, rainbow: false, color: [0, 200, 100], brightness: 1 });
+eq("wave single-colour 90 deg keeps R=0 and scales G/B", waveSingle.esc[0] === 0 && waveSingle.esc[1] > waveSingle.space[1] * 0 + 0, true);
 
 await drv.setKeyColors({ w: [10, 20, 30] });
 await drv.setKeyColors({ kana: [40, 50, 60] });

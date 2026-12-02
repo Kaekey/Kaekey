@@ -57,6 +57,11 @@ export interface KeySettings {
 export type Rgb = [number, number, number];
 export type KeyMap<T> = Record<string, T>;
 
+/** Hardware-supported direction or variant control for a saved effect. */
+export type EffectDirectionControl =
+  | { kind: "angle"; angles: { value: number; angle: number; label: string }[] }
+  | { kind: "variant"; options: { value: number; label: string }[] };
+
 /** Saved lighting (rgb_effects). */
 export interface LightingSettings {
   on: boolean;
@@ -64,7 +69,9 @@ export interface LightingSettings {
   effect: number;
   brightness: number;    // 0..LightingInfo.maxBrightness
   speed: number;         // 0..LightingInfo.maxSpeed
-  direction: boolean;    // reversed animation direction
+  direction: boolean;    // reversed animation direction (legacy 2-way flag)
+  /** Hardware direction/variant value when the effect supports one (e.g. 0..3 on Epomaker Wave). */
+  option?: number;
   sleepMinutes: number;  // 0 = never
   /** Static effect: colour slot 0-6, or 7 = multicolour. */
   staticColor: number;
@@ -83,6 +90,29 @@ export interface LightingInfo {
   maxBrightness: number;
   maxSpeed: number;
   sleepOptions: number[];
+  /** Per-effect direction/variant controls keyed by index into `effects`. */
+  effectDirections?: Record<number, EffectDirectionControl>;
+}
+
+/** Saved light bar / side-strip lighting (rgb_side). */
+export interface SideLightingSettings {
+  on: boolean;
+  /** Index into SideLightingInfo.effects. */
+  effect: number;
+  brightness: number;
+  speed: number;
+  rainbow: boolean;
+  color: Rgb;
+}
+
+export interface SideLightingInfo {
+  settings: SideLightingSettings;
+  effects: string[];
+  staticEffect?: number;
+  /** Effect indices that are always rainbow/multicolour (colour picker hidden). */
+  alwaysRainbow?: number[];
+  maxBrightness: number;
+  maxSpeed: number;
 }
 
 export interface ProfileInfo {

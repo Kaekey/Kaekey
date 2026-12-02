@@ -2,22 +2,44 @@
 // Works with any keyboard definition. Nothing is saved; reloading resets it.
 
 import type {
-  AdvancedKey, DeviceSettings, KeyboardDefinition, KeyDef, KeyMap, KeySettings, LightingSettings, ProfileInfo, Rgb,
+  AdvancedKey, DeviceSettings, EffectDirectionControl, KeyboardDefinition, KeyDef, KeyMap, KeySettings, LightingSettings,
+  ProfileInfo, Rgb, SideLightingInfo, SideLightingSettings,
 } from "../types";
 import { Driver, type Feature, type RapidTriggerChange } from "./base";
+
+const DEMO_DIRECTIONS: Record<number, EffectDirectionControl> = {
+  1: {
+    kind: "angle",
+    angles: [
+      { value: 0, angle: 0, label: "Left → Right" },
+      { value: 2, angle: 90, label: "Top → Bottom" },
+      { value: 1, angle: 180, label: "Right → Left" },
+      { value: 3, angle: 270, label: "Bottom → Top" },
+    ],
+  },
+  4: {
+    kind: "angle",
+    angles: [
+      { value: 0, angle: 0, label: "Left → Right" },
+      { value: 1, angle: 180, label: "Right → Left" },
+    ],
+  },
+};
 
 export class DemoDriver extends Driver {
   static readonly id = "demo";
   static readonly label = "Demo";
-  readonly capabilities: ReadonlySet<Feature> = new Set<Feature>(["actuation", "rapid_trigger", "telemetry", "rgb_live",
-    "rgb_effects", "profiles", "remap", "advanced_keys", "polling_rate", "os_mode", "low_latency"]);
+  readonly capabilities: ReadonlySet<Feature>;
   readonly layers = 4;
   readonly keycodeSet: string;
 
   private lighting: LightingSettings = {
-    on: true, effect: 3, brightness: 3, speed: 2, direction: false, sleepMinutes: 5, staticColor: 0, effectColor: 0,
+    on: true, effect: 1, brightness: 3, speed: 2, direction: false, option: 0, sleepMinutes: 5, staticColor: 0, effectColor: 0,
     superResponse: false,
     colors: [[255, 0, 0], [0, 255, 0], [255, 200, 0], [0, 0, 255], [160, 0, 255], [0, 200, 255], [255, 255, 255]],
+  };
+  private sideLighting: SideLightingSettings = {
+    on: true, effect: 3, brightness: 4, speed: 2, rainbow: true, color: [139, 108, 255],
   };
   private keyColors: KeyMap<Rgb> = {};
   private profiles: ProfileInfo = { active: 0, names: ["", "", "", ""] };
@@ -31,6 +53,10 @@ export class DemoDriver extends Driver {
 
   constructor(definition: KeyboardDefinition) {
     super(definition);
+    const caps: Feature[] = ["actuation", "rapid_trigger", "telemetry", "rgb_live",
+      "rgb_effects", "profiles", "remap", "advanced_keys", "polling_rate", "os_mode", "low_latency"];
+    if (definition.driverOptions?.sideLight) caps.push("rgb_side");
+    this.capabilities = new Set(caps);
     this.keycodeSet = definition.driver || "aula";
     const transparent = definition.driver === "epomaker" ? 0 : 1;
     const actuation = Math.min(1.6, definition.travel.max / 2);
@@ -79,13 +105,32 @@ export class DemoDriver extends Driver {
 
   async getLighting() {
     return { settings: structuredClone(this.lighting), effects: ["Static", "Wave", "Breathing", "Ripple", "Rainbow", "Custom (per-key)"],
-      staticEffect: 0, customEffect: 5, maxBrightness: 4, maxSpeed: 4, sleepOptions: [0, 1, 2, 5, 10, 30, 60] };
+      staticEffect: 0, customEffect: 5, maxBrightness: 4, maxSpeed: 4, sleepOptions: [0, 1, 2, 5, 10, 30, 60],
+      effectDirections: DEMO_DIRECTIONS };
   }
-  async setLighting(change: Partial<LightingSettings>) { Object.assign(this.lighting, structuredClone(change)); }
+  async setLighting(change: Partial<LightingSettings>) {
+    Object.assign(this.lighting, structuredClone(change));
+    if (change.option != null) this.lighting.direction = change.option === 1;
+    else if (change.direction != null) this.lighting.option = change.direction ? 1 : 0;
+  }
   async getKeyColors() {
     return Object.fromEntries(this.keyIds.map((id) => [id, this.keyColors[id] ?? [0, 0, 0]])) as KeyMap<Rgb>;
   }
   async setKeyColors(colors: KeyMap<Rgb>) { Object.assign(this.keyColors, structuredClone(colors)); }
+
+  async getSideLighting(): Promise<SideLightingInfo> {
+    return {
+      settings: structuredClone(this.sideLighting),
+      effects: ["Static", "Breath", "Neon", "Wave", "Snake"],
+      staticEffect: 0,
+      alwaysRainbow: [2],
+      maxBrightness: 4,
+      maxSpeed: 3,
+    };
+  }
+  async setSideLighting(change: Partial<SideLightingSettings>) {
+    Object.assign(this.sideLighting, structuredClone(change));
+  }
 
   async getProfiles() { return structuredClone(this.profiles); }
   async setActiveProfile(i: number) { this.profiles.active = i; }

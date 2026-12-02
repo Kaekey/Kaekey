@@ -3,6 +3,9 @@
  "name": "Epomaker G84 HE JIS",
  "vendor": "Epomaker",
  "driver": "epomaker",
+ "driverOptions": {
+  "sideLight": true
+ },
  "usb": [
   {
    "vid": 14763,

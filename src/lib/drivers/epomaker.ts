@@ -16,6 +16,7 @@ import {
   OS_MODE,
   POLLING_HZ,
   PROFILES,
+  SIDE_LIGHT_MODE,
   STROKE_SCALE,
   SUBOP,
   TOTAL_MATRIX_SLOTS,
@@ -26,6 +27,7 @@ import type {
   AdvancedKey,
   AdvancedKeyType,
   DeviceSettings,
+  EffectDirectionControl,
   KeyboardDefinition,
   KeyMap,
   KeySettings,
@@ -33,6 +35,8 @@ import type {
   LightingSettings,
   ProfileInfo,
   Rgb,
+  SideLightingInfo,
+  SideLightingSettings,
 } from "../types.ts";
 import { Driver, type Feature, type RapidTriggerChange } from "./base.ts";
 
@@ -62,6 +66,46 @@ export const EPOMAKER_EFFECT_ENTRIES: readonly [number, string][] = [
 
 export const EPOMAKER_EFFECTS = EPOMAKER_EFFECT_ENTRIES.map(([, label]) => label);
 export const EPOMAKER_SLEEP_OPTIONS = [0, 1, 2, 3, 5, 10, 15, 20, 30, 60];
+
+/** Hardware-supported direction/variant options per saved effect index. */
+export const EPOMAKER_EFFECT_DIRECTIONS: Record<number, EffectDirectionControl> = {
+  // Wave (mode 4): 0=right (0 deg), 1=left (180 deg), 2=down (90 deg), 3=up (270 deg)
+  3: {
+    kind: "angle",
+    angles: [
+      { value: 0, angle: 0, label: "Left → Right" },
+      { value: 2, angle: 90, label: "Top → Bottom" },
+      { value: 1, angle: 180, label: "Right → Left" },
+      { value: 3, angle: 270, label: "Bottom → Top" },
+    ],
+  },
+  // Snake (mode 7)
+  6: { kind: "variant", options: [{ value: 0, label: "Z-pattern" }, { value: 1, label: "Spiral" }] },
+  // Kaleidoscope (mode 11)
+  10: { kind: "variant", options: [{ value: 0, label: "Outward" }, { value: 1, label: "Inward" }] },
+  // Line Wave (mode 12)
+  11: {
+    kind: "angle",
+    angles: [
+      { value: 0, angle: 0, label: "Left → Right" },
+      { value: 1, angle: 180, label: "Right → Left" },
+    ],
+  },
+  // Circle Wave (mode 15)
+  13: { kind: "variant", options: [{ value: 0, label: "Counter-clockwise" }, { value: 1, label: "Clockwise" }] },
+};
+
+export const EPOMAKER_SIDE_EFFECT_ENTRIES: readonly [number, string][] = [
+  [SIDE_LIGHT_MODE.alwaysOn, "Static"],
+  [SIDE_LIGHT_MODE.breath, "Breath"],
+  [SIDE_LIGHT_MODE.neon, "Neon"],
+  [SIDE_LIGHT_MODE.wave, "Wave"],
+  [SIDE_LIGHT_MODE.snake, "Snake"],
+];
+export const EPOMAKER_SIDE_EFFECTS = EPOMAKER_SIDE_EFFECT_ENTRIES.map(([, label]) => label);
+const SIDE_MODE_TO_IDX = new Map<number, number>(EPOMAKER_SIDE_EFFECT_ENTRIES.map(([m], i) => [m, i]));
+const SIDE_NEON_IDX = 2;
+
 export const EPOMAKER_ADVANCED_KEY_TYPES: ReadonlySet<AdvancedKeyType> = new Set<AdvancedKeyType>([
   "mod_tap",
   "toggle",
@@ -83,6 +127,13 @@ const round2 = (v: number) => Math.round(v * 100) / 100;
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 const u16le = (buf: Uint8Array, off: number) => (off + 1 < buf.length ? buf[off] | (buf[off + 1] << 8) : 0);
 
+function validOptionForEffect(effectIdx: number, opt: number): number {
+  const ctrl = EPOMAKER_EFFECT_DIRECTIONS[effectIdx];
+  if (!ctrl) return 0;
+  const vals = ctrl.kind === "angle" ? ctrl.angles.map((a) => a.value) : ctrl.options.map((o) => o.value);
+  return vals.includes(opt) ? opt : vals[0];
+}
+
 export interface EpomakerTiming {
   sendDelayMs?: number;
   readDelayMs?: number;
@@ -94,18 +145,7 @@ export interface EpomakerTiming {
 export class EpomakerDriver extends Driver {
   static readonly id = "epomaker";
   static readonly label = "Epomaker";
-  readonly capabilities: ReadonlySet<Feature> = new Set<Feature>([
-    "actuation",
-    "rapid_trigger",
-    "telemetry",
-    "rgb_live",
-    "rgb_effects",
-    "profiles",
-    "remap",
-    "advanced_keys",
-    "polling_rate",
-    "os_mode",
-  ]);
+  readonly capabilities: ReadonlySet<Feature>;
   readonly layers = 4;
   readonly keycodeSet = "epomaker";
   readonly canRenameProfiles = false;
@@ -128,6 +168,15 @@ export class EpomakerDriver extends Driver {
   private savedLighting: EpomakerLightSetting | null = null;
   private liveFrame = new Map<string, Rgb>();
   private lastEffectIdx = 0;
+  private lastBrightness = 4;
+  private lastSpeed = 2;
+  private lastOption = 0;
+  private lastDazzle = false;
+  private lastSideEffectIdx = 3; // Wave
+  private lastSideBrightness = 4;
+  private lastSideSpeed = 2;
+  private lastSideRainbow = true;
+  private lastSideColor: Rgb = [255, 0, 0];
   private palette: Rgb[] = COMMON_COLORS.map(([r, g, b]) => [r, g, b]);
   private colorSlot = 0;
 
@@ -145,6 +194,21 @@ export class EpomakerDriver extends Driver {
     this.vendorSleepMs = timing.vendorSleepMs ?? 100;
     this.flashCommitMs = timing.flashCommitMs ?? 250;
     this.livePacketDelayMs = timing.livePacketDelayMs ?? 2;
+
+    const caps: Feature[] = [
+      "actuation",
+      "rapid_trigger",
+      "telemetry",
+      "rgb_live",
+      "rgb_effects",
+      "profiles",
+      "remap",
+      "advanced_keys",
+      "polling_rate",
+      "os_mode",
+    ];
+    if (definition.driverOptions?.sideLight !== false) caps.push("rgb_side");
+    this.capabilities = new Set(caps);
 
     for (const k of definition.layout.flat()) {
       if (typeof k.slot !== "number" || k.slot < 0 || k.slot >= TOTAL_MATRIX_SLOTS) {
@@ -339,7 +403,7 @@ export class EpomakerDriver extends Driver {
         const current = this.core.decodeKeyLight(await this.queryRaw(this.core.getKeyLight()));
         await this.sendRaw(this.core.setKeyLight({
           mode: KEY_LIGHT_MODE.screenColor,
-          brightness: Math.max(1, current.brightness),
+          brightness: Math.max(1, current.brightness || this.lastBrightness),
           speed: 0,
           rgb: [0, 0, 0],
           dazzle: false,
@@ -378,26 +442,39 @@ export class EpomakerDriver extends Driver {
 
   private encodeViberLighting(current: EpomakerLightSetting, sleepMinutes: number): LightingSettings {
     const [r, g, b] = current.rgb;
-    if (!current.dazzle
-        && current.mode !== KEY_LIGHT_MODE.off
-        && current.mode !== KEY_LIGHT_MODE.userPicture
-        && current.mode !== KEY_LIGHT_MODE.screenColor) {
+    const isOff = current.mode === KEY_LIGHT_MODE.off;
+    const isRealEffect = !isOff
+      && current.mode !== KEY_LIGHT_MODE.userPicture
+      && current.mode !== KEY_LIGHT_MODE.screenColor;
+    if (!current.dazzle && isRealEffect) {
       const idx = this.palette.findIndex(([pr, pg, pb]) => pr === r && pg === g && pb === b);
       if (idx >= 0) this.colorSlot = idx;
       else this.palette[this.colorSlot] = [r, g, b];
     }
     const effectIdx = MODE_TO_EFFECT_IDX.get(current.mode) ?? this.lastEffectIdx;
     if (MODE_TO_EFFECT_IDX.has(current.mode)) this.lastEffectIdx = effectIdx;
+    if (!isOff && current.brightness > 0) this.lastBrightness = current.brightness;
+    if (isRealEffect) {
+      this.lastSpeed = current.speed;
+      this.lastOption = current.option;
+      this.lastDazzle = current.dazzle;
+    }
+
+    const dazzle = isOff ? this.lastDazzle : current.dazzle;
+    const opt = current.mode === KEY_LIGHT_MODE.userPicture
+      ? 0
+      : validOptionForEffect(effectIdx, isOff ? this.lastOption : current.option);
 
     return {
-      on: current.mode !== KEY_LIGHT_MODE.off,
+      on: !isOff,
       effect: effectIdx,
-      brightness: current.brightness,
-      speed: current.speed,
-      direction: current.mode !== KEY_LIGHT_MODE.userPicture && !!(current.option & 1),
+      brightness: isOff ? this.lastBrightness : current.brightness,
+      speed: isOff ? this.lastSpeed : current.speed,
+      direction: opt === 1,
+      option: opt,
       sleepMinutes,
-      staticColor: current.dazzle ? 7 : this.colorSlot,
-      effectColor: current.dazzle ? 0 : this.colorSlot + 1,
+      staticColor: dazzle ? 7 : this.colorSlot,
+      effectColor: dazzle ? 0 : this.colorSlot + 1,
       colors: this.palette.map(([cr, cg, cb]) => [cr, cg, cb] as Rgb),
       superResponse: false,
     };
@@ -419,6 +496,7 @@ export class EpomakerDriver extends Driver {
         maxBrightness: 4,
         maxSpeed: 4,
         sleepOptions,
+        effectDirections: EPOMAKER_EFFECT_DIRECTIONS,
       };
     });
   }
@@ -427,7 +505,8 @@ export class EpomakerDriver extends Driver {
     await this.serialize(async () => {
       const current = this.savedLighting ?? this.core.decodeKeyLight(await this.queryRaw(this.core.getKeyLight()));
       const slp = this.core.decodeSleepTime(await this.queryRaw(this.core.getSleepTime()));
-      const s = { ...this.encodeViberLighting(current, Math.round(slp.rf24SleepS / 60)), ...change };
+      const base = this.encodeViberLighting(current, Math.round(slp.rf24SleepS / 60));
+      const s = { ...base, ...change };
 
       if (s.effect < 0 || s.effect >= EPOMAKER_EFFECT_ENTRIES.length
           || s.brightness < 0 || s.brightness > 4
@@ -442,11 +521,16 @@ export class EpomakerDriver extends Driver {
         }
       }
 
+      if (change.brightness != null && change.brightness > 0) this.lastBrightness = change.brightness;
+
+      const rawOpt = change.option != null
+        ? clamp(Math.round(change.option), 0, 15)
+        : (change.direction != null ? (change.direction ? 1 : 0) : (s.option ?? 0));
       const targetMode = s.on ? EPOMAKER_EFFECT_ENTRIES[s.effect][0] : KEY_LIGHT_MODE.off;
-      this.lastEffectIdx = s.effect;
+      const effOption = targetMode === KEY_LIGHT_MODE.userPicture ? 0 : validOptionForEffect(s.effect, rawOpt);
 
       let dazzle: boolean;
-      if (targetMode === KEY_LIGHT_MODE.alwaysOn) {
+      if (EPOMAKER_EFFECT_ENTRIES[s.effect][0] === KEY_LIGHT_MODE.alwaysOn) {
         dazzle = s.staticColor === 7;
         if (!dazzle && s.staticColor >= 0 && s.staticColor < 7) this.colorSlot = s.staticColor;
       } else {
@@ -454,14 +538,36 @@ export class EpomakerDriver extends Driver {
         if (!dazzle && s.effectColor >= 1 && s.effectColor <= 7) this.colorSlot = s.effectColor - 1;
       }
 
-      const updated: EpomakerLightSetting = {
-        mode: targetMode,
-        brightness: s.brightness,
-        speed: s.speed,
-        rgb: [...this.palette[this.colorSlot]] as Rgb,
-        dazzle,
-        option: targetMode === KEY_LIGHT_MODE.userPicture ? 0 : (s.direction ? 1 : 0),
-      };
+      this.lastEffectIdx = s.effect;
+      if (s.brightness > 0) this.lastBrightness = s.brightness;
+      this.lastSpeed = s.speed;
+      this.lastOption = effOption;
+      this.lastDazzle = dazzle;
+
+      // RY5088 gen2 mode 0 (LightOff) freezes the frame unless brightness is also zeroed.
+      const effBrightness = !s.on
+        ? 0
+        : (change.on === true && change.brightness == null && s.brightness === 0
+          ? Math.max(1, this.lastBrightness)
+          : s.brightness);
+
+      const updated: EpomakerLightSetting = !s.on
+        ? {
+            mode: KEY_LIGHT_MODE.off,
+            brightness: 0,
+            speed: 0,
+            rgb: [0, 0, 0],
+            dazzle: false,
+            option: 0,
+          }
+        : {
+            mode: targetMode,
+            brightness: effBrightness,
+            speed: s.speed,
+            rgb: [...this.palette[this.colorSlot]] as Rgb,
+            dazzle,
+            option: effOption,
+          };
 
       if (this.savedLighting) {
         this.savedLighting = updated;
@@ -475,6 +581,90 @@ export class EpomakerDriver extends Driver {
         await this.sendRaw(this.core.setSleepTime({ ...slp, rf24SleepS: secs, btSleepS: secs }));
         await sleep(this.vendorSleepMs);
       }
+    });
+  }
+
+  // ---- light bar & side strips (0x08 / 0x88) -------------------------------
+
+  private encodeSideLighting(cur: EpomakerLightSetting): SideLightingSettings {
+    const isOff = cur.mode === SIDE_LIGHT_MODE.off;
+    const effectIdx = SIDE_MODE_TO_IDX.get(cur.mode) ?? this.lastSideEffectIdx;
+    if (SIDE_MODE_TO_IDX.has(cur.mode)) this.lastSideEffectIdx = effectIdx;
+    if (!isOff) {
+      if (cur.brightness > 0) this.lastSideBrightness = cur.brightness;
+      this.lastSideSpeed = cur.speed;
+      if (cur.mode !== SIDE_LIGHT_MODE.neon) this.lastSideRainbow = cur.dazzle;
+      if (!cur.dazzle && (cur.rgb[0] || cur.rgb[1] || cur.rgb[2])) {
+        this.lastSideColor = [cur.rgb[0], cur.rgb[1], cur.rgb[2]];
+      }
+    }
+    return {
+      on: !isOff,
+      effect: effectIdx,
+      brightness: isOff ? this.lastSideBrightness : cur.brightness,
+      speed: isOff ? this.lastSideSpeed : cur.speed,
+      rainbow: cur.mode === SIDE_LIGHT_MODE.neon ? true : (isOff ? this.lastSideRainbow : cur.dazzle),
+      color: isOff ? [...this.lastSideColor] as Rgb : [cur.rgb[0], cur.rgb[1], cur.rgb[2]],
+    };
+  }
+
+  async getSideLighting(): Promise<SideLightingInfo> {
+    return this.serialize(async () => {
+      const cur = this.core.decodeSideLight(await this.queryRaw(this.core.getSideLight()));
+      return {
+        settings: this.encodeSideLighting(cur),
+        effects: EPOMAKER_SIDE_EFFECTS,
+        staticEffect: 0,
+        alwaysRainbow: [SIDE_NEON_IDX],
+        maxBrightness: 4,
+        maxSpeed: 3,
+      };
+    });
+  }
+
+  async setSideLighting(change: Partial<SideLightingSettings>) {
+    await this.serialize(async () => {
+      const cur = this.core.decodeSideLight(await this.queryRaw(this.core.getSideLight()));
+      const base = this.encodeSideLighting(cur);
+      const s = { ...base, ...change };
+
+      if (s.effect < 0 || s.effect >= EPOMAKER_SIDE_EFFECT_ENTRIES.length
+          || s.brightness < 0 || s.brightness > 4
+          || s.speed < 0 || s.speed > 3) {
+        throw new Error("side light effect, brightness or speed out of range");
+      }
+
+      const color: Rgb = [
+        clamp(Math.round(s.color[0]), 0, 255),
+        clamp(Math.round(s.color[1]), 0, 255),
+        clamp(Math.round(s.color[2]), 0, 255),
+      ];
+      this.lastSideEffectIdx = s.effect;
+      if (s.brightness > 0) this.lastSideBrightness = s.brightness;
+      this.lastSideSpeed = s.speed;
+      if (s.effect !== SIDE_NEON_IDX) this.lastSideRainbow = s.rainbow;
+      this.lastSideColor = color;
+
+      const targetMode = s.on ? EPOMAKER_SIDE_EFFECT_ENTRIES[s.effect][0] : SIDE_LIGHT_MODE.off;
+      const effBrightness = !s.on
+        ? 0
+        : (change.on === true && change.brightness == null && s.brightness === 0
+          ? Math.max(1, this.lastSideBrightness)
+          : s.brightness);
+
+      const updated: EpomakerLightSetting = !s.on
+        ? { mode: SIDE_LIGHT_MODE.off, brightness: 0, speed: 0, rgb: [0, 0, 0], dazzle: false, option: 0 }
+        : {
+            mode: targetMode,
+            brightness: effBrightness,
+            speed: s.speed,
+            rgb: color,
+            dazzle: targetMode === SIDE_LIGHT_MODE.neon ? true : s.rainbow,
+            option: 0,
+          };
+
+      await this.sendRaw(this.core.setSideLight(updated));
+      await sleep(this.vendorSleepMs);
     });
   }
 
