@@ -275,7 +275,9 @@ eq("side light static color on wire", [tr.sideLight[1], tr.sideLight[3], tr.side
   SIDE_LIGHT_MODE.alwaysOn, 3, 7, 0, 180, 255,
 ]);
 await drv.setSideLighting({ on: false });
-eq("side light off zeros mode & brightness", [tr.sideLight[1], tr.sideLight[3]], [SIDE_LIGHT_MODE.off, 0]);
+eq("side light off sends mode=0 while keeping brightness=3/speed=2/color (matching Epomaker Hub)", [
+  tr.sideLight[1], tr.sideLight[2], tr.sideLight[3], tr.sideLight[4], tr.sideLight[5], tr.sideLight[6], tr.sideLight[7],
+], [SIDE_LIGHT_MODE.off, 2, 3, 7, 0, 180, 255]);
 await drv.setSideLighting({ on: true });
 eq("side light back on restores Static color & brightness", (await drv.getSideLighting()).settings, {
   on: true, effect: 0, brightness: 3, speed: 2, rainbow: false, color: [0, 180, 255],

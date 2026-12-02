@@ -590,8 +590,8 @@ export class EpomakerDriver extends Driver {
     const isOff = cur.mode === SIDE_LIGHT_MODE.off;
     const effectIdx = SIDE_MODE_TO_IDX.get(cur.mode) ?? this.lastSideEffectIdx;
     if (SIDE_MODE_TO_IDX.has(cur.mode)) this.lastSideEffectIdx = effectIdx;
-    if (!isOff) {
-      if (cur.brightness > 0) this.lastSideBrightness = cur.brightness;
+    if (cur.brightness > 0) this.lastSideBrightness = cur.brightness;
+    if (!isOff || cur.brightness > 0) {
       this.lastSideSpeed = cur.speed;
       if (cur.mode !== SIDE_LIGHT_MODE.neon) this.lastSideRainbow = cur.dazzle;
       if (!cur.dazzle && (cur.rgb[0] || cur.rgb[1] || cur.rgb[2])) {
@@ -601,10 +601,10 @@ export class EpomakerDriver extends Driver {
     return {
       on: !isOff,
       effect: effectIdx,
-      brightness: isOff ? this.lastSideBrightness : cur.brightness,
-      speed: isOff ? this.lastSideSpeed : cur.speed,
-      rainbow: cur.mode === SIDE_LIGHT_MODE.neon ? true : (isOff ? this.lastSideRainbow : cur.dazzle),
-      color: isOff ? [...this.lastSideColor] as Rgb : [cur.rgb[0], cur.rgb[1], cur.rgb[2]],
+      brightness: cur.brightness > 0 ? cur.brightness : this.lastSideBrightness,
+      speed: isOff && cur.brightness === 0 ? this.lastSideSpeed : cur.speed,
+      rainbow: cur.mode === SIDE_LIGHT_MODE.neon ? true : (isOff && cur.brightness === 0 ? this.lastSideRainbow : cur.dazzle),
+      color: isOff && cur.brightness === 0 ? [...this.lastSideColor] as Rgb : [cur.rgb[0], cur.rgb[1], cur.rgb[2]],
     };
   }
 
@@ -616,6 +616,7 @@ export class EpomakerDriver extends Driver {
         effects: EPOMAKER_SIDE_EFFECTS,
         staticEffect: 0,
         alwaysRainbow: [SIDE_NEON_IDX],
+        minBrightness: 1,
         maxBrightness: 4,
         maxSpeed: 3,
       };
@@ -639,29 +640,24 @@ export class EpomakerDriver extends Driver {
         clamp(Math.round(s.color[1]), 0, 255),
         clamp(Math.round(s.color[2]), 0, 255),
       ];
+      // Epomaker Hub keeps brightness in 1..4 (even on mode=0 Off) and preserves speed/flags/rgb;
+      // sending brightness=0 on 0x08 latches the central light bar off until Fn+Del is pressed.
+      const effBrightness = clamp(s.brightness > 0 ? s.brightness : this.lastSideBrightness, 1, 4);
       this.lastSideEffectIdx = s.effect;
-      if (s.brightness > 0) this.lastSideBrightness = s.brightness;
+      this.lastSideBrightness = effBrightness;
       this.lastSideSpeed = s.speed;
       if (s.effect !== SIDE_NEON_IDX) this.lastSideRainbow = s.rainbow;
       this.lastSideColor = color;
 
       const targetMode = s.on ? EPOMAKER_SIDE_EFFECT_ENTRIES[s.effect][0] : SIDE_LIGHT_MODE.off;
-      const effBrightness = !s.on
-        ? 0
-        : (change.on === true && change.brightness == null && s.brightness === 0
-          ? Math.max(1, this.lastSideBrightness)
-          : s.brightness);
-
-      const updated: EpomakerLightSetting = !s.on
-        ? { mode: SIDE_LIGHT_MODE.off, brightness: 0, speed: 0, rgb: [0, 0, 0], dazzle: false, option: 0 }
-        : {
-            mode: targetMode,
-            brightness: effBrightness,
-            speed: s.speed,
-            rgb: color,
-            dazzle: targetMode === SIDE_LIGHT_MODE.neon ? true : s.rainbow,
-            option: 0,
-          };
+      const updated: EpomakerLightSetting = {
+        mode: targetMode,
+        brightness: effBrightness,
+        speed: s.speed,
+        rgb: color,
+        dazzle: targetMode === SIDE_LIGHT_MODE.neon ? true : s.rainbow,
+        option: 0,
+      };
 
       await this.sendRaw(this.core.setSideLight(updated));
       await sleep(this.vendorSleepMs);

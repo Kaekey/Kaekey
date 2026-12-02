@@ -111,6 +111,7 @@ export interface SideLightingInfo {
   staticEffect?: number;
   /** Effect indices that are always rainbow/multicolour (colour picker hidden). */
   alwaysRainbow?: number[];
+  minBrightness?: number;
   maxBrightness: number;
   maxSpeed: number;
 }

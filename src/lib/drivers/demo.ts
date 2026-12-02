@@ -124,6 +124,7 @@ export class DemoDriver extends Driver {
       effects: ["Static", "Breath", "Neon", "Wave", "Snake"],
       staticEffect: 0,
       alwaysRainbow: [2],
+      minBrightness: 1,
       maxBrightness: 4,
       maxSpeed: 3,
     };

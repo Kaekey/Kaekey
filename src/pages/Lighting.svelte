@@ -350,7 +350,7 @@
           </div>
           <div class="fields">
             <div class="field"><span>Brightness</span>
-              <Slider min={0} max={sideInfo.maxBrightness} step={1} value={side.brightness} label="Light bar brightness" unit="" disabled={!side.on}
+              <Slider min={sideInfo.minBrightness ?? 0} max={sideInfo.maxBrightness} step={1} value={side.brightness} label="Light bar brightness" unit="" disabled={!side.on}
                 onchange={(v) => setSide({ brightness: v }, `Light bar brightness ${v}`)} /></div>
             <div class="field"><span>Speed</span>
               <Slider min={0} max={sideInfo.maxSpeed} step={1} value={side.speed} label="Light bar speed" unit="" disabled={!side.on || sideIsStatic}
