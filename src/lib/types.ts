@@ -31,6 +31,8 @@ export interface UsbId {
   pid: number;
   usagePage?: number;
   usage?: number;
+  /** True for wireless 2.4 GHz receivers that relay packets (e.g. RY5088 0xF6/0xF7/0xFC). */
+  dongle?: boolean;
 }
 
 export interface KeyboardDefinition {
@@ -48,10 +50,19 @@ export interface KeyboardDefinition {
 }
 
 export interface KeySettings {
-  actuation: number;  // mm
+  actuation: number;       // mm
+  release?: number;        // mm (independent release point, if supported)
   rt: boolean;
-  rtPress: number;    // mm
-  rtRelease: number;  // mm
+  rtPress: number;         // mm
+  rtRelease: number;       // mm
+  topDeadzone?: number;    // mm (0.00..1.00)
+  bottomDeadzone?: number; // mm (0.00..1.00)
+}
+
+export interface DeadzoneChange {
+  top?: number;     // mm
+  bottom?: number;  // mm
+  release?: number; // mm
 }
 
 export type Rgb = [number, number, number];
@@ -127,6 +138,11 @@ export interface DeviceSettings {
   pollingRates?: number[];
   osMode?: "win" | "mac";
   winLock?: boolean;
+  debounce?: number;        // 1..10
+  antiGhosting?: boolean;
+  rtStability?: number;     // 0..3
+  wasdSwap?: boolean;
+  switchType?: number;      // 0..5
 }
 
 /** One entry of a driver's action-keycode catalogue (public/keycodes/<driver>.json). */
@@ -138,6 +154,30 @@ export interface Keycode {
   warn?: string;
 }
 
+/** Single keyboard press/release event inside an onboard macro. */
+export interface MacroEvent {
+  /** USB HID Usage ID (4..239). */
+  code: number;
+  /** True = key down, false = key up. */
+  down: boolean;
+  /** Delay after this event in milliseconds (0..65535). */
+  delayMs: number;
+}
+
+/** Decoded onboard macro slot. */
+export interface MacroSlot {
+  slot: number;
+  repeat: number;
+  events: MacroEvent[];
+  bytesUsed?: number;
+}
+
+export interface MacroInfo {
+  count: number;
+  maxBytes: number;
+  slots: MacroSlot[];
+}
+
 /** Advanced keys. `key` / `other` are key ids; actions are keycodes; depths in mm. */
 export type AdvancedKey =
   | { type: "mod_tap"; key: string; tap: number; hold: number; holdMs: number }
@@ -147,6 +187,8 @@ export type AdvancedKey =
   | { type: "multi_point"; key: string; codes: number[]; depths: number[] }
   | { type: "socd"; key: string; other: string; mode: number }
   | { type: "depth_duel"; key: string; other: string }
-  | { type: "macro" | "unknown"; key: string };
+  | { type: "combo_burst"; key: string; codes: number[] }
+  | { type: "macro"; key: string; slot?: number; mode?: number }
+  | { type: "unknown"; key: string };
 
 export type AdvancedKeyType = AdvancedKey["type"];

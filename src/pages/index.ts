@@ -12,6 +12,7 @@ import Gamepad from "./Gamepad.svelte";
 import Help from "./Help.svelte";
 import KeyTester from "./KeyTester.svelte";
 import Lighting from "./Lighting.svelte";
+import Macros from "./Macros.svelte";
 import Profiles from "./Profiles.svelte";
 import QuickSettings from "./QuickSettings.svelte";
 import RapidTrigger from "./RapidTrigger.svelte";
@@ -35,7 +36,7 @@ export interface PageDef {
 const travel = () => app.def?.travel.max ?? 1;
 const shortName = (n: string) => (n.length > 6 ? n.slice(0, 5) + "…" : n);
 const ADV_SHORT: Record<string, string> = {
-  mod_tap: "MT", toggle: "TGL", release: "REL", dks: "DKS", multi_point: "MPT", socd: "SOCD", depth_duel: "DUEL", macro: "MAC",
+  mod_tap: "MT", toggle: "TGL", release: "REL", dks: "DKS", multi_point: "MPT", socd: "SOCD", depth_duel: "DUEL", combo_burst: "CMB", macro: "MAC",
 };
 
 export const PAGES: PageDef[] = [
@@ -68,6 +69,7 @@ export const PAGES: PageDef[] = [
       const a = app.advanced.find((x) => x.key === id || ("other" in x && x.other === id));
       return a ? { sub: ADV_SHORT[a.type] ?? "ADV", dot: true } : {};
     } },
+  { id: "macros", title: "Macros", icon: "macros", group: "Configure", keyboard: "select", component: Macros },
   { id: "tester", title: "Key tester", icon: "tester", group: "Configure", keyboard: "view", live: true, component: KeyTester,
     overlay: (id) => { const v = app.telemetry[id] ?? 0; return { fill: v / travel(), sub: v > 0.005 ? fmt(v) : "" }; } },
   { id: "gamepad", title: "Gamepad", icon: "gamepad", group: "Configure", keyboard: "view", component: Gamepad },

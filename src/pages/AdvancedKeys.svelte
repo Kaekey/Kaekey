@@ -13,6 +13,7 @@
     { type: "release", name: "Release trigger", desc: "Fire an action when the key is released." },
     { type: "dks", name: "Dynamic keystroke", desc: "Up to 4 actions on press, bottom-out and release stages." },
     { type: "multi_point", name: "Multi-point", desc: "Different actions at up to 3 press depths." },
+    { type: "combo_burst", name: "Combo burst", desc: "Presses 2 or 3 keys simultaneously from a single keypress." },
     { type: "socd", name: "SOCD", desc: "Two keys that cancel each other (e.g. A / D strafing).", pair: true },
     { type: "depth_duel", name: "Depth duel", desc: "Two keys face off: whichever is pressed deeper wins.", pair: true },
   ];
@@ -62,6 +63,7 @@
       case "release": return `On release: ${n(a.code)}`;
       case "dks": return `${a.codes.filter(Boolean).map(n).join(", ")} · ${a.depth.toFixed(2)} mm`;
       case "multi_point": return a.codes.map((c, i) => (c ? `${n(c)} @ ${a.depths[i].toFixed(2)} mm` : "")).filter(Boolean).join(", ");
+      case "combo_burst": return a.codes.filter(Boolean).map(n).join(" + ");
       case "socd": return `With ${app.keyName(a.other)} · ${SOCD_MODES[a.mode] ?? a.mode}`;
       case "depth_duel": return `With ${app.keyName(a.other)}`;
       default: return "Set up in another app";
@@ -78,6 +80,7 @@
     if (a.type === "release") code = a.code;
     if (a.type === "dks") { codes = a.codes.map((c) => c || null); masks = [...a.masks]; depth = a.depth; }
     if (a.type === "multi_point") { codes = [...a.codes.map((c) => c || null), null]; depths = [...a.depths]; }
+    if (a.type === "combo_burst") { codes = [a.codes[0] || null, a.codes[1] || null, a.codes[2] || null, null]; }
     if ("other" in a) { app.selection.add(a.other); if (a.type === "socd") socdMode = a.mode; }
   }
 
@@ -91,6 +94,10 @@
       case "release": return code ? { type, key, code } : null;
       case "dks": return codes.some(Boolean) ? { type, key, codes: codes.map(c), masks: [...masks], depth } : null;
       case "multi_point": return codes.slice(0, 3).some(Boolean) ? { type, key, codes: codes.slice(0, 3).map(c), depths: [...depths] } : null;
+      case "combo_burst": {
+        const list = codes.slice(0, 3).filter((v): v is number => !!v);
+        return list.length >= 2 ? { type, key, codes: list } : null;
+      }
       case "socd": return { type, key, other, mode: isEpomaker ? 0 : socdMode };
       case "depth_duel": return { type, key, other };
     }
@@ -159,6 +166,18 @@
                 <Slider min={t.min} max={t.max} step={t.step} value={depths[i]} label="Depth {i + 1}" onchange={(v) => (depths[i] = v)} /></div>
             </div>
           {/each}
+        {:else if type === "combo_burst"}
+          <div class="fields">
+            <label class="field"><span>Key 1</span><KeyPicker label="Combo key 1" value={codes[0]} onpick={(v) => (codes[0] = v)} /></label>
+            <label class="field"><span>Key 2</span><KeyPicker label="Combo key 2" value={codes[1]} onpick={(v) => (codes[1] = v)} /></label>
+          </div>
+          <div class="field">
+            <div class="row between">
+              <span>Key 3 (optional)</span>
+              {#if codes[2]}<button type="button" class="btn small ghost" onclick={() => (codes[2] = null)}>Clear</button>{/if}
+            </div>
+            <KeyPicker label="Combo key 3" value={codes[2]} onpick={(v) => (codes[2] = v)} />
+          </div>
         {:else if type === "socd"}
           {#if isEpomaker}
             <p class="note">Snap Tap: when both keys are pressed, the last pressed key wins.</p>

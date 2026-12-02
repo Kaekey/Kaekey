@@ -17,7 +17,8 @@
    "vid": 14763,
    "pid": 36889,
    "usagePage": 65535,
-   "usage": 2
+   "usage": 2,
+   "dongle": true
   }
  ],
  "travel": {

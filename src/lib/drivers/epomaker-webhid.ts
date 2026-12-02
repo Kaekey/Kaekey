@@ -3,9 +3,10 @@
 // (epomaker.ts) and the protocol core (wasm) know nothing about WebHID.
 
 import { EpomakerCore } from "../core/epomaker-core.ts";
+import { EpomakerDongleTransport } from "../transport/epomaker-dongle.ts";
 import { WebHidFeatureTransport } from "../transport/webhid.ts";
 import type { KeyboardDefinition } from "../types.ts";
-import { EpomakerDriver } from "./epomaker.ts";
+import { EpomakerDriver, type EpomakerTiming } from "./epomaker.ts";
 
 /** Protocol core for Epomaker RY5088 keyboards. Replace this file to switch implementations (e.g. Rust). */
 const CORE_URL = `${import.meta.env.BASE_URL}wasm/epomaker_core.wasm`;
@@ -37,9 +38,22 @@ export interface Connected {
 export async function connectDevice(device: HIDDevice, defs: KeyboardDefinition[]): Promise<Connected> {
   const def = definitionFor(device, defs);
   if (!def) throw new Error(`no keyboard definition for ${device.productName || "this device"}`);
-  const transport = new WebHidFeatureTransport(device);
+  const usb = def.usb?.find((u) => u.vid === device.vendorId && u.pid === device.productId);
+  const isDongle = !!usb?.dongle;
+  const rawTransport = new WebHidFeatureTransport(device);
+  const transport = isDongle ? new EpomakerDongleTransport(rawTransport) : rawTransport;
+  const timing: EpomakerTiming = isDongle
+    ? {
+        sendDelayMs: 60,
+        readDelayMs: 20,
+        vendorSleepMs: 120,
+        flashCommitMs: 300,
+        livePacketDelayMs: 20,
+        connectionLabel: "2.4 GHz wireless dongle",
+      }
+    : { connectionLabel: "USB wired" };
   await transport.open();
-  const driver = new EpomakerDriver(def, transport, await loadCore());
+  const driver = new EpomakerDriver(def, transport, await loadCore(), timing);
   try {
     await driver.open();
   } catch (e) {

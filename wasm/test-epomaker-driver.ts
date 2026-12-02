@@ -5,8 +5,16 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { exportBackup, importBackup, validateBackup } from "../src/lib/backup.ts";
 import { EpomakerCore, KEY_LIGHT_MODE, MAG_MODE, OS_MODE, SIDE_LIGHT_MODE, SUBOP } from "../src/lib/core/epomaker-core.ts";
 import { EpomakerDriver } from "../src/lib/drivers/epomaker.ts";
+import {
+  decodeEpomakerMacro,
+  encodeEpomakerMacro,
+  encodeMacroBind,
+  formatEpomakerKeycode,
+} from "../src/lib/epomaker-macro.ts";
+import { EpomakerDongleTransport } from "../src/lib/transport/epomaker-dongle.ts";
 import type { FeatureReportTransport } from "../src/lib/transport/types.ts";
 import type { KeyboardDefinition } from "../src/lib/types.ts";
 import { keyCenters, renderAngledWave } from "../src/lib/wave.ts";
@@ -21,6 +29,7 @@ class MockG84Transport implements FeatureReportTransport {
   closed = false;
   profile = 0;
   pollingCode = 0; // 8000 Hz
+  debounce = 3;
   osMode = OS_MODE.win;
   fnIndex = 0;
   antiGhosting = true;
@@ -34,6 +43,9 @@ class MockG84Transport implements FeatureReportTransport {
   release = new Uint8Array(256);
   rtPress = new Uint8Array(256);
   rtRelease = new Uint8Array(256);
+  topDeadzone = new Uint8Array(128).fill(10); // 0.10 mm
+  bottomDeadzone = new Uint8Array(256);
+  switchType = new Uint8Array(128).fill(0);
   dksTravel = new Uint8Array(256);
   mtTime = new Uint8Array(128).fill(20);
   keyMode = new Uint8Array(128);
@@ -47,6 +59,7 @@ class MockG84Transport implements FeatureReportTransport {
     Array.from({ length: 4 }, () => new Uint8Array(8 * 64)),
     Array.from({ length: 4 }, () => new Uint8Array(8 * 64)),
   ];
+  macros = Array.from({ length: 15 }, () => new Uint8Array(256));
 
   private lastReply = new Uint8Array(64);
 
@@ -56,6 +69,7 @@ class MockG84Transport implements FeatureReportTransport {
       this.release[s * 2] = 110;
       this.rtPress[s * 2] = 20;    // 0.20 mm
       this.rtRelease[s * 2] = 20;
+      this.bottomDeadzone[s * 2] = 15; // 0.15 mm
       this.keyMode[s] = 0x80;      // NORMAL + RT on
     }
     // Populate default HID codes on layer 0
@@ -90,6 +104,10 @@ class MockG84Transport implements FeatureReportTransport {
       reply[1] = this.profile;
     } else if (cmd === 0x04) {
       this.profile = report[1];
+    } else if (cmd === 0x86) {
+      reply[1] = this.debounce;
+    } else if (cmd === 0x06) {
+      this.debounce = report[1];
     } else if (cmd === 0x89) {
       reply.set([0x89, this.osMode, this.fnIndex, this.antiGhosting ? 1 : 0, this.rtStability, this.wasdSwap ? 1 : 0]);
     } else if (cmd === 0x09) {
@@ -135,6 +153,19 @@ class MockG84Transport implements FeatureReportTransport {
     } else if (cmd === 0x10) {
       const sys = report[1], fnLayer = report[2], slot = report[3];
       this.fnLayers[sys][fnLayer].set(report.subarray(8, 12), slot * 4);
+    } else if (cmd === 0x8b) {
+      // Paired-256 macro read: b1 = slot >> 1, b2 = (slot & 1) * 4 + pktIdx
+      const pair = report[1], idx = report[2];
+      const slot = pair * 2 + (idx >= 4 ? 1 : 0);
+      const page = idx & 3;
+      if (slot < this.macros.length) {
+        reply.set(this.macros[slot].subarray(page * 64, (page + 1) * 64));
+      }
+    } else if (cmd === 0x0b) {
+      const slot = report[1], page = report[2], len = report[3];
+      if (slot < this.macros.length) {
+        this.macros[slot].set(report.subarray(8, 8 + len), page * 56);
+      }
     } else if (cmd === 0xe5) {
       const subOp = report[1], page = report[3];
       const src = {
@@ -142,6 +173,9 @@ class MockG84Transport implements FeatureReportTransport {
         [SUBOP.release]: this.release,
         [SUBOP.rtPress]: this.rtPress,
         [SUBOP.rtRelease]: this.rtRelease,
+        [SUBOP.bottomDeadzone]: this.bottomDeadzone,
+        [SUBOP.topDeadzone]: this.topDeadzone,
+        [SUBOP.switchType]: this.switchType,
         [SUBOP.dksStartTravel]: this.dksTravel,
         [SUBOP.mtHoldTime]: this.mtTime,
         [SUBOP.keyMode]: this.keyMode,
@@ -156,6 +190,9 @@ class MockG84Transport implements FeatureReportTransport {
       else if (subOp === SUBOP.release) this.release.set(report.subarray(8, 10), slot * 2);
       else if (subOp === SUBOP.rtPress) this.rtPress.set(report.subarray(8, 10), slot * 2);
       else if (subOp === SUBOP.rtRelease) this.rtRelease.set(report.subarray(8, 10), slot * 2);
+      else if (subOp === SUBOP.bottomDeadzone) this.bottomDeadzone.set(report.subarray(8, 10), slot * 2);
+      else if (subOp === SUBOP.topDeadzone) this.topDeadzone[slot] = report[8];
+      else if (subOp === SUBOP.switchType) this.switchType[slot] = report[8];
       else if (subOp === SUBOP.dksStartTravel) this.dksTravel.set(report.subarray(8, 10), slot * 2);
       else if (subOp === SUBOP.mtHoldTime) this.mtTime[slot] = report[8];
       else if (subOp === SUBOP.keyMode) this.keyMode[slot] = report[8];
@@ -169,6 +206,59 @@ class MockG84Transport implements FeatureReportTransport {
 
   async receiveFeature() { return this.lastReply.slice(); }
   async close() { this.closed = true; }
+}
+
+/** Mock 2.4 GHz RY5088 dongle relay wrapping a MockG84Transport. */
+class MockDongleWire implements FeatureReportTransport {
+  private readonly kb: MockG84Transport;
+  online = true;
+  battery = 88;
+  charging = false;
+  log: number[] = [];
+  private expectKbPayload = false;
+  private replyReady = false;
+  private releaseNext = false;
+  private pendingReply = new Uint8Array(64);
+  private statusReply = new Uint8Array(64);
+
+  constructor(kb: MockG84Transport) { this.kb = kb; }
+  async open() {}
+  async close() { await this.kb.close(); }
+
+  async sendFeature(report: Uint8Array) {
+    const cmd = report[0];
+    this.log.push(cmd);
+    if (this.expectKbPayload) {
+      this.expectKbPayload = false;
+      await this.kb.sendFeature(report);
+      this.pendingReply = await this.kb.receiveFeature();
+      this.replyReady = true;
+      return;
+    }
+    if (cmd === 0xf7) {
+      const r = new Uint8Array(64);
+      r[0] = this.replyReady ? 1 : 0;
+      r[1] = this.battery;
+      r[2] = this.charging ? 1 : 0;
+      r[3] = this.online ? 0 : 1;
+      r[5] = 1; // ready to accept command
+      this.statusReply = r;
+      this.releaseNext = false;
+    } else if (cmd === 0xf6) {
+      this.expectKbPayload = true;
+    } else if (cmd === 0xfc) {
+      this.releaseNext = true;
+      this.replyReady = false;
+    }
+  }
+
+  async receiveFeature() {
+    if (this.releaseNext) {
+      this.releaseNext = false;
+      return this.pendingReply.slice();
+    }
+    return this.statusReply.slice();
+  }
 }
 
 let pass = 0;
@@ -189,20 +279,36 @@ eq("key count", drv.keyIds.length, 88);
 eq("info Device ID", drv.info()["Device ID"], "3703");
 eq("info Firmware", drv.info().Firmware, "0x0404");
 eq("info Battery", drv.info().Battery, "92%");
+eq("advertises deadzones, continuous_rt, macros", [
+  drv.has("deadzones"), drv.has("continuous_rt"), drv.has("macros"),
+], [true, true, true]);
 
-// Performance: actuation & rapid trigger
+// Performance: actuation, deadzones, release travel & rapid trigger
 const ks0 = await drv.getKeySettings();
 eq("all 88 key settings", Object.keys(ks0).length, 88);
-eq("W initial settings", ks0.w, { actuation: 1.1, rt: true, rtPress: 0.2, rtRelease: 0.2 });
+eq("W initial settings", ks0.w, {
+  actuation: 1.1, release: 1.1, rt: true, rtPress: 0.2, rtRelease: 0.2, topDeadzone: 0.1, bottomDeadzone: 0.15,
+});
 
 await drv.setActuation(["w", "kana"], 0.65);
 const ks1 = await drv.getKeySettings();
 eq("W actuation updated", ks1.w.actuation, 0.65);
 eq("Kana actuation updated", ks1.kana.actuation, 0.65);
 
+await drv.setDeadzones(["w"], { top: 0.25, bottom: 0.35, release: 0.9 });
+const ksDz = await drv.getKeySettings();
+eq("W deadzones & independent release updated", {
+  actuation: ksDz.w.actuation,
+  release: ksDz.w.release,
+  topDeadzone: ksDz.w.topDeadzone,
+  bottomDeadzone: ksDz.w.bottomDeadzone,
+}, { actuation: 0.65, release: 0.9, topDeadzone: 0.25, bottomDeadzone: 0.35 });
+
 await drv.setRapidTrigger(["w"], { enabled: true, press: 0.1, release: 0.15 });
 const ks2 = await drv.getKeySettings();
-eq("W RT updated", ks2.w, { actuation: 0.65, rt: true, rtPress: 0.1, rtRelease: 0.15 });
+eq("W RT updated", ks2.w, {
+  actuation: 0.65, release: 0.9, rt: true, rtPress: 0.1, rtRelease: 0.15, topDeadzone: 0.25, bottomDeadzone: 0.35,
+});
 
 await drv.setRapidTrigger(["w"], { enabled: false });
 eq("W RT disabled", (await drv.getKeySettings()).w.rt, false);
@@ -325,26 +431,43 @@ eq("profiles initial", await drv.getProfiles(), { active: 0, names: ["", "", "",
 await drv.setActiveProfile(2);
 eq("profile switched", (await drv.getProfiles()).active, 2);
 
-// Keymap (base + Fn layer)
-await drv.setKeymap(0, { caps: 41 });
-eq("remap base caps -> esc", (await drv.getKeymap(0)).caps, 41);
-await drv.setKeymap(1, { w: 82 });
-eq("remap Fn1 w -> up", (await drv.getKeymap(1)).w, 82);
+// Keymap: plain remap, modifier combo remaps (Ctrl+C, Alt+F4), and Base-layer macro binding
+await drv.setKeymap(0, { caps: 41, f1: (0x01 << 8) | 0x06, f4: encodeMacroBind(2, 1) });
+const km0 = await drv.getKeymap(0);
+eq("remap base caps -> esc", km0.caps, 41);
+eq("remap base f1 -> Ctrl+C", km0.f1, 0x0106);
+eq("remap base f4 -> Macro M3 Toggle", km0.f4, encodeMacroBind(2, 1));
+eq("formatEpomakerKeycode Ctrl+C", formatEpomakerKeycode(0x0106, () => "C"), "Ctrl + C");
+eq("formatEpomakerKeycode Macro M3 Toggle", formatEpomakerKeycode(encodeMacroBind(2, 1), () => ""), "M3 (Toggle)");
+await drv.setKeymap(1, { w: 82, f1: (0x04 << 8) | 0x3d }); // Alt+F4 on Fn1
+const km1 = await drv.getKeymap(1);
+eq("remap Fn1 w -> up & f1 -> Alt+F4", [km1.w, km1.f1], [82, 0x043d]);
 
-// Advanced keys (MT, TGL tap & hold, DKS, SOCD) + clear
+// Advanced keys (MT, TGL tap & hold, DKS, SOCD, Combo Burst 2-key & 3-key) + clear
 await drv.setAdvancedKey({ type: "mod_tap", key: "caps", tap: 41, hold: 224, holdMs: 250 });
 await drv.setAdvancedKey({ type: "toggle", key: "f2", code: 225, holdMs: 0 });
 await drv.setAdvancedKey({ type: "toggle", key: "f3", code: 224, holdMs: 200 });
 await drv.setAdvancedKey({ type: "dks", key: "w", codes: [26, 225, 0, 0], masks: [0x0b, 0x04, 0, 0], depth: 1.25 });
 await drv.setAdvancedKey({ type: "socd", key: "a", other: "d", mode: 0 });
+const beforeCb = tr.sent.length;
+await drv.setAdvancedKey({ type: "combo_burst", key: "f5", codes: [0x04, 0x05, 0x06] });
+await drv.setAdvancedKey({ type: "combo_burst", key: "f6", codes: [0x1a, 0x2c] });
+const cbPkt = tr.sent.slice(beforeCb).find((p) => p[0] === 0x0a && p[4] === 4);
+eq("combo_burst writes 0x0A with dataLen=4 and [0, h1, h2, h3]", cbPkt ? [cbPkt[4], cbPkt[8], cbPkt[9], cbPkt[10], cbPkt[11]] : null, [4, 0, 4, 5, 6]);
 
 const adv = await drv.getAdvancedKeys();
-eq("advanced keys count", adv.length, 5);
+eq("advanced keys count (excludes Ctrl+C & Macro bind on f1/f4)", adv.length, 7);
 eq("adv mod_tap", adv.find((x) => x.key === "caps"), { type: "mod_tap", key: "caps", hold: 224, tap: 41, holdMs: 250 });
 eq("adv toggle tap", adv.find((x) => x.key === "f2"), { type: "toggle", key: "f2", code: 225, holdMs: 0 });
 eq("adv toggle hold", adv.find((x) => x.key === "f3"), { type: "toggle", key: "f3", code: 224, holdMs: 200 });
 eq("adv dks", adv.find((x) => x.key === "w"), { type: "dks", key: "w", codes: [26, 225, 0, 0], masks: [0x0b, 0x04, 0, 0], depth: 1.25 });
 eq("adv socd", adv.find((x) => x.type === "socd"), { type: "socd", key: "a", other: "d", mode: 0 });
+eq("adv combo_burst 3-key", adv.find((x) => x.key === "f5"), { type: "combo_burst", key: "f5", codes: [4, 5, 6] });
+eq("adv combo_burst 2-key", adv.find((x) => x.key === "f6"), { type: "combo_burst", key: "f6", codes: [0x1a, 0x2c] });
+
+// Clear Combo Burst restores default keycode
+await drv.clearAdvancedKey("f5");
+eq("combo_burst cleared", (await drv.getAdvancedKeys()).some((x) => x.key === "f5"), false);
 
 // Clear SOCD clears both partners and keeps RT bit!
 await drv.clearAdvancedKey("d");
@@ -357,15 +480,113 @@ await drv.clearAdvancedKey("w");
 eq("DKS cleared", (await drv.getAdvancedKeys()).some((x) => x.key === "w"), false);
 eq("W restored default code on layer 0", tr.layers[0][14 * 4 + 2], 26);
 
-// Device settings: OS mode preserves unrelated options; polling rate signals reconnects
+// Onboard macros: codec edge cases (0 ms, short 1..127 ms, extended >127 ms, overflow) + 0x0B/0x8B round-trip
+const testEvents = [
+  { code: 0x04, down: true, delayMs: 0 },     // 4 bytes (extended because delay == 0)
+  { code: 0x04, down: false, delayMs: 25 },   // 2 bytes (short)
+  { code: 0x05, down: true, delayMs: 300 },   // 4 bytes (extended > 127)
+  { code: 0x05, down: false, delayMs: 127 },  // 2 bytes (short max)
+];
+const encoded = encodeEpomakerMacro(testEvents, 3);
+eq("macro encoded byte count (2 hdr + 4+2+4+2 + 2 term = 16)", encoded.bytesUsed, 16);
+const decoded = decodeEpomakerMacro(2, encoded.raw);
+eq("macro codec round-trip", decoded, { slot: 2, repeat: 3, events: testEvents, bytesUsed: 16 });
+let overflowCaught = false;
+try {
+  encodeEpomakerMacro(Array.from({ length: 130 }, () => ({ code: 4, down: true, delayMs: 10 })), 1);
+} catch {
+  overflowCaught = true;
+}
+eq("macro codec rejects >256 bytes", overflowCaught, true);
+
+await drv.setMacro(2, testEvents, 3);
+await drv.setMacro(14, [{ code: 0x28, down: true, delayMs: 15 }, { code: 0x28, down: false, delayMs: 15 }], 1);
+const macrosAfter = await drv.getMacros();
+eq("macros slot count", macrosAfter.count, 15);
+eq("macro M3 readback", macrosAfter.slots[2], { slot: 2, repeat: 3, events: testEvents, bytesUsed: 16 });
+eq("macro M15 readback", macrosAfter.slots[14].events.length, 2);
+await drv.clearMacro(14);
+eq("macro M15 cleared", (await drv.getMacros()).slots[14].events.length, 0);
+
+// Device settings & tuning options
 const dev0 = await drv.getDeviceSettings();
-eq("device settings initial", dev0, { pollingRate: 8000, pollingRates: [8000, 4000, 2000, 1000, 500, 250, 125], osMode: "win" });
-await drv.setDeviceSettings({ osMode: "mac" });
-eq("osMode switched to mac", (await drv.getDeviceSettings()).osMode, "mac");
-eq("antiGhosting & rtStability preserved", [tr.antiGhosting, tr.rtStability], [true, 2]);
+eq("device settings initial", dev0, {
+  pollingRate: 8000,
+  pollingRates: [8000, 4000, 2000, 1000, 500, 250, 125],
+  osMode: "win",
+  debounce: 3,
+  antiGhosting: true,
+  rtStability: 2,
+  wasdSwap: false,
+  switchType: 0,
+});
+await drv.setDeviceSettings({ osMode: "mac", debounce: 5, antiGhosting: false, rtStability: 3, wasdSwap: true, switchType: 2 });
+const dev1 = await drv.getDeviceSettings();
+eq("device tuning options updated", {
+  osMode: dev1.osMode,
+  debounce: dev1.debounce,
+  antiGhosting: dev1.antiGhosting,
+  rtStability: dev1.rtStability,
+  wasdSwap: dev1.wasdSwap,
+  switchType: dev1.switchType,
+}, { osMode: "mac", debounce: 5, antiGhosting: false, rtStability: 3, wasdSwap: true, switchType: 2 });
 const pollRes = await drv.setDeviceSettings({ pollingRate: 4000 });
 eq("polling rate signals reconnects", pollRes, { reconnects: true });
 eq("polling rate updated", (await drv.getDeviceSettings()).pollingRate, 4000);
+
+// JSON backup export & full import into a fresh MockG84Transport
+const backup = validateBackup(JSON.parse(JSON.stringify(await exportBackup(drv))));
+eq("backup format & keyboardId", [backup.format, backup.version, backup.keyboardId], ["viber-backup", 1, def.id]);
+const tr2 = new MockG84Transport();
+const drv2 = new EpomakerDriver(def, tr2, core, {
+  sendDelayMs: 0, readDelayMs: 0, vendorSleepMs: 0, flashCommitMs: 0, livePacketDelayMs: 0,
+});
+await drv2.open();
+const imp = await importBackup(drv2, backup);
+eq("backup import no warnings & flags polling reconnect", [imp.warnings.length, imp.reconnects], [0, true]);
+const ks2Imp = await drv2.getKeySettings();
+eq("backup restored W actuation, deadzones, release", {
+  actuation: ks2Imp.w.actuation,
+  release: ks2Imp.w.release,
+  topDeadzone: ks2Imp.w.topDeadzone,
+  bottomDeadzone: ks2Imp.w.bottomDeadzone,
+}, { actuation: 0.65, release: 0.9, topDeadzone: 0.25, bottomDeadzone: 0.35 });
+eq("backup restored Ctrl+C & Macro bind on base keymap", {
+  f1: (await drv2.getKeymap(0)).f1,
+  f4: (await drv2.getKeymap(0)).f4,
+}, { f1: 0x0106, f4: encodeMacroBind(2, 1) });
+eq("backup restored macro M3", (await drv2.getMacros()).slots[2].events, testEvents);
+eq("backup restored tuning options", {
+  debounce: (await drv2.getDeviceSettings()).debounce,
+  rtStability: (await drv2.getDeviceSettings()).rtStability,
+  wasdSwap: (await drv2.getDeviceSettings()).wasdSwap,
+  switchType: (await drv2.getDeviceSettings()).switchType,
+  pollingRate: (await drv2.getDeviceSettings()).pollingRate,
+}, { debounce: 5, rtStability: 3, wasdSwap: true, switchType: 2, pollingRate: 4000 });
+await drv2.close();
+
+// 2.4 GHz wireless dongle relay transport (0xF7 -> 0xF6 -> cmd -> 0xF7 -> 0xFC -> reply)
+const kbWireless = new MockG84Transport();
+const wire = new MockDongleWire(kbWireless);
+const dongleTransport = new EpomakerDongleTransport(wire, { pollDelayMs: 0, stepDelayMs: 0, maxPolls: 10 });
+await dongleTransport.open();
+const drvWireless = new EpomakerDriver(def, dongleTransport, core, {
+  sendDelayMs: 0, readDelayMs: 0, vendorSleepMs: 0, flashCommitMs: 0, livePacketDelayMs: 0,
+  connectionLabel: "2.4 GHz wireless dongle",
+});
+await drvWireless.open();
+eq("dongle relay info includes Connection & Device ID", [
+  drvWireless.info().Connection, drvWireless.info()["Device ID"],
+], ["2.4 GHz wireless dongle", "3703"]);
+eq("dongle relay uses 0xF7, 0xF6, 0xFC handshake", [
+  wire.log.includes(0xf7), wire.log.includes(0xf6), wire.log.includes(0xfc),
+], [true, true, true]);
+eq("dongle status tracks battery & online", [dongleTransport.status.online, dongleTransport.status.battery], [true, 88]);
+wire.online = false;
+let offlineErr = false;
+try { await drvWireless.getProfiles(); } catch { offlineErr = true; }
+eq("dongle relay throws clear error when keyboard sleeps/offline", offlineErr, true);
+await drvWireless.close();
 
 // Close restores live lighting if still active
 await drv.rgbLiveSet({ esc: [255, 255, 255] });

@@ -15,8 +15,8 @@
 // properties or enums) so Node can run them directly for tests.
 
 import type {
-  AdvancedKey, DeviceSettings, KeyboardDefinition, KeyMap, KeySettings, LightingInfo, LightingSettings, ProfileInfo, Rgb,
-  SideLightingInfo, SideLightingSettings,
+  AdvancedKey, DeadzoneChange, DeviceSettings, KeyboardDefinition, KeyMap, KeySettings, LightingInfo, LightingSettings,
+  MacroEvent, MacroInfo, ProfileInfo, Rgb, SideLightingInfo, SideLightingSettings,
 } from "../types.ts";
 
 // Every feature the UI knows about. `todo: true` = no driver implements it yet (grep
@@ -25,12 +25,14 @@ import type {
 export const FEATURES = {
   actuation:     { label: "Actuation point", todo: false },
   rapid_trigger: { label: "Rapid trigger", todo: false },
+  deadzones:     { label: "Deadzones & release travel", todo: false },
   telemetry:     { label: "Live key travel", todo: false },
   rgb_live:      { label: "Live per-key lighting", todo: false },
   rgb_effects:   { label: "Saved lighting", todo: false },
   rgb_side:      { label: "Light bar & side lighting", todo: false },
   profiles:      { label: "Onboard profiles", todo: false },
   remap:         { label: "Key remapping", todo: false },
+  macros:        { label: "Onboard macros", todo: false },
   advanced_keys: { label: "Advanced keys", todo: false },
   gamepad:       { label: "Gamepad mode", todo: false },
   polling_rate:  { label: "Polling rate", todo: false },
@@ -86,6 +88,9 @@ export abstract class Driver {
   async setRapidTrigger(_keyIds: string[], _change: RapidTriggerChange): Promise<void> {
     throw new FeatureNotImplemented("rapid_trigger");
   }
+  async setDeadzones(_keyIds: string[], _change: DeadzoneChange): Promise<void> {
+    throw new FeatureNotImplemented("deadzones");
+  }
 
   // ---- live data -----------------------------------------------------------
   /** Key id -> current travel in mm. */
@@ -124,6 +129,11 @@ export abstract class Driver {
   /** Key id -> action keycode. */
   async getKeymap(_layer: number): Promise<KeyMap<number>> { throw new FeatureNotImplemented("remap"); }
   async setKeymap(_layer: number, _changes: KeyMap<number>): Promise<void> { throw new FeatureNotImplemented("remap"); }
+
+  // ---- onboard macros (macros) ----------------------------------------------
+  async getMacros(): Promise<MacroInfo> { throw new FeatureNotImplemented("macros"); }
+  async setMacro(_slot: number, _events: MacroEvent[], _repeat = 1): Promise<void> { throw new FeatureNotImplemented("macros"); }
+  async clearMacro(_slot: number): Promise<void> { throw new FeatureNotImplemented("macros"); }
 
   // ---- advanced keys --------------------------------------------------------
   /** Subset of editable advanced-key types supported by this driver (null = all). */

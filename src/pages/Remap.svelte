@@ -4,15 +4,36 @@
   import KeyPicker from "../components/KeyPicker.svelte";
   import SelectionHint from "../components/SelectionHint.svelte";
   import Toggle from "../components/Toggle.svelte";
+  import {
+    decodeMacroBind,
+    encodeMacroBind,
+    EPOMAKER_MODIFIERS,
+    MACRO_MODES,
+    MAX_MACRO_SLOTS,
+  } from "../lib/epomaker-macro";
   import { app } from "../lib/state.svelte";
   import type { DeviceSettings, KeyMap } from "../lib/types";
   import { plural } from "../lib/util";
 
   const layers = $derived(app.driver?.layers ?? 0);
+  const isEpomaker = $derived(app.driver?.keycodeSet === "epomaker");
   const layerName = (l: number) => (l === 0 ? "Base" : `Fn${l}`);
   const selected = $derived([...app.selection]);
   const map = $derived(app.remap.map);
   const first = $derived(selected[0] && map ? map[selected[0]] : null);
+  const firstMacro = $derived(first != null && isEpomaker ? decodeMacroBind(first) : null);
+  const firstModMask = $derived(first != null && isEpomaker && !firstMacro ? ((first >> 8) & 0xff) : 0);
+  const firstBaseHid = $derived(first != null && isEpomaker ? (firstMacro ? null : (first & 0xff)) : first);
+
+  let macroSlot = $state(0);
+  let macroMode = $state(0);
+
+  $effect(() => {
+    if (firstMacro) {
+      macroSlot = firstMacro.slot;
+      macroMode = firstMacro.mode;
+    }
+  });
 
   $effect(() => {
     void app.revision;
@@ -29,6 +50,24 @@
     const prev = Object.fromEntries(Object.keys(changes).map((id) => [id, app.remap.map![id]]));
     const ok = await app.apply(label, (d) => d.setKeymap(layer, changes), { reload: false, undo: (d) => d.setKeymap(layer, prev) });
     if (ok && app.remap.layer === layer) app.remap.map = { ...app.remap.map, ...changes };
+  }
+
+  function pickKey(code: number) {
+    const combined = isEpomaker && code > 0 && code <= 0xff ? ((firstModMask << 8) | code) : code;
+    assign(selected, () => combined, `${plural(selected.length, "key")} → ${app.keycodeName(combined)}`);
+  }
+
+  function toggleModifier(mask: number) {
+    if (!isEpomaker || !selected.length || !map) return;
+    const nextMod = firstModMask ^ mask;
+    const hid = firstBaseHid && firstBaseHid > 0 ? firstBaseHid : 0;
+    const combined = (nextMod << 8) | hid;
+    assign(selected, () => combined, `${plural(selected.length, "key")} → ${app.keycodeName(combined)}`);
+  }
+
+  function bindMacro() {
+    const code = encodeMacroBind(macroSlot, macroMode);
+    assign(selected, () => code, `${plural(selected.length, "key")} → ${app.keycodeName(code)}`);
   }
 
   // ---- Win / Mac, Win-lock
@@ -66,10 +105,46 @@
           <p class="muted">Select one or more keys above.</p>
         {:else}
           <div class="field">
-            <span>{selected.length === 1 ? app.keyName(selected[0]) : plural(selected.length, "key")} on {layerName(app.remap.layer)}</span>
-            <KeyPicker label="Key action" value={first}
-              onpick={(code) => assign(selected, () => code, `${plural(selected.length, "key")} → ${app.keycodeName(code)}`)} />
+            <div class="row between">
+              <span>{selected.length === 1 ? app.keyName(selected[0]) : plural(selected.length, "key")} on {layerName(app.remap.layer)}</span>
+              {#if isEpomaker && first != null && (firstModMask !== 0 || firstMacro)}
+                <span class="badge ok">{app.keycodeName(first)}</span>
+              {/if}
+            </div>
+            <KeyPicker label="Key action" value={firstBaseHid} onpick={pickKey} />
           </div>
+
+          {#if isEpomaker}
+            <div class="field">
+              <span>Combo modifiers (e.g. Ctrl + C, Alt + F4)</span>
+              <div class="row gap wrap">
+                {#each EPOMAKER_MODIFIERS as m (m.mask)}
+                  <button type="button" class="btn small" class:primary={(firstModMask & m.mask) !== 0}
+                    title={m.full} onclick={() => toggleModifier(m.mask)}>{m.label}</button>
+                {/each}
+              </div>
+            </div>
+
+            {#if app.remap.layer === 0 && app.driver?.has("macros")}
+              <div class="field">
+                <span>Bind onboard macro</span>
+                <div class="row gap wrap">
+                  <select class="input" bind:value={macroSlot} aria-label="Macro slot" style="width:auto">
+                    {#each { length: MAX_MACRO_SLOTS } as _, i}
+                      <option value={i}>Macro M{i + 1}</option>
+                    {/each}
+                  </select>
+                  <select class="input" bind:value={macroMode} aria-label="Macro mode" style="width:auto">
+                    {#each MACRO_MODES as m}
+                      <option value={m.value}>{m.label}</option>
+                    {/each}
+                  </select>
+                  <button type="button" class="btn small" onclick={bindMacro}>Bind</button>
+                </div>
+              </div>
+            {/if}
+          {/if}
+
           <div class="row gap wrap">
             <button class="btn ghost" onclick={() => assign(selected, (id) => app.defaultKeycode(id, app.remap.layer), "Reset to default")}>Reset to default</button>
           </div>

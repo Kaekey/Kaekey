@@ -1,9 +1,10 @@
 // Simulated keyboard so the UI can be built and tested without hardware.
 // Works with any keyboard definition. Nothing is saved; reloading resets it.
 
+import { MACRO_TOTAL_BYTES, MAX_MACRO_SLOTS, measureEpomakerMacroBytes } from "../epomaker-macro";
 import type {
-  AdvancedKey, DeviceSettings, EffectDirectionControl, KeyboardDefinition, KeyDef, KeyMap, KeySettings, LightingSettings,
-  ProfileInfo, Rgb, SideLightingInfo, SideLightingSettings,
+  AdvancedKey, DeadzoneChange, DeviceSettings, EffectDirectionControl, KeyboardDefinition, KeyDef, KeyMap, KeySettings,
+  LightingSettings, MacroEvent, MacroInfo, MacroSlot, ProfileInfo, Rgb, SideLightingInfo, SideLightingSettings,
 } from "../types";
 import { Driver, type Feature, type RapidTriggerChange } from "./base";
 
@@ -45,7 +46,8 @@ export class DemoDriver extends Driver {
   private profiles: ProfileInfo = { active: 0, names: ["", "", "", ""] };
   private keymaps: KeyMap<number>[];
   private advanced = new Map<string, AdvancedKey>();
-  private device: DeviceSettings = { pollingRate: 1000, pollingRates: [8000, 4000, 2000, 1000, 500, 250, 125], osMode: "win", winLock: false };
+  private macros: MacroSlot[];
+  private device: DeviceSettings;
 
   private settings: KeyMap<KeySettings>;
   private colors: KeyMap<Rgb> = {};
@@ -53,19 +55,46 @@ export class DemoDriver extends Driver {
 
   constructor(definition: KeyboardDefinition) {
     super(definition);
-    const caps: Feature[] = ["actuation", "rapid_trigger", "telemetry", "rgb_live",
-      "rgb_effects", "profiles", "remap", "advanced_keys", "polling_rate", "os_mode", "low_latency"];
+    const isEpomaker = definition.driver === "epomaker";
+    const caps: Feature[] = ["actuation", "rapid_trigger", "continuous_rt", "deadzones", "telemetry", "rgb_live",
+      "rgb_effects", "profiles", "remap", "advanced_keys", "macros", "polling_rate", "os_mode", "low_latency"];
     if (definition.driverOptions?.sideLight) caps.push("rgb_side");
     this.capabilities = new Set(caps);
     this.keycodeSet = definition.driver || "aula";
-    const transparent = definition.driver === "epomaker" ? 0 : 1;
+    this.device = isEpomaker
+      ? {
+          pollingRate: 1000,
+          pollingRates: [8000, 4000, 2000, 1000, 500, 250, 125],
+          osMode: "win",
+          debounce: 3,
+          antiGhosting: true,
+          rtStability: 1,
+          wasdSwap: false,
+          switchType: 0,
+        }
+      : { pollingRate: 1000, pollingRates: [8000, 4000, 2000, 1000, 500, 250, 125], osMode: "win", winLock: false };
+    const transparent = isEpomaker ? 0 : 1;
     const actuation = Math.min(1.6, definition.travel.max / 2);
     this.settings = Object.fromEntries(
-      this.keyIds.map((id) => [id, { actuation, rt: false, rtPress: 0.4, rtRelease: 0.4 }]),
+      this.keyIds.map((id) => [id, {
+        actuation,
+        release: actuation,
+        rt: false,
+        rtPress: 0.4,
+        rtRelease: 0.4,
+        topDeadzone: 0.1,
+        bottomDeadzone: 0.1,
+      }]),
     );
     const own = (k: KeyDef) => (typeof k.code === "number" ? k.code : 0);
     const keys = definition.layout.flat();
     this.keymaps = [0, 1, 2, 3].map((layer) => Object.fromEntries(keys.map((k) => [k.id, layer ? transparent : own(k)])));
+    this.macros = Array.from({ length: MAX_MACRO_SLOTS }, (_, slot) => ({
+      slot,
+      repeat: 1,
+      events: [],
+      bytesUsed: 0,
+    }));
   }
 
   info() { return { Mode: "Demo", Note: "Simulated keyboard. Changes are not saved." }; }
@@ -73,7 +102,19 @@ export class DemoDriver extends Driver {
   async getKeySettings() { return structuredClone(this.settings); }
 
   async setActuation(keyIds: string[], mm: number) {
-    for (const id of keyIds) this.settings[id].actuation = mm;
+    for (const id of keyIds) {
+      this.settings[id].actuation = mm;
+      this.settings[id].release = mm;
+    }
+  }
+
+  async setDeadzones(keyIds: string[], { top, bottom, release }: DeadzoneChange) {
+    for (const id of keyIds) {
+      const s = this.settings[id];
+      if (top != null) s.topDeadzone = top;
+      if (bottom != null) s.bottomDeadzone = bottom;
+      if (release != null) s.release = release;
+    }
   }
 
   async setRapidTrigger(keyIds: string[], { enabled, press, release }: RapidTriggerChange) {
@@ -148,6 +189,20 @@ export class DemoDriver extends Driver {
   }
   async clearAdvancedKey(id: string) {
     for (const [k, a] of this.advanced) if (k === id || ("other" in a && a.other === id)) this.advanced.delete(k);
+  }
+
+  async getMacros(): Promise<MacroInfo> {
+    return { count: MAX_MACRO_SLOTS, maxBytes: MACRO_TOTAL_BYTES, slots: structuredClone(this.macros) };
+  }
+  async setMacro(slot: number, events: MacroEvent[], repeat = 1) {
+    if (!(slot >= 0 && slot < MAX_MACRO_SLOTS)) throw new Error("macro slot out of range");
+    const bytesUsed = measureEpomakerMacroBytes(events);
+    if (bytesUsed > MACRO_TOTAL_BYTES) throw new Error(`Macro exceeds ${MACRO_TOTAL_BYTES}-byte limit`);
+    this.macros[slot] = { slot, repeat, events: structuredClone(events), bytesUsed };
+  }
+  async clearMacro(slot: number) {
+    if (!(slot >= 0 && slot < MAX_MACRO_SLOTS)) throw new Error("macro slot out of range");
+    this.macros[slot] = { slot, repeat: 1, events: [], bytesUsed: 0 };
   }
 
   async getDeviceSettings() { return structuredClone(this.device); }

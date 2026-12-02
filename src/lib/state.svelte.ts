@@ -3,6 +3,7 @@
 import { SvelteSet } from "svelte/reactivity";
 import { type Driver, FeatureNotImplemented } from "./drivers/base";
 import type { Connection, DriverEntry, PairedDevice } from "./drivers/registry";
+import { formatEpomakerKeycode } from "./epomaker-macro";
 import { toast } from "./toasts.svelte";
 import type { AdvancedKey, Keycode, KeyboardDefinition, KeyMap, KeySettings, ProfileInfo, Rgb } from "./types";
 
@@ -180,7 +181,15 @@ class AppState {
   }
 
   keycodeName(code: number) {
-    return this.keycodes.find((k) => k.code === code)?.name ?? `0x${code.toString(16).toUpperCase().padStart(4, "0")}`;
+    const exact = this.keycodes.find((k) => k.code === code)?.name;
+    if (exact) return exact;
+    if (this.driver?.keycodeSet === "epomaker") {
+      const formatted = formatEpomakerKeycode(code, (hid) =>
+        this.keycodes.find((k) => k.code === hid)?.name ?? `0x${hid.toString(16).toUpperCase().padStart(2, "0")}`,
+      );
+      if (formatted) return formatted;
+    }
+    return `0x${code.toString(16).toUpperCase().padStart(4, "0")}`;
   }
 
   async switchProfile(index: number) {
@@ -256,7 +265,7 @@ class AppState {
     }
   }
 
-  /** An undo step that puts `keys` back to their current actuation / rapid-trigger settings. */
+  /** An undo step that puts `keys` back to their current actuation / deadzone / rapid-trigger settings. */
   private restoreKeys(keys: string[]) {
     const saved = Object.fromEntries(keys.flatMap((id) => this.settings?.[id] ? [[id, { ...this.settings[id] }]] : []));
     return async (d: Driver) => {
@@ -268,6 +277,9 @@ class AppState {
       for (const [k, ids] of groups) {
         const s = JSON.parse(k) as KeySettings;
         if (d.has("actuation")) await d.setActuation(ids, s.actuation);
+        if (d.has("deadzones") && (s.topDeadzone != null || s.bottomDeadzone != null || s.release != null)) {
+          await d.setDeadzones(ids, { top: s.topDeadzone, bottom: s.bottomDeadzone, release: s.release });
+        }
         if (d.has("rapid_trigger")) {
           await d.setRapidTrigger(ids, s.rt ? { enabled: true, press: s.rtPress, release: s.rtRelease } : { enabled: false });
         }

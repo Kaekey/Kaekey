@@ -22,10 +22,19 @@ import {
   TOTAL_MATRIX_SLOTS,
   type EpomakerLightSetting,
 } from "../core/epomaker-core.ts";
+import {
+  decodeEpomakerMacro,
+  decodeMacroBind,
+  encodeEpomakerMacro,
+  encodeMacroBind,
+  MACRO_TOTAL_BYTES,
+  MAX_MACRO_SLOTS,
+} from "../epomaker-macro.ts";
 import type { FeatureReportTransport } from "../transport/types.ts";
 import type {
   AdvancedKey,
   AdvancedKeyType,
+  DeadzoneChange,
   DeviceSettings,
   EffectDirectionControl,
   KeyboardDefinition,
@@ -33,6 +42,9 @@ import type {
   KeySettings,
   LightingInfo,
   LightingSettings,
+  MacroEvent,
+  MacroInfo,
+  MacroSlot,
   ProfileInfo,
   Rgb,
   SideLightingInfo,
@@ -111,6 +123,7 @@ export const EPOMAKER_ADVANCED_KEY_TYPES: ReadonlySet<AdvancedKeyType> = new Set
   "toggle",
   "dks",
   "socd",
+  "combo_burst",
 ]);
 
 const MODE_TO_EFFECT_IDX = new Map<number, number>(EPOMAKER_EFFECT_ENTRIES.map(([m], i) => [m, i]));
@@ -119,6 +132,8 @@ const MIN_ACTUATION_MM = 0.1;
 const MAX_ACTUATION_MM = 3.3;
 const MIN_RT_MM = 0.01;
 const MAX_RT_MM = 2.0;
+const MIN_DEADZONE_MM = 0.0;
+const MAX_DEADZONE_MM = 1.0;
 const MIN_DKS_MM = 0.5;
 const MAX_DKS_MM = 2.5;
 
@@ -126,6 +141,7 @@ const sleep = (ms: number) => (ms > 0 ? new Promise<void>((r) => setTimeout(r, m
 const round2 = (v: number) => Math.round(v * 100) / 100;
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 const u16le = (buf: Uint8Array, off: number) => (off + 1 < buf.length ? buf[off] | (buf[off + 1] << 8) : 0);
+const isLikelyModMask = (m: number) => (m >= 1 && m <= 0x0f) || m === 0x10 || m === 0x20 || m === 0x40 || m === 0x80;
 
 function validOptionForEffect(effectIdx: number, opt: number): number {
   const ctrl = EPOMAKER_EFFECT_DIRECTIONS[effectIdx];
@@ -140,6 +156,7 @@ export interface EpomakerTiming {
   vendorSleepMs?: number;
   flashCommitMs?: number;
   livePacketDelayMs?: number;
+  connectionLabel?: string;
 }
 
 export class EpomakerDriver extends Driver {
@@ -162,11 +179,13 @@ export class EpomakerDriver extends Driver {
   private readonly vendorSleepMs: number;
   private readonly flashCommitMs: number;
   private readonly livePacketDelayMs: number;
+  private readonly connectionLabel?: string;
 
   private queue: Promise<unknown> = Promise.resolve();
   private facts: Record<string, string> = {};
   private savedLighting: EpomakerLightSetting | null = null;
   private liveFrame = new Map<string, Rgb>();
+  private comboBurstSlots = new Set<number>();
   private lastEffectIdx = 0;
   private lastBrightness = 4;
   private lastSpeed = 2;
@@ -194,16 +213,20 @@ export class EpomakerDriver extends Driver {
     this.vendorSleepMs = timing.vendorSleepMs ?? 100;
     this.flashCommitMs = timing.flashCommitMs ?? 250;
     this.livePacketDelayMs = timing.livePacketDelayMs ?? 2;
+    this.connectionLabel = timing.connectionLabel;
 
     const caps: Feature[] = [
       "actuation",
       "rapid_trigger",
+      "continuous_rt",
+      "deadzones",
       "telemetry",
       "rgb_live",
       "rgb_effects",
       "profiles",
       "remap",
       "advanced_keys",
+      "macros",
       "polling_rate",
       "os_mode",
     ];
@@ -280,6 +303,7 @@ export class EpomakerDriver extends Driver {
         Precision: feat.precisionMm,
         Travel: `${this.definition.travel.min}–${this.definition.travel.max} mm`,
       };
+      if (this.connectionLabel) facts.Connection = this.connectionLabel;
       if (rfVer != null) facts["RF Firmware"] = `0x${rfVer.toString(16).toUpperCase().padStart(4, "0")}`;
       if (battery != null) facts.Battery = `${battery}%`;
       this.facts = facts;
@@ -301,20 +325,31 @@ export class EpomakerDriver extends Driver {
   async getKeySettings(): Promise<KeyMap<KeySettings>> {
     return this.serialize(async () => {
       const act = await this.readMagneticBulkRaw(SUBOP.actuation);
+      const rel = await this.readMagneticBulkRaw(SUBOP.release);
       const mode = await this.readMagneticBulkRaw(SUBOP.keyMode);
       const rtp = await this.readMagneticBulkRaw(SUBOP.rtPress);
       const rtr = await this.readMagneticBulkRaw(SUBOP.rtRelease);
+      const top = await this.readMagneticBulkRaw(SUBOP.topDeadzone);
+      const bot = await this.readMagneticBulkRaw(SUBOP.bottomDeadzone);
       const out: KeyMap<KeySettings> = {};
       for (const [id, s] of this.slot) {
         const actRaw = u16le(act, s * 2);
+        const relRaw = u16le(rel, s * 2);
         const rt = this.core.modeRt(mode[s] ?? 0);
         const rtpRaw = u16le(rtp, s * 2);
         const rtrRaw = u16le(rtr, s * 2);
+        const actMm = actRaw > 0 ? round2(actRaw / STROKE_SCALE) : 2.0;
+        const relMm = relRaw > 0 ? round2(relRaw / STROKE_SCALE) : actMm;
+        const topRaw = top[s] ?? 0;
+        const botRaw = u16le(bot, s * 2);
         out[id] = {
-          actuation: actRaw > 0 ? round2(actRaw / STROKE_SCALE) : 2.0,
+          actuation: actMm,
+          release: relMm,
           rt,
           rtPress: rt ? round2(rtpRaw / STROKE_SCALE) : (rtpRaw > 0 ? round2(rtpRaw / STROKE_SCALE) : 0.2),
           rtRelease: rt ? round2(rtrRaw / STROKE_SCALE) : (rtrRaw > 0 ? round2(rtrRaw / STROKE_SCALE) : 0.2),
+          topDeadzone: round2(clamp(topRaw, 0, MAX_DEADZONE_MM * STROKE_SCALE) / STROKE_SCALE),
+          bottomDeadzone: round2(clamp(botRaw, 0, MAX_DEADZONE_MM * STROKE_SCALE) / STROKE_SCALE),
         };
       }
       return out;
@@ -330,6 +365,37 @@ export class EpomakerDriver extends Driver {
         const isLast = i === slots.length - 1;
         await this.sendRaw(this.core.setMagneticU16(SUBOP.actuation, slots[i], raw, false));
         await this.sendRaw(this.core.setMagneticU16(SUBOP.release, slots[i], raw, isLast));
+      }
+      await sleep(this.flashCommitMs);
+    });
+  }
+
+  async setDeadzones(keyIds: string[], { top, bottom, release }: DeadzoneChange) {
+    if (!keyIds.length) return;
+    const ops: { subOp: number; u16: boolean; raw: number }[] = [];
+    if (top != null) {
+      ops.push({ subOp: SUBOP.topDeadzone, u16: false, raw: Math.round(clamp(top, MIN_DEADZONE_MM, MAX_DEADZONE_MM) * STROKE_SCALE) });
+    }
+    if (bottom != null) {
+      ops.push({ subOp: SUBOP.bottomDeadzone, u16: true, raw: Math.round(clamp(bottom, MIN_DEADZONE_MM, MAX_DEADZONE_MM) * STROKE_SCALE) });
+    }
+    if (release != null) {
+      ops.push({ subOp: SUBOP.release, u16: true, raw: Math.round(clamp(release, MIN_ACTUATION_MM, MAX_ACTUATION_MM) * STROKE_SCALE) });
+    }
+    if (!ops.length) return;
+    const slots = keyIds.map((id) => this.slotOf(id));
+    await this.serialize(async () => {
+      for (let i = 0; i < slots.length; i++) {
+        const s = slots[i];
+        const isLastKey = i === slots.length - 1;
+        for (let j = 0; j < ops.length; j++) {
+          const op = ops[j];
+          const save = isLastKey && j === ops.length - 1;
+          const pkt = op.u16
+            ? this.core.setMagneticU16(op.subOp, s, op.raw, save)
+            : this.core.setMagneticU8(op.subOp, s, op.raw, save);
+          await this.sendRaw(pkt);
+        }
       }
       await sleep(this.flashCommitMs);
     });
@@ -761,7 +827,14 @@ export class EpomakerDriver extends Driver {
       const out: KeyMap<number> = {};
       for (const [id, s] of this.slot) {
         const off = s * 4;
-        out[id] = flat[off] === 0 ? ((flat[off + 1] << 8) | flat[off + 2]) : 0;
+        const b0 = flat[off], b1 = flat[off + 1], b2 = flat[off + 2];
+        if (layer === 0 && b0 === 0x09) {
+          out[id] = encodeMacroBind(b2, b1);
+        } else if (b0 === 0) {
+          out[id] = (b1 << 8) | b2;
+        } else {
+          out[id] = 0;
+        }
       }
       return out;
     });
@@ -776,10 +849,17 @@ export class EpomakerDriver extends Driver {
         const profile = this.core.decodeProfile(await this.queryRaw(this.core.getProfile()));
         for (let i = 0; i < entries.length; i++) {
           const [id, code] = entries[i];
-          const hid = code & 0xff;
-          const mod = (code >> 8) & 0xff;
+          const s = this.slotOf(id);
+          this.comboBurstSlots.delete(s);
           const isLast = i === entries.length - 1;
-          await this.sendRaw(this.core.setKeyMatrix(profile, this.slotOf(id), 0, isLast, 0, mod, hid, 0, 0));
+          const macro = decodeMacroBind(code);
+          if (macro) {
+            await this.sendRaw(this.core.setKeyMatrix(profile, s, 0, isLast, 0x09, macro.mode, macro.slot, 0, 0));
+          } else {
+            const hid = code & 0xff;
+            const mod = (code >> 8) & 0xff;
+            await this.sendRaw(this.core.setKeyMatrix(profile, s, 0, isLast, 0, mod, hid, 0, 0));
+          }
         }
         await sleep(this.vendorSleepMs);
       } else {
@@ -820,8 +900,14 @@ export class EpomakerDriver extends Driver {
         const adv = this.core.modeAdv(modeRaw[s] ?? 0);
         if (adv === MAG_MODE.normal) {
           const off = s * 4;
-          const b0 = layers[0][off], b1 = layers[0][off + 1], b2 = layers[0][off + 2];
-          if (b0 === 0 && b1 !== 0 && b2 !== 0) out.push({ type: "unknown", key: keyId });
+          const b0 = layers[0][off], b1 = layers[0][off + 1], b2 = layers[0][off + 2], b3 = layers[0][off + 3];
+          if (b0 === 0 && b1 !== 0 && b2 !== 0 && (b3 !== 0 || this.comboBurstSlots.has(s) || !isLikelyModMask(b1))) {
+            out.push({
+              type: "combo_burst",
+              key: keyId,
+              codes: b3 !== 0 ? [b1, b2, b3] : [b1, b2],
+            });
+          }
         } else if (adv === MAG_MODE.mt) {
           out.push({
             type: "mod_tap",
@@ -866,6 +952,7 @@ export class EpomakerDriver extends Driver {
 
   private async clearAdvancedKeyRaw(keyId: string) {
     const s = this.slotOf(keyId);
+    const wasComboBurst = this.comboBurstSlots.delete(s);
     const modeRaw = await this.readMagneticBulkRaw(SUBOP.keyMode);
     const socdRaw = await this.readMagneticBulkRaw(SUBOP.socdPartner);
     const curMode = modeRaw[s] ?? 0;
@@ -895,11 +982,12 @@ export class EpomakerDriver extends Driver {
       return;
     }
 
-    // Check if layer 0 holds a Combo Burst (RYCB: b0=0, b1!=0, b2!=0) and restore default if so.
+    // Check if layer 0 holds a Combo Burst (RYCB) and restore default if so.
     const profile = this.core.decodeProfile(await this.queryRaw(this.core.getProfile()));
     const l0 = await this.readMatrixPagesRaw(profile, 0);
     const off = s * 4;
-    if (l0[off] === 0 && l0[off + 1] !== 0 && l0[off + 2] !== 0) {
+    if (l0[off] === 0 && l0[off + 1] !== 0 && l0[off + 2] !== 0
+        && (l0[off + 3] !== 0 || wasComboBurst || !isLikelyModMask(l0[off + 1]))) {
       const defHid = this.defaultCode.get(s) ?? 0;
       for (let l = 0; l < 4; l++) {
         await this.sendRaw(this.core.setKeyMatrix(profile, s, l, l === 3, 0, 0, l === 0 ? defHid : 0, 0, 0));
@@ -975,9 +1063,55 @@ export class EpomakerDriver extends Driver {
           await sleep(this.flashCommitMs);
           break;
         }
+        case "combo_burst": {
+          const codes = item.codes.map((c) => c & 0xff).filter((c) => c > 0).slice(0, 3);
+          if (codes.length < 2) throw new Error("Combo burst requires 2 or 3 non-zero keys");
+          await this.sendRaw(this.core.setKeyMatrix(profile, slot, 0, true, 0, codes[0], codes[1], codes[2] ?? 0, 4));
+          this.comboBurstSlots.add(slot);
+          await sleep(this.flashCommitMs);
+          break;
+        }
         default:
           throw new Error(`advanced key type "${item.type}" is not supported on Epomaker G84 HE`);
       }
+    });
+  }
+
+  // ---- onboard macros (0x0B / 0x8B paired-256) -----------------------------
+
+  async getMacros(): Promise<MacroInfo> {
+    return this.serialize(async () => {
+      const slots: MacroSlot[] = [];
+      for (let s = 0; s < MAX_MACRO_SLOTS; s++) {
+        const raw = new Uint8Array(MACRO_TOTAL_BYTES);
+        for (let p = 0; p < 4; p++) {
+          const reply = await this.queryRaw(this.core.getMacroPaired256(s, p));
+          raw.set(reply.subarray(0, 64), p * 64);
+        }
+        slots.push(decodeEpomakerMacro(s, raw));
+      }
+      return { count: MAX_MACRO_SLOTS, maxBytes: MACRO_TOTAL_BYTES, slots };
+    });
+  }
+
+  async setMacro(slot: number, events: MacroEvent[], repeat = 1) {
+    if (!(slot >= 0 && slot < MAX_MACRO_SLOTS)) throw new Error(`macro slot must be 0-${MAX_MACRO_SLOTS - 1}`);
+    const { raw } = encodeEpomakerMacro(events, repeat);
+    await this.serialize(async () => {
+      for (const pkt of this.core.setMacroPackets(slot, raw)) {
+        await this.sendRaw(pkt);
+      }
+      await sleep(this.flashCommitMs);
+    });
+  }
+
+  async clearMacro(slot: number) {
+    if (!(slot >= 0 && slot < MAX_MACRO_SLOTS)) throw new Error(`macro slot must be 0-${MAX_MACRO_SLOTS - 1}`);
+    await this.serialize(async () => {
+      for (const pkt of this.core.setMacroPackets(slot, new Uint8Array(MACRO_TOTAL_BYTES))) {
+        await this.sendRaw(pkt);
+      }
+      await sleep(this.flashCommitMs);
     });
   }
 
@@ -987,10 +1121,19 @@ export class EpomakerDriver extends Driver {
     return this.serialize(async () => {
       const opts = this.core.decodeKbOptions(await this.queryRaw(this.core.getKbOptions()));
       const rate = this.core.decodePollingRate(await this.queryRaw(this.core.getPollingRate()));
+      const debounce = this.core.decodeDebounce(await this.queryRaw(this.core.getDebounce()));
+      const sw = await this.readMagneticBulkRaw(SUBOP.switchType);
+      const firstSlot = this.slot.values().next().value ?? 0;
+      const switchType = clamp(sw[firstSlot] ?? 0, 0, 5);
       return {
         pollingRate: rate ?? undefined,
         pollingRates: [...POLLING_HZ],
         osMode: opts.osMode === OS_MODE.mac ? "mac" : "win",
+        debounce: clamp(debounce || 1, 1, 10),
+        antiGhosting: opts.antiGhosting,
+        rtStability: clamp(opts.rtStability, 0, 3),
+        wasdSwap: opts.wasdSwap,
+        switchType,
       };
     });
   }
@@ -998,11 +1141,29 @@ export class EpomakerDriver extends Driver {
   async setDeviceSettings(change: DeviceSettings) {
     let reconnects = false;
     await this.serialize(async () => {
-      if (change.osMode) {
+      if (change.osMode != null || change.antiGhosting != null || change.rtStability != null || change.wasdSwap != null) {
         const cur = this.core.decodeKbOptions(await this.queryRaw(this.core.getKbOptions()));
-        const osMode = change.osMode === "mac" ? OS_MODE.mac : OS_MODE.win;
-        await this.sendRaw(this.core.setKbOptions({ ...cur, osMode }));
+        const next = {
+          ...cur,
+          osMode: change.osMode ? (change.osMode === "mac" ? OS_MODE.mac : OS_MODE.win) : cur.osMode,
+          antiGhosting: change.antiGhosting != null ? change.antiGhosting : cur.antiGhosting,
+          rtStability: change.rtStability != null ? clamp(Math.round(change.rtStability), 0, 3) : cur.rtStability,
+          wasdSwap: change.wasdSwap != null ? change.wasdSwap : cur.wasdSwap,
+        };
+        await this.sendRaw(this.core.setKbOptions(next));
         await sleep(this.vendorSleepMs);
+      }
+      if (change.debounce != null) {
+        await this.sendRaw(this.core.setDebounce(clamp(Math.round(change.debounce), 1, 10)));
+        await sleep(this.vendorSleepMs);
+      }
+      if (change.switchType != null) {
+        const val = clamp(Math.round(change.switchType), 0, 5);
+        const slots = [...this.slot.values()];
+        for (let i = 0; i < slots.length; i++) {
+          await this.sendRaw(this.core.setMagneticU8(SUBOP.switchType, slots[i], val, i === slots.length - 1));
+        }
+        await sleep(this.flashCommitMs);
       }
       if (change.pollingRate != null) {
         const code = POLLING_HZ.indexOf(change.pollingRate as (typeof POLLING_HZ)[number]);
