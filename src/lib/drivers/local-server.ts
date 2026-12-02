@@ -5,9 +5,10 @@
 // The server only answers pages on localhost.
 
 import type {
-  AdvancedKey, DeviceSettings, KeyboardDefinition, KeyMap, KeySettings, LightingInfo, LightingSettings, ProfileInfo, Rgb,
+  AdvancedKey, AdvancedKeyType, DeviceSettings, KeyboardDefinition, KeyMap, KeySettings, LightingInfo, LightingSettings, ProfileInfo, Rgb,
 } from "../types.ts";
 import { Driver, FEATURES, FeatureNotImplemented, type Feature, type RapidTriggerChange } from "./base.ts";
+import { EPOMAKER_ADVANCED_KEY_TYPES } from "./epomaker.ts";
 
 export interface ServerDevice {
   id: string;
@@ -64,6 +65,7 @@ function advToServer(a: AdvancedKey): Record<string, unknown> {
   const o: Record<string, unknown> = { ...a };
   if ("depth" in a) { o.depthUm = Math.round(a.depth * 1000); delete o.depth; }
   if ("depths" in a) { o.depthsUm = a.depths.map((d) => Math.round(d * 1000)); delete o.depths; }
+  if (a.type === "toggle") o.longPress = a.holdMs > 0;
   return mapKeys(o, snake);
 }
 
@@ -73,6 +75,8 @@ export class LocalServerDriver extends Driver {
   capabilities: ReadonlySet<Feature> = new Set<Feature>();
   layers = 0;
   keycodeSet: string | null = null;
+  override canRenameProfiles = true;
+  override advancedKeyTypes: ReadonlySet<AdvancedKeyType> | null = null;
 
   private readonly base: string;
   private readonly deviceId: string;
@@ -82,6 +86,10 @@ export class LocalServerDriver extends Driver {
     super(definition);
     this.deviceId = deviceId;
     this.base = base;
+    if (definition.driver === "epomaker") {
+      this.canRenameProfiles = false;
+      this.advancedKeyTypes = EPOMAKER_ADVANCED_KEY_TYPES;
+    }
   }
 
   async open() {

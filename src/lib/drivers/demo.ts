@@ -12,7 +12,7 @@ export class DemoDriver extends Driver {
   readonly capabilities: ReadonlySet<Feature> = new Set<Feature>(["actuation", "rapid_trigger", "telemetry", "rgb_live",
     "rgb_effects", "profiles", "remap", "advanced_keys", "polling_rate", "os_mode", "low_latency"]);
   readonly layers = 4;
-  readonly keycodeSet = "aula";
+  readonly keycodeSet: string;
 
   private lighting: LightingSettings = {
     on: true, effect: 3, brightness: 3, speed: 2, direction: false, sleepMinutes: 5, staticColor: 0, effectColor: 0,
@@ -31,13 +31,15 @@ export class DemoDriver extends Driver {
 
   constructor(definition: KeyboardDefinition) {
     super(definition);
+    this.keycodeSet = definition.driver || "aula";
+    const transparent = definition.driver === "epomaker" ? 0 : 1;
     const actuation = Math.min(1.6, definition.travel.max / 2);
     this.settings = Object.fromEntries(
       this.keyIds.map((id) => [id, { actuation, rt: false, rtPress: 0.4, rtRelease: 0.4 }]),
     );
     const own = (k: KeyDef) => (typeof k.code === "number" ? k.code : 0);
     const keys = definition.layout.flat();
-    this.keymaps = [0, 1, 2, 3].map((layer) => Object.fromEntries(keys.map((k) => [k.id, layer ? 1 : own(k)])));
+    this.keymaps = [0, 1, 2, 3].map((layer) => Object.fromEntries(keys.map((k) => [k.id, layer ? transparent : own(k)])));
   }
 
   info() { return { Mode: "Demo", Note: "Simulated keyboard. Changes are not saved." }; }

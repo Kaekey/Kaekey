@@ -27,7 +27,7 @@ function eq(name: string, got: unknown, want: unknown) {
 
 const recs = (rs: number[][]) => rs.map(([key, field, value]) => ({ key, field, value }));
 
-for (const file of readdirSync(join(here, "fixtures")).filter((f) => f.endsWith(".json"))) {
+for (const file of readdirSync(join(here, "fixtures")).filter((f) => f.startsWith("aula-") && f.endsWith(".json"))) {
   const fx = JSON.parse(readFileSync(join(here, "fixtures", file), "utf8"));
 
   for (const v of fx.encode) {

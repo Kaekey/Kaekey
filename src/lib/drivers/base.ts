@@ -103,6 +103,8 @@ export abstract class Driver {
   async setKeyColors(_colors: KeyMap<Rgb>): Promise<void> { throw new FeatureNotImplemented("rgb_effects"); }
 
   // ---- profiles -------------------------------------------------------------
+  /** False when the keyboard stores numbered profiles without text names. */
+  readonly canRenameProfiles: boolean = true;
   async getProfiles(): Promise<ProfileInfo> { throw new FeatureNotImplemented("profiles"); }
   /** Every setting changes with the profile; callers reload what they show. */
   async setActiveProfile(_index: number): Promise<void> { throw new FeatureNotImplemented("profiles"); }
@@ -118,6 +120,8 @@ export abstract class Driver {
   async setKeymap(_layer: number, _changes: KeyMap<number>): Promise<void> { throw new FeatureNotImplemented("remap"); }
 
   // ---- advanced keys --------------------------------------------------------
+  /** Subset of editable advanced-key types supported by this driver (null = all). */
+  readonly advancedKeyTypes: ReadonlySet<import("../types.ts").AdvancedKeyType> | null = null;
   async getAdvancedKeys(): Promise<AdvancedKey[]> { throw new FeatureNotImplemented("advanced_keys"); }
   /** Replaces whatever the key (and `other`, for pairs) had. */
   async setAdvancedKey(_item: AdvancedKey): Promise<void> { throw new FeatureNotImplemented("advanced_keys"); }

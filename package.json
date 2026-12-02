@@ -5,15 +5,20 @@
   "license": "GPL-3.0-or-later",
   "type": "module",
   "scripts": {
-    "build:wasm": "asc wasm/aula-core-as/assembly/index.ts --outFile public/wasm/aula_core.wasm --optimize --runtime stub --use abort= --noAssert",
+    "build:wasm:aula": "asc wasm/aula-core-as/assembly/index.ts --outFile public/wasm/aula_core.wasm --optimize --runtime stub --use abort= --noAssert",
+    "build:wasm:epomaker": "asc wasm/epomaker-core-as/assembly/index.ts --outFile public/wasm/epomaker_core.wasm --optimize --runtime stub --use abort= --noAssert",
+    "build:wasm": "npm run build:wasm:aula && npm run build:wasm:epomaker",
     "predev": "npm run build:wasm",
     "dev": "vite",
     "prebuild": "npm run build:wasm",
     "build": "vite build",
     "preview": "vite preview",
     "check": "svelte-check --tsconfig ./tsconfig.json",
-    "test:core": "npm run build:wasm && node wasm/test-core.ts",
-    "test:hw": "npm run build:wasm && node wasm/test-driver-hw.ts"
+    "test:core:aula": "npm run build:wasm:aula && node wasm/test-core.ts",
+    "test:core:epomaker": "npm run build:wasm:epomaker && node wasm/test-epomaker-core.ts",
+    "test:driver:epomaker": "npm run build:wasm:epomaker && node wasm/test-epomaker-driver.ts",
+    "test:core": "npm run build:wasm && node wasm/test-core.ts && node wasm/test-epomaker-core.ts && node wasm/test-epomaker-driver.ts",
+    "test:hw": "npm run build:wasm:aula && node wasm/test-driver-hw.ts"
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "7.3.2",

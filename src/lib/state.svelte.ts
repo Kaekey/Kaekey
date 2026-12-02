@@ -268,7 +268,9 @@ class AppState {
       for (const [k, ids] of groups) {
         const s = JSON.parse(k) as KeySettings;
         if (d.has("actuation")) await d.setActuation(ids, s.actuation);
-        if (d.has("rapid_trigger")) await d.setRapidTrigger(ids, { enabled: s.rt, press: s.rtPress, release: s.rtRelease });
+        if (d.has("rapid_trigger")) {
+          await d.setRapidTrigger(ids, s.rt ? { enabled: true, press: s.rtPress, release: s.rtRelease } : { enabled: false });
+        }
       }
     };
   }

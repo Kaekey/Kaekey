@@ -92,8 +92,10 @@
             <button class:active={device.osMode === "mac"} role="radio" aria-checked={device.osMode === "mac"}
               onclick={() => setDevice({ osMode: "mac" }, "macOS mode")}>macOS</button>
           </div>
-          <label class="row gap"><Toggle label="Lock Windows key" checked={!!device.winLock}
-            onchange={(on) => setDevice({ winLock: on }, on ? "Windows key locked" : "Windows key unlocked")} /><span>Lock the Windows key</span></label>
+          {#if device.winLock !== undefined}
+            <label class="row gap"><Toggle label="Lock Windows key" checked={!!device.winLock}
+              onchange={(on) => setDevice({ winLock: on }, on ? "Windows key locked" : "Windows key unlocked")} /><span>Lock the Windows key</span></label>
+          {/if}
         {:else}
           <p class="muted">Reading…</p>
         {/if}

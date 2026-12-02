@@ -8,3 +8,11 @@ export interface ReportTransport {
   onReport(listener: (data: Uint8Array) => void): () => void;
   close(): Promise<void>;
 }
+
+export interface FeatureReportTransport {
+  /** Send one 64-byte feature report (report id 0). */
+  sendFeature(report: Uint8Array): Promise<void>;
+  /** Receive one 64-byte feature report (report id 0, report id stripped). */
+  receiveFeature(): Promise<Uint8Array>;
+  close(): Promise<void>;
+}

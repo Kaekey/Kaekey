@@ -1,0 +1,818 @@
+// Epomaker RY5088 Hall-effect keyboard driver (G84 HE JIS): actuation, rapid trigger,
+// live travel, live and saved lighting, onboard profiles, remapping (base + Win/Mac Fn
+// layers), advanced keys (Mod-Tap, Toggle, DKS, SOCD), polling rate and OS mode.
+//
+// Transport-agnostic: protocol bytes come from the WebAssembly core (EpomakerCore) and
+// travel over any FeatureReportTransport (WebHID in the browser, mock/hidraw in tests).
+// Keyboard definitions give each key a `slot` (0..127 RY5088 column-major matrix index).
+
+import {
+  COMMON_COLORS,
+  EpomakerCore,
+  KEY_LIGHT_MODE,
+  MAG_MODE,
+  OS_MODE,
+  POLLING_HZ,
+  PROFILES,
+  STROKE_SCALE,
+  SUBOP,
+  TOTAL_MATRIX_SLOTS,
+  type EpomakerLightSetting,
+} from "../core/epomaker-core.ts";
+import type { FeatureReportTransport } from "../transport/types.ts";
+import type {
+  AdvancedKey,
+  AdvancedKeyType,
+  DeviceSettings,
+  KeyboardDefinition,
+  KeyMap,
+  KeySettings,
+  LightingInfo,
+  LightingSettings,
+  ProfileInfo,
+  Rgb,
+} from "../types.ts";
+import { Driver, type Feature, type RapidTriggerChange } from "./base.ts";
+
+export const EPOMAKER_EFFECT_ENTRIES: readonly [number, string][] = [
+  [KEY_LIGHT_MODE.alwaysOn, "Static"],
+  [KEY_LIGHT_MODE.breath, "Breath"],
+  [KEY_LIGHT_MODE.neon, "Neon"],
+  [KEY_LIGHT_MODE.wave, "Wave"],
+  [KEY_LIGHT_MODE.ripple, "Ripple"],
+  [KEY_LIGHT_MODE.raindrop, "Raindrop"],
+  [KEY_LIGHT_MODE.snake, "Snake"],
+  [KEY_LIGHT_MODE.pressAction, "Press Action"],
+  [KEY_LIGHT_MODE.converge, "Converge"],
+  [KEY_LIGHT_MODE.sineWave, "Sine Wave"],
+  [KEY_LIGHT_MODE.kaleidoscope, "Kaleidoscope"],
+  [KEY_LIGHT_MODE.lineWave, "Line Wave"],
+  [KEY_LIGHT_MODE.laser, "Laser"],
+  [KEY_LIGHT_MODE.circleWave, "Circle Wave"],
+  [KEY_LIGHT_MODE.dazzling, "Dazzling"],
+  [KEY_LIGHT_MODE.rainDown, "Rain Down"],
+  [KEY_LIGHT_MODE.meteor, "Meteor"],
+  [KEY_LIGHT_MODE.pressActionOff, "Press Action Off"],
+  [KEY_LIGHT_MODE.train, "Train"],
+  [KEY_LIGHT_MODE.fireworks, "Fireworks"],
+  [KEY_LIGHT_MODE.userPicture, "Custom (per-key)"],
+];
+
+export const EPOMAKER_EFFECTS = EPOMAKER_EFFECT_ENTRIES.map(([, label]) => label);
+export const EPOMAKER_SLEEP_OPTIONS = [0, 1, 2, 3, 5, 10, 15, 20, 30, 60];
+export const EPOMAKER_ADVANCED_KEY_TYPES: ReadonlySet<AdvancedKeyType> = new Set<AdvancedKeyType>([
+  "mod_tap",
+  "toggle",
+  "dks",
+  "socd",
+]);
+
+const MODE_TO_EFFECT_IDX = new Map<number, number>(EPOMAKER_EFFECT_ENTRIES.map(([m], i) => [m, i]));
+const CUSTOM_EFFECT_IDX = EPOMAKER_EFFECT_ENTRIES.length - 1;
+const MIN_ACTUATION_MM = 0.1;
+const MAX_ACTUATION_MM = 3.3;
+const MIN_RT_MM = 0.01;
+const MAX_RT_MM = 2.0;
+const MIN_DKS_MM = 0.5;
+const MAX_DKS_MM = 2.5;
+
+const sleep = (ms: number) => (ms > 0 ? new Promise<void>((r) => setTimeout(r, ms)) : Promise.resolve());
+const round2 = (v: number) => Math.round(v * 100) / 100;
+const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+const u16le = (buf: Uint8Array, off: number) => (off + 1 < buf.length ? buf[off] | (buf[off + 1] << 8) : 0);
+
+export interface EpomakerTiming {
+  sendDelayMs?: number;
+  readDelayMs?: number;
+  vendorSleepMs?: number;
+  flashCommitMs?: number;
+  livePacketDelayMs?: number;
+}
+
+export class EpomakerDriver extends Driver {
+  static readonly id = "epomaker";
+  static readonly label = "Epomaker";
+  readonly capabilities: ReadonlySet<Feature> = new Set<Feature>([
+    "actuation",
+    "rapid_trigger",
+    "telemetry",
+    "rgb_live",
+    "rgb_effects",
+    "profiles",
+    "remap",
+    "advanced_keys",
+    "polling_rate",
+    "os_mode",
+  ]);
+  readonly layers = 4;
+  readonly keycodeSet = "epomaker";
+  readonly canRenameProfiles = false;
+  readonly advancedKeyTypes = EPOMAKER_ADVANCED_KEY_TYPES;
+
+  private readonly core: EpomakerCore;
+  private readonly transport: FeatureReportTransport;
+  private readonly slot = new Map<string, number>();
+  private readonly idBySlot = new Map<number, string>();
+  private readonly defaultCode = new Map<number, number>();
+  private readonly sendDelayMs: number;
+  private readonly readDelayMs: number;
+  private readonly vendorSleepMs: number;
+  private readonly flashCommitMs: number;
+  private readonly livePacketDelayMs: number;
+
+  private queue: Promise<unknown> = Promise.resolve();
+  private facts: Record<string, string> = {};
+  private savedLighting: EpomakerLightSetting | null = null;
+  private liveFrame = new Map<number, Rgb>();
+  private lastEffectIdx = 0;
+  private palette: Rgb[] = COMMON_COLORS.map(([r, g, b]) => [r, g, b]);
+  private colorSlot = 0;
+
+  constructor(
+    definition: KeyboardDefinition,
+    transport: FeatureReportTransport,
+    core: EpomakerCore,
+    timing: EpomakerTiming = {},
+  ) {
+    super(definition);
+    this.transport = transport;
+    this.core = core;
+    this.sendDelayMs = timing.sendDelayMs ?? 10;
+    this.readDelayMs = timing.readDelayMs ?? 10;
+    this.vendorSleepMs = timing.vendorSleepMs ?? 100;
+    this.flashCommitMs = timing.flashCommitMs ?? 250;
+    this.livePacketDelayMs = timing.livePacketDelayMs ?? 2;
+
+    for (const k of definition.layout.flat()) {
+      if (typeof k.slot !== "number" || k.slot < 0 || k.slot >= TOTAL_MATRIX_SLOTS) {
+        throw new Error(`key "${k.id}" has no valid numeric "slot" (0..127) in ${definition.id}`);
+      }
+      this.slot.set(k.id, k.slot);
+      this.idBySlot.set(k.slot, k.id);
+      if (typeof k.code === "number") this.defaultCode.set(k.slot, k.code & 0xff);
+    }
+  }
+
+  // ---- serialized feature-report I/O ---------------------------------------
+
+  private serialize<T>(fn: () => Promise<T>): Promise<T> {
+    const p = this.queue.then(fn, fn);
+    this.queue = p.catch(() => undefined);
+    return p;
+  }
+
+  private async sendRaw(packet: Uint8Array, delayMs = this.sendDelayMs) {
+    if (delayMs > 0) await sleep(delayMs);
+    await this.transport.sendFeature(packet);
+  }
+
+  private async queryRaw(packet: Uint8Array): Promise<Uint8Array> {
+    await this.sendRaw(packet);
+    if (this.readDelayMs > 0) await sleep(this.readDelayMs);
+    return this.transport.receiveFeature();
+  }
+
+  private async readMagneticBulkRaw(subOp: number): Promise<Uint8Array> {
+    const pages = this.core.bulkPages(subOp);
+    const out = new Uint8Array(pages * 64);
+    for (let p = 0; p < pages; p++) {
+      const reply = await this.queryRaw(this.core.getMagneticBulk(subOp, p));
+      out.set(reply.subarray(0, 64), p * 64);
+    }
+    return out;
+  }
+
+  private slotOf(id: string): number {
+    const s = this.slot.get(id);
+    if (s == null) throw new Error(`unknown key "${id}"`);
+    return s;
+  }
+
+  // ---- lifecycle -----------------------------------------------------------
+
+  async open() {
+    await this.serialize(async () => {
+      const ident = this.core.decodeUsbVersion(await this.queryRaw(this.core.getUsbVersion()));
+      const feat = this.core.decodeFeatureList(await this.queryRaw(this.core.getFeatureList()));
+      const rfVer = this.core.decodeRfVersion(await this.queryRaw(this.core.getRfVersion()));
+      const battery = this.core.decodeBattery(await this.queryRaw(this.core.getBattery()));
+
+      const facts: Record<string, string> = {
+        Model: this.definition.name,
+        "Device ID": String(ident.deviceId),
+        Firmware: `0x${ident.usbVersion.toString(16).toUpperCase().padStart(4, "0")}`,
+        Precision: feat.precisionMm,
+        Travel: `${this.definition.travel.min}–${this.definition.travel.max} mm`,
+      };
+      if (rfVer != null) facts["RF Firmware"] = `0x${rfVer.toString(16).toUpperCase().padStart(4, "0")}`;
+      if (battery != null) facts.Battery = `${battery}%`;
+      this.facts = facts;
+    });
+  }
+
+  async close() {
+    try {
+      if (this.savedLighting) await this.rgbLiveRelease();
+    } finally {
+      await this.transport.close();
+    }
+  }
+
+  info() { return this.facts; }
+
+  // ---- per-key performance -------------------------------------------------
+
+  async getKeySettings(): Promise<KeyMap<KeySettings>> {
+    return this.serialize(async () => {
+      const act = await this.readMagneticBulkRaw(SUBOP.actuation);
+      const mode = await this.readMagneticBulkRaw(SUBOP.keyMode);
+      const rtp = await this.readMagneticBulkRaw(SUBOP.rtPress);
+      const rtr = await this.readMagneticBulkRaw(SUBOP.rtRelease);
+      const out: KeyMap<KeySettings> = {};
+      for (const [id, s] of this.slot) {
+        const actRaw = u16le(act, s * 2);
+        const rt = this.core.modeRt(mode[s] ?? 0);
+        const rtpRaw = u16le(rtp, s * 2);
+        const rtrRaw = u16le(rtr, s * 2);
+        out[id] = {
+          actuation: actRaw > 0 ? round2(actRaw / STROKE_SCALE) : 2.0,
+          rt,
+          rtPress: rt ? round2(rtpRaw / STROKE_SCALE) : (rtpRaw > 0 ? round2(rtpRaw / STROKE_SCALE) : 0.2),
+          rtRelease: rt ? round2(rtrRaw / STROKE_SCALE) : (rtrRaw > 0 ? round2(rtrRaw / STROKE_SCALE) : 0.2),
+        };
+      }
+      return out;
+    });
+  }
+
+  async setActuation(keyIds: string[], mm: number) {
+    if (!keyIds.length) return;
+    const slots = keyIds.map((id) => this.slotOf(id));
+    const raw = Math.round(clamp(mm, MIN_ACTUATION_MM, MAX_ACTUATION_MM) * STROKE_SCALE);
+    await this.serialize(async () => {
+      for (let i = 0; i < slots.length; i++) {
+        const isLast = i === slots.length - 1;
+        await this.sendRaw(this.core.setMagneticU16(SUBOP.actuation, slots[i], raw, false));
+        await this.sendRaw(this.core.setMagneticU16(SUBOP.release, slots[i], raw, isLast));
+      }
+      await sleep(this.flashCommitMs);
+    });
+  }
+
+  async setRapidTrigger(keyIds: string[], { enabled, press, release }: RapidTriggerChange) {
+    if (!keyIds.length) return;
+    const slots = keyIds.map((id) => this.slotOf(id));
+    await this.serialize(async () => {
+      // Preserve each key's existing actuation, release travel, RT distances (when omitted)
+      // and advanced-key mode bits (e.g. SOCD/DKS/MT/TGL).
+      const act = await this.readMagneticBulkRaw(SUBOP.actuation);
+      const rel = await this.readMagneticBulkRaw(SUBOP.release);
+      const mode = await this.readMagneticBulkRaw(SUBOP.keyMode);
+      const rtp = await this.readMagneticBulkRaw(SUBOP.rtPress);
+      const rtr = await this.readMagneticBulkRaw(SUBOP.rtRelease);
+
+      for (let i = 0; i < slots.length; i++) {
+        const s = slots[i];
+        const isLast = i === slots.length - 1;
+        const advMode = this.core.modeAdv(mode[s] ?? 0);
+        const curAct = u16le(act, s * 2);
+        const effAct = curAct > 0 ? clamp(curAct, MIN_ACTUATION_MM * STROKE_SCALE, MAX_ACTUATION_MM * STROKE_SCALE) : 200;
+        const curRel = u16le(rel, s * 2);
+        const effRel = curRel > 0 ? clamp(curRel, MIN_ACTUATION_MM * STROKE_SCALE, MAX_ACTUATION_MM * STROKE_SCALE) : effAct;
+
+        if (enabled) {
+          const curPress = u16le(rtp, s * 2);
+          const curRtRel = u16le(rtr, s * 2);
+          const effPress = press != null
+            ? Math.round(clamp(press, MIN_RT_MM, MAX_RT_MM) * STROKE_SCALE)
+            : (curPress > 0 ? clamp(curPress, 1, MAX_RT_MM * STROKE_SCALE) : 20);
+          const effRtRel = release != null
+            ? Math.round(clamp(release, MIN_RT_MM, MAX_RT_MM) * STROKE_SCALE)
+            : (curRtRel > 0 ? clamp(curRtRel, 1, MAX_RT_MM * STROKE_SCALE) : 20);
+
+          await this.sendRaw(this.core.setMagneticU8(SUBOP.keyMode, s, this.core.withRt(advMode, true), false));
+          await this.sendRaw(this.core.setMagneticU16(SUBOP.actuation, s, effAct, false));
+          await this.sendRaw(this.core.setMagneticU16(SUBOP.rtPress, s, effPress, false));
+          await this.sendRaw(this.core.setMagneticU16(SUBOP.rtRelease, s, effRtRel, isLast));
+        } else {
+          await this.sendRaw(this.core.setMagneticU8(SUBOP.keyMode, s, this.core.withRt(advMode, false), false));
+          await this.sendRaw(this.core.setMagneticU16(SUBOP.actuation, s, effAct, false));
+          await this.sendRaw(this.core.setMagneticU16(SUBOP.release, s, effRel, isLast));
+        }
+      }
+      await sleep(this.flashCommitMs);
+    });
+  }
+
+  // ---- live data -----------------------------------------------------------
+
+  async telemetry(): Promise<KeyMap<number>> {
+    return this.serialize(async () => {
+      const flat = new Uint8Array(4 * 64);
+      for (let p = 0; p < 4; p++) {
+        const reply = await this.queryRaw(this.core.getMagneticBulk(SUBOP.liveTravel, p));
+        flat.set(this.core.decodeLiveTravelPage(reply, p), p * 64);
+      }
+      const out: KeyMap<number> = {};
+      for (const [id, s] of this.slot) out[id] = round2(u16le(flat, s * 2) / STROKE_SCALE);
+      return out;
+    });
+  }
+
+  // ---- live RGB ------------------------------------------------------------
+
+  async rgbLiveSet(colors: KeyMap<Rgb>) {
+    await this.serialize(async () => {
+      if (!this.savedLighting) {
+        const current = this.core.decodeKeyLight(await this.queryRaw(this.core.getKeyLight()));
+        await this.sendRaw(this.core.setKeyLight({
+          mode: KEY_LIGHT_MODE.screenColor,
+          brightness: Math.max(1, current.brightness),
+          speed: 0,
+          rgb: [0, 0, 0],
+          dazzle: false,
+          option: 0,
+        }));
+        await sleep(this.vendorSleepMs);
+        this.savedLighting = current;
+      }
+      for (const [id, rgb] of Object.entries(colors)) {
+        const s = this.slot.get(id);
+        if (s != null) this.liveFrame.set(s, [rgb[0] & 0xff, rgb[1] & 0xff, rgb[2] & 0xff]);
+      }
+      const buf = new Uint8Array(TOTAL_MATRIX_SLOTS * 3);
+      for (const [s, [r, g, b]] of this.liveFrame) {
+        buf[s * 3] = r; buf[s * 3 + 1] = g; buf[s * 3 + 2] = b;
+      }
+      for (const pkt of this.core.syncColorPackets(buf)) {
+        await this.sendRaw(pkt, this.livePacketDelayMs);
+      }
+    });
+  }
+
+  async rgbLiveRelease() {
+    await this.serialize(async () => {
+      if (!this.savedLighting) return;
+      const saved = this.savedLighting;
+      await this.sendRaw(this.core.setKeyLight(saved));
+      await sleep(this.vendorSleepMs);
+      this.savedLighting = null;
+      this.liveFrame.clear();
+    });
+  }
+
+  // ---- saved lighting ------------------------------------------------------
+
+  private encodeViberLighting(current: EpomakerLightSetting, sleepMinutes: number): LightingSettings {
+    const [r, g, b] = current.rgb;
+    if (!current.dazzle
+        && current.mode !== KEY_LIGHT_MODE.off
+        && current.mode !== KEY_LIGHT_MODE.userPicture
+        && current.mode !== KEY_LIGHT_MODE.screenColor) {
+      const idx = this.palette.findIndex(([pr, pg, pb]) => pr === r && pg === g && pb === b);
+      if (idx >= 0) this.colorSlot = idx;
+      else this.palette[this.colorSlot] = [r, g, b];
+    }
+    const effectIdx = MODE_TO_EFFECT_IDX.get(current.mode) ?? this.lastEffectIdx;
+    if (MODE_TO_EFFECT_IDX.has(current.mode)) this.lastEffectIdx = effectIdx;
+
+    return {
+      on: current.mode !== KEY_LIGHT_MODE.off,
+      effect: effectIdx,
+      brightness: current.brightness,
+      speed: current.speed,
+      direction: current.mode !== KEY_LIGHT_MODE.userPicture && !!(current.option & 1),
+      sleepMinutes,
+      staticColor: current.dazzle ? 7 : this.colorSlot,
+      effectColor: current.dazzle ? 0 : this.colorSlot + 1,
+      colors: this.palette.map(([cr, cg, cb]) => [cr, cg, cb] as Rgb),
+      superResponse: false,
+    };
+  }
+
+  async getLighting(): Promise<LightingInfo> {
+    return this.serialize(async () => {
+      const current = this.savedLighting ?? this.core.decodeKeyLight(await this.queryRaw(this.core.getKeyLight()));
+      const slp = this.core.decodeSleepTime(await this.queryRaw(this.core.getSleepTime()));
+      const sleepMin = Math.round(slp.rf24SleepS / 60);
+      const sleepOptions = EPOMAKER_SLEEP_OPTIONS.includes(sleepMin)
+        ? [...EPOMAKER_SLEEP_OPTIONS]
+        : [...EPOMAKER_SLEEP_OPTIONS, sleepMin].sort((a, b) => a - b);
+      return {
+        settings: this.encodeViberLighting(current, sleepMin),
+        effects: EPOMAKER_EFFECTS,
+        staticEffect: 0,
+        customEffect: CUSTOM_EFFECT_IDX,
+        maxBrightness: 4,
+        maxSpeed: 4,
+        sleepOptions,
+      };
+    });
+  }
+
+  async setLighting(change: Partial<LightingSettings>) {
+    await this.serialize(async () => {
+      const current = this.savedLighting ?? this.core.decodeKeyLight(await this.queryRaw(this.core.getKeyLight()));
+      const slp = this.core.decodeSleepTime(await this.queryRaw(this.core.getSleepTime()));
+      const s = { ...this.encodeViberLighting(current, Math.round(slp.rf24SleepS / 60)), ...change };
+
+      if (s.effect < 0 || s.effect >= EPOMAKER_EFFECT_ENTRIES.length
+          || s.brightness < 0 || s.brightness > 4
+          || s.speed < 0 || s.speed > 4) {
+        throw new Error("effect, brightness or speed out of range");
+      }
+
+      if (change.colors) {
+        for (let i = 0; i < Math.min(7, s.colors.length); i++) {
+          const [r, g, b] = s.colors[i];
+          this.palette[i] = [clamp(Math.round(r), 0, 255), clamp(Math.round(g), 0, 255), clamp(Math.round(b), 0, 255)];
+        }
+      }
+
+      const targetMode = s.on ? EPOMAKER_EFFECT_ENTRIES[s.effect][0] : KEY_LIGHT_MODE.off;
+      this.lastEffectIdx = s.effect;
+
+      let dazzle: boolean;
+      if (targetMode === KEY_LIGHT_MODE.alwaysOn) {
+        dazzle = s.staticColor === 7;
+        if (!dazzle && s.staticColor >= 0 && s.staticColor < 7) this.colorSlot = s.staticColor;
+      } else {
+        dazzle = s.effectColor === 0;
+        if (!dazzle && s.effectColor >= 1 && s.effectColor <= 7) this.colorSlot = s.effectColor - 1;
+      }
+
+      const updated: EpomakerLightSetting = {
+        mode: targetMode,
+        brightness: s.brightness,
+        speed: s.speed,
+        rgb: [...this.palette[this.colorSlot]] as Rgb,
+        dazzle,
+        option: targetMode === KEY_LIGHT_MODE.userPicture ? 0 : (s.direction ? 1 : 0),
+      };
+
+      if (this.savedLighting) {
+        this.savedLighting = updated;
+      } else {
+        await this.sendRaw(this.core.setKeyLight(updated));
+        await sleep(this.vendorSleepMs);
+      }
+
+      if (change.sleepMinutes != null) {
+        const secs = Math.max(0, Math.round(change.sleepMinutes)) * 60;
+        await this.sendRaw(this.core.setSleepTime({ ...slp, rf24SleepS: secs, btSleepS: secs }));
+        await sleep(this.vendorSleepMs);
+      }
+    });
+  }
+
+  private async readUserPicRaw(slot = 0): Promise<Uint8Array> {
+    const flat = new Uint8Array(6 * 64);
+    for (let p = 0; p < 6; p++) {
+      const reply = await this.queryRaw(this.core.getUserPicture(slot, p));
+      flat.set(reply.subarray(0, 64), p * 64);
+    }
+    return flat;
+  }
+
+  async getKeyColors(): Promise<KeyMap<Rgb>> {
+    return this.serialize(async () => {
+      const flat = await this.readUserPicRaw(0);
+      const out: KeyMap<Rgb> = {};
+      for (const [id, s] of this.slot) {
+        const off = s * 3;
+        out[id] = [flat[off] ?? 0, flat[off + 1] ?? 0, flat[off + 2] ?? 0];
+      }
+      return out;
+    });
+  }
+
+  async setKeyColors(colors: KeyMap<Rgb>) {
+    await this.serialize(async () => {
+      const existing = await this.readUserPicRaw(0);
+      const buf = new Uint8Array(TOTAL_MATRIX_SLOTS * 3);
+      buf.set(existing.subarray(0, buf.length));
+      for (const [id, [r, g, b]] of Object.entries(colors)) {
+        const s = this.slot.get(id);
+        if (s != null) {
+          buf[s * 3] = clamp(Math.round(r), 0, 255);
+          buf[s * 3 + 1] = clamp(Math.round(g), 0, 255);
+          buf[s * 3 + 2] = clamp(Math.round(b), 0, 255);
+        }
+      }
+      for (const pkt of this.core.setUserPicturePackets(buf, 0)) {
+        await this.sendRaw(pkt);
+      }
+      await sleep(this.vendorSleepMs);
+    });
+  }
+
+  // ---- profiles ------------------------------------------------------------
+
+  async getProfiles(): Promise<ProfileInfo> {
+    return this.serialize(async () => {
+      const active = this.core.decodeProfile(await this.queryRaw(this.core.getProfile()));
+      return { active, names: Array.from({ length: PROFILES }, () => "") };
+    });
+  }
+
+  async setActiveProfile(index: number) {
+    if (!(index >= 0 && index < PROFILES)) throw new Error(`profile must be 0-${PROFILES - 1}`);
+    await this.serialize(async () => {
+      await this.sendRaw(this.core.setProfile(index));
+      await sleep(this.vendorSleepMs > 0 ? Math.max(200, this.vendorSleepMs) : 0);
+    });
+  }
+
+  async renameProfile(_index: number, _name: string) {
+    throw new Error("Epomaker G84 HE does not store onboard profile names");
+  }
+
+  // ---- remapping -----------------------------------------------------------
+
+  private async readMatrixPagesRaw(profile: number, layer: number): Promise<Uint8Array> {
+    const flat = new Uint8Array(8 * 64);
+    for (let p = 0; p < 8; p++) {
+      const reply = await this.queryRaw(this.core.getKeyMatrix(profile, layer, p));
+      flat.set(reply.subarray(0, 64), p * 64);
+    }
+    return flat;
+  }
+
+  private async readFnPagesRaw(sysCode: number, fnLayer: number): Promise<Uint8Array> {
+    const flat = new Uint8Array(8 * 64);
+    for (let p = 0; p < 8; p++) {
+      const reply = await this.queryRaw(this.core.getFnMatrix(sysCode, fnLayer, p));
+      flat.set(reply.subarray(0, 64), p * 64);
+    }
+    return flat;
+  }
+
+  async getKeymap(layer: number): Promise<KeyMap<number>> {
+    if (!(layer >= 0 && layer < this.layers)) throw new Error(`layer must be 0-${this.layers - 1}`);
+    return this.serialize(async () => {
+      let flat: Uint8Array;
+      if (layer === 0) {
+        const profile = this.core.decodeProfile(await this.queryRaw(this.core.getProfile()));
+        flat = await this.readMatrixPagesRaw(profile, 0);
+      } else {
+        const opts = this.core.decodeKbOptions(await this.queryRaw(this.core.getKbOptions()));
+        const sysCode = opts.osMode === OS_MODE.mac ? OS_MODE.mac : OS_MODE.win;
+        flat = await this.readFnPagesRaw(sysCode, layer - 1);
+      }
+      const out: KeyMap<number> = {};
+      for (const [id, s] of this.slot) {
+        const off = s * 4;
+        out[id] = flat[off] === 0 ? ((flat[off + 1] << 8) | flat[off + 2]) : 0;
+      }
+      return out;
+    });
+  }
+
+  async setKeymap(layer: number, changes: KeyMap<number>) {
+    if (!(layer >= 0 && layer < this.layers)) throw new Error(`layer must be 0-${this.layers - 1}`);
+    const entries = Object.entries(changes);
+    if (!entries.length) return;
+    await this.serialize(async () => {
+      if (layer === 0) {
+        const profile = this.core.decodeProfile(await this.queryRaw(this.core.getProfile()));
+        for (let i = 0; i < entries.length; i++) {
+          const [id, code] = entries[i];
+          const hid = code & 0xff;
+          const mod = (code >> 8) & 0xff;
+          const isLast = i === entries.length - 1;
+          await this.sendRaw(this.core.setKeyMatrix(profile, this.slotOf(id), 0, isLast, 0, mod, hid, 0, 0));
+        }
+        await sleep(this.vendorSleepMs);
+      } else {
+        const opts = this.core.decodeKbOptions(await this.queryRaw(this.core.getKbOptions()));
+        const sysCode = opts.osMode === OS_MODE.mac ? OS_MODE.mac : OS_MODE.win;
+        for (const [id, code] of entries) {
+          const hid = code & 0xff;
+          const mod = (code >> 8) & 0xff;
+          await this.sendRaw(this.core.setFnKey(sysCode, layer - 1, this.slotOf(id), mod, hid));
+        }
+        await sleep(this.vendorSleepMs);
+      }
+    });
+  }
+
+  // ---- advanced keys -------------------------------------------------------
+
+  async getAdvancedKeys(): Promise<AdvancedKey[]> {
+    return this.serialize(async () => {
+      const profile = this.core.decodeProfile(await this.queryRaw(this.core.getProfile()));
+      const layers: Uint8Array[] = [];
+      for (let l = 0; l < 4; l++) layers.push(await this.readMatrixPagesRaw(profile, l));
+      const modeRaw = await this.readMagneticBulkRaw(SUBOP.keyMode);
+      const dksTravel = await this.readMagneticBulkRaw(SUBOP.dksStartTravel);
+      const dksStates = await this.readMagneticBulkRaw(SUBOP.dksBulkModes);
+      const mtTime = await this.readMagneticBulkRaw(SUBOP.mtHoldTime);
+      const socdRaw = await this.readMagneticBulkRaw(SUBOP.socdPartner);
+
+      const layerHid = (l: number, s: number) => {
+        const off = s * 4;
+        return layers[l][off + 1] !== 0 ? layers[l][off + 1] : layers[l][off + 2];
+      };
+
+      const out: AdvancedKey[] = [];
+      const seenSocd = new Set<string>();
+
+      for (const [s, keyId] of this.idBySlot) {
+        const adv = this.core.modeAdv(modeRaw[s] ?? 0);
+        if (adv === MAG_MODE.normal) {
+          const off = s * 4;
+          const b0 = layers[0][off], b1 = layers[0][off + 1], b2 = layers[0][off + 2];
+          if (b0 === 0 && b1 !== 0 && b2 !== 0) out.push({ type: "unknown", key: keyId });
+        } else if (adv === MAG_MODE.mt) {
+          out.push({
+            type: "mod_tap",
+            key: keyId,
+            hold: layerHid(0, s),
+            tap: layerHid(1, s),
+            holdMs: (mtTime[s] ?? 20) * 10,
+          });
+        } else if (adv === MAG_MODE.tglHold || adv === MAG_MODE.tglTap) {
+          out.push({
+            type: "toggle",
+            key: keyId,
+            code: layerHid(0, s),
+            holdMs: adv === MAG_MODE.tglHold ? 200 : 0,
+          });
+        } else if (adv === MAG_MODE.dks) {
+          const rawT = u16le(dksTravel, s * 2);
+          const codes = [0, 1, 2, 3].map((l) => layerHid(l, s));
+          const masks = [0, 1, 2, 3].map((l) => dksStates[l * TOTAL_MATRIX_SLOTS + s] ?? 0);
+          out.push({
+            type: "dks",
+            key: keyId,
+            codes,
+            masks,
+            depth: round2((rawT > 0 ? rawT : 100) / STROKE_SCALE),
+          });
+        } else if (adv === MAG_MODE.snap) {
+          const partner = socdRaw[s] ?? 0;
+          const partnerId = this.idBySlot.get(partner);
+          if (partnerId && partner !== s) {
+            const pairKey = s < partner ? `${s}:${partner}` : `${partner}:${s}`;
+            if (!seenSocd.has(pairKey)) {
+              seenSocd.add(pairKey);
+              out.push({ type: "socd", key: keyId, other: partnerId, mode: 0 });
+            }
+          }
+        }
+      }
+      return out;
+    });
+  }
+
+  private async clearAdvancedKeyRaw(keyId: string) {
+    const s = this.slotOf(keyId);
+    const modeRaw = await this.readMagneticBulkRaw(SUBOP.keyMode);
+    const socdRaw = await this.readMagneticBulkRaw(SUBOP.socdPartner);
+    const curMode = modeRaw[s] ?? 0;
+    const adv = this.core.modeAdv(curMode);
+    const rt = this.core.modeRt(curMode);
+
+    if (adv === MAG_MODE.snap) {
+      const partner = socdRaw[s] ?? 0;
+      if (partner !== s && this.idBySlot.has(partner)) {
+        const partnerRt = this.core.modeRt(modeRaw[partner] ?? 0);
+        await this.sendRaw(this.core.setMagneticU8(SUBOP.keyMode, s, this.core.withRt(MAG_MODE.normal, rt), false));
+        await this.sendRaw(this.core.setMagneticU8(SUBOP.keyMode, partner, this.core.withRt(MAG_MODE.normal, partnerRt), true));
+        await sleep(this.flashCommitMs);
+        return;
+      }
+    }
+
+    if (adv !== MAG_MODE.normal) {
+      const profile = this.core.decodeProfile(await this.queryRaw(this.core.getProfile()));
+      const defHid = this.defaultCode.get(s) ?? 0;
+      for (let l = 0; l < 4; l++) {
+        await this.sendRaw(this.core.setKeyMatrix(profile, s, l, l === 3, 0, 0, l === 0 ? defHid : 0, 0, 0));
+      }
+      await sleep(this.flashCommitMs);
+      await this.sendRaw(this.core.setMagneticU8(SUBOP.keyMode, s, this.core.withRt(MAG_MODE.normal, rt), true));
+      await sleep(this.flashCommitMs);
+      return;
+    }
+
+    // Check if layer 0 holds a Combo Burst (RYCB: b0=0, b1!=0, b2!=0) and restore default if so.
+    const profile = this.core.decodeProfile(await this.queryRaw(this.core.getProfile()));
+    const l0 = await this.readMatrixPagesRaw(profile, 0);
+    const off = s * 4;
+    if (l0[off] === 0 && l0[off + 1] !== 0 && l0[off + 2] !== 0) {
+      const defHid = this.defaultCode.get(s) ?? 0;
+      for (let l = 0; l < 4; l++) {
+        await this.sendRaw(this.core.setKeyMatrix(profile, s, l, l === 3, 0, 0, l === 0 ? defHid : 0, 0, 0));
+      }
+      await sleep(this.flashCommitMs);
+      await this.sendRaw(this.core.setMagneticU8(SUBOP.keyMode, s, this.core.withRt(MAG_MODE.normal, rt), true));
+      await sleep(this.flashCommitMs);
+    }
+  }
+
+  async clearAdvancedKey(keyId: string) {
+    await this.serialize(() => this.clearAdvancedKeyRaw(keyId));
+  }
+
+  async setAdvancedKey(item: AdvancedKey) {
+    const slot = this.slotOf(item.key);
+    const otherSlot = "other" in item ? this.slotOf(item.other) : null;
+    if (otherSlot != null && otherSlot === slot) throw new Error("SOCD pair requires two distinct keys");
+
+    await this.serialize(async () => {
+      await this.clearAdvancedKeyRaw(item.key);
+      if ("other" in item) await this.clearAdvancedKeyRaw(item.other);
+
+      const modeRaw = await this.readMagneticBulkRaw(SUBOP.keyMode);
+      const rt = this.core.modeRt(modeRaw[slot] ?? 0);
+      const profile = this.core.decodeProfile(await this.queryRaw(this.core.getProfile()));
+
+      switch (item.type) {
+        case "mod_tap": {
+          const holdHid = item.hold & 0xff;
+          const tapHid = item.tap & 0xff;
+          if (!holdHid || !tapHid) throw new Error("Mod-tap requires non-zero tap and hold keys");
+          const holdUnits = clamp(Math.round(clamp(item.holdMs, 10, 2550) / 10), 1, 255);
+          await this.sendRaw(this.core.setKeyMatrix(profile, slot, 0, false, 0, holdHid, 0, 0, 0));
+          await this.sendRaw(this.core.setKeyMatrix(profile, slot, 1, true, 0, tapHid, 0, 0, 0));
+          await sleep(this.flashCommitMs);
+          await this.sendRaw(this.core.setMagneticU8(SUBOP.mtHoldTime, slot, holdUnits, false));
+          await this.sendRaw(this.core.setMagneticU8(SUBOP.keyMode, slot, this.core.withRt(MAG_MODE.mt, rt), true));
+          await sleep(this.flashCommitMs);
+          break;
+        }
+        case "toggle": {
+          const hid = item.code & 0xff;
+          if (!hid) throw new Error("Toggle requires a non-zero key");
+          const modeVal = item.holdMs > 0 ? MAG_MODE.tglHold : MAG_MODE.tglTap;
+          await this.sendRaw(this.core.setKeyMatrix(profile, slot, 0, true, 0, hid, 0, 0, 0));
+          await sleep(this.flashCommitMs);
+          await this.sendRaw(this.core.setMagneticU8(SUBOP.keyMode, slot, this.core.withRt(modeVal, rt), true));
+          await sleep(this.flashCommitMs);
+          break;
+        }
+        case "dks": {
+          const depthRaw = Math.round(clamp(item.depth, MIN_DKS_MM, MAX_DKS_MM) * STROKE_SCALE);
+          const stateBytes = [0, 1, 2, 3].map((i) => (item.masks[i] ?? 0) & 0xff);
+          for (let l = 0; l < 4; l++) {
+            const hid = (item.codes[l] ?? 0) & 0xff;
+            await this.sendRaw(this.core.setKeyMatrix(profile, slot, l, l === 3, 0, hid, 0, 0, 0));
+          }
+          await sleep(this.flashCommitMs);
+          await this.sendRaw(this.core.setMagneticU8(SUBOP.keyMode, slot, this.core.withRt(MAG_MODE.dks, rt), false));
+          await this.sendRaw(this.core.setMagneticU16(SUBOP.dksStartTravel, slot, depthRaw, false));
+          await this.sendRaw(this.core.setMagneticBytes(SUBOP.dksTriggerModes, slot, stateBytes, true));
+          await sleep(this.flashCommitMs);
+          break;
+        }
+        case "socd": {
+          const b = otherSlot!;
+          const rtB = this.core.modeRt(modeRaw[b] ?? 0);
+          await this.sendRaw(this.core.setMagneticU8(SUBOP.keyMode, slot, this.core.withRt(MAG_MODE.snap, rt), false));
+          await this.sendRaw(this.core.setMagneticU8(SUBOP.keyMode, b, this.core.withRt(MAG_MODE.snap, rtB), false));
+          await this.sendRaw(this.core.setMagneticU8(SUBOP.socdPartner, slot, b, false));
+          await this.sendRaw(this.core.setMagneticU8(SUBOP.socdPartner, b, slot, true));
+          await sleep(this.flashCommitMs);
+          break;
+        }
+        default:
+          throw new Error(`advanced key type "${item.type}" is not supported on Epomaker G84 HE`);
+      }
+    });
+  }
+
+  // ---- device settings -----------------------------------------------------
+
+  async getDeviceSettings(): Promise<DeviceSettings> {
+    return this.serialize(async () => {
+      const opts = this.core.decodeKbOptions(await this.queryRaw(this.core.getKbOptions()));
+      const rate = this.core.decodePollingRate(await this.queryRaw(this.core.getPollingRate()));
+      return {
+        pollingRate: rate ?? undefined,
+        pollingRates: [...POLLING_HZ],
+        osMode: opts.osMode === OS_MODE.mac ? "mac" : "win",
+      };
+    });
+  }
+
+  async setDeviceSettings(change: DeviceSettings) {
+    let reconnects = false;
+    await this.serialize(async () => {
+      if (change.osMode) {
+        const cur = this.core.decodeKbOptions(await this.queryRaw(this.core.getKbOptions()));
+        const osMode = change.osMode === "mac" ? OS_MODE.mac : OS_MODE.win;
+        await this.sendRaw(this.core.setKbOptions({ ...cur, osMode }));
+        await sleep(this.vendorSleepMs);
+      }
+      if (change.pollingRate != null) {
+        const code = POLLING_HZ.indexOf(change.pollingRate as (typeof POLLING_HZ)[number]);
+        if (code < 0) throw new Error(`polling rate must be one of ${POLLING_HZ.join(", ")} Hz`);
+        await this.sendRaw(this.core.setPollingRate(code));
+        await sleep(this.vendorSleepMs);
+        reconnects = true;
+      }
+    });
+    if (reconnects) return { reconnects: true };
+  }
+}

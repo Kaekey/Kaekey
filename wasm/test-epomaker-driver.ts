@@ -1,0 +1,291 @@
+// End-to-end driver test: real EpomakerDriver + EpomakerCore (wasm) + G84 HE JIS
+// keyboard definition against a stateful in-memory mock FeatureReportTransport.
+//   npm run test:driver:epomaker
+
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { EpomakerCore, KEY_LIGHT_MODE, MAG_MODE, OS_MODE, SUBOP } from "../src/lib/core/epomaker-core.ts";
+import { EpomakerDriver } from "../src/lib/drivers/epomaker.ts";
+import type { FeatureReportTransport } from "../src/lib/transport/types.ts";
+import type { KeyboardDefinition } from "../src/lib/types.ts";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const def: KeyboardDefinition = JSON.parse(readFileSync(join(here, "../public/keyboards/epomaker-g84-he-jis.json"), "utf8"));
+const core = await EpomakerCore.load(readFileSync(join(here, "../public/wasm/epomaker_core.wasm")));
+
+/** Stateful mock G84 HE JIS device mirroring RY5088 firmware memory layout. */
+class MockG84Transport implements FeatureReportTransport {
+  sent: Uint8Array[] = [];
+  closed = false;
+  profile = 0;
+  pollingCode = 0; // 8000 Hz
+  osMode = OS_MODE.win;
+  fnIndex = 0;
+  antiGhosting = true;
+  rtStability = 2;
+  wasdSwap = false;
+  sleep = [120, 120, 1800, 1800];
+  keyLight = new Uint8Array([0x87, KEY_LIGHT_MODE.alwaysOn, 2, 4, 7, 255, 0, 0]);
+
+  actuation = new Uint8Array(256);
+  release = new Uint8Array(256);
+  rtPress = new Uint8Array(256);
+  rtRelease = new Uint8Array(256);
+  dksTravel = new Uint8Array(256);
+  mtTime = new Uint8Array(128).fill(20);
+  keyMode = new Uint8Array(128);
+  socdPartner = new Uint8Array(128);
+  dksStates = new Uint8Array(512);
+  liveTravel = new Uint8Array(256);
+  userPic = new Uint8Array(6 * 64);
+  layers = Array.from({ length: 4 }, () => new Uint8Array(8 * 64));
+  fnLayers = [
+    Array.from({ length: 4 }, () => new Uint8Array(8 * 64)),
+    Array.from({ length: 4 }, () => new Uint8Array(8 * 64)),
+  ];
+
+  private lastReply = new Uint8Array(64);
+
+  constructor() {
+    for (let s = 0; s < 128; s++) {
+      this.actuation[s * 2] = 110; // 1.10 mm
+      this.release[s * 2] = 110;
+      this.rtPress[s * 2] = 20;    // 0.20 mm
+      this.rtRelease[s * 2] = 20;
+      this.keyMode[s] = 0x80;      // NORMAL + RT on
+    }
+    // Populate default HID codes on layer 0
+    for (const k of def.layout.flat()) {
+      const s = k.slot as number;
+      const c = typeof k.code === "number" ? k.code : 0;
+      this.layers[0][s * 4 + 2] = c & 0xff;
+    }
+    // Simulate W (slot 14) pressed to 1.45 mm
+    this.liveTravel[14 * 2] = 145;
+  }
+
+  async sendFeature(report: Uint8Array) {
+    this.sent.push(report.slice());
+    const cmd = report[0];
+    const reply = new Uint8Array(64);
+    reply[0] = cmd;
+
+    if (cmd === 0x8f) {
+      reply.set([0x8f, 0x77, 0x0e, 0x00, 0x00, 0, 0, 0x04, 0x04, 0, 0, 1]);
+    } else if (cmd === 0xe6) {
+      reply.set([0xe6, 0xaa, 0, 0]);
+    } else if (cmd === 0x80) {
+      reply.set([0x80, 0x01, 0x02]);
+    } else if (cmd === 0x82) {
+      reply.set([0x82, 92]);
+    } else if (cmd === 0x83) {
+      reply[2] = this.pollingCode;
+    } else if (cmd === 0x03) {
+      this.pollingCode = report[2];
+    } else if (cmd === 0x84) {
+      reply[1] = this.profile;
+    } else if (cmd === 0x04) {
+      this.profile = report[1];
+    } else if (cmd === 0x89) {
+      reply.set([0x89, this.osMode, this.fnIndex, this.antiGhosting ? 1 : 0, this.rtStability, this.wasdSwap ? 1 : 0]);
+    } else if (cmd === 0x09) {
+      this.osMode = report[1]; this.fnIndex = report[2];
+      this.antiGhosting = report[3] !== 0; this.rtStability = report[4]; this.wasdSwap = report[5] === 1;
+    } else if (cmd === 0x87) {
+      reply.set(this.keyLight);
+    } else if (cmd === 0x07) {
+      this.keyLight = report.slice(0, 8);
+      this.keyLight[0] = 0x87;
+    } else if (cmd === 0x91) {
+      for (let i = 0; i < 4; i++) {
+        reply[8 + i * 2] = this.sleep[i] & 0xff;
+        reply[9 + i * 2] = (this.sleep[i] >> 8) & 0xff;
+      }
+    } else if (cmd === 0x11) {
+      for (let i = 0; i < 4; i++) this.sleep[i] = report[8 + i * 2] | (report[9 + i * 2] << 8);
+    } else if (cmd === 0x8c) {
+      const page = report[3];
+      reply.set(this.userPic.subarray(page * 64, (page + 1) * 64));
+    } else if (cmd === 0x0c) {
+      const pkt = report[3];
+      const len = report[4];
+      this.userPic.set(report.subarray(8, 8 + len), pkt * 56);
+    } else if (cmd === 0x8a) {
+      const page = report[3], layer = report[4];
+      reply.set(this.layers[layer].subarray(page * 64, (page + 1) * 64));
+    } else if (cmd === 0x0a) {
+      const slot = report[2], layer = report[6];
+      this.layers[layer].set(report.subarray(8, 12), slot * 4);
+    } else if (cmd === 0x90) {
+      const sys = report[1], fnLayer = report[2], page = report[4];
+      reply.set(this.fnLayers[sys][fnLayer].subarray(page * 64, (page + 1) * 64));
+    } else if (cmd === 0x10) {
+      const sys = report[1], fnLayer = report[2], slot = report[3];
+      this.fnLayers[sys][fnLayer].set(report.subarray(8, 12), slot * 4);
+    } else if (cmd === 0xe5) {
+      const subOp = report[1], page = report[3];
+      const src = {
+        [SUBOP.actuation]: this.actuation,
+        [SUBOP.release]: this.release,
+        [SUBOP.rtPress]: this.rtPress,
+        [SUBOP.rtRelease]: this.rtRelease,
+        [SUBOP.dksStartTravel]: this.dksTravel,
+        [SUBOP.mtHoldTime]: this.mtTime,
+        [SUBOP.keyMode]: this.keyMode,
+        [SUBOP.socdPartner]: this.socdPartner,
+        [SUBOP.dksBulkModes]: this.dksStates,
+        [SUBOP.liveTravel]: this.liveTravel,
+      }[subOp];
+      if (src) reply.set(src.subarray(page * 64, (page + 1) * 64));
+    } else if (cmd === 0x65) {
+      const subOp = report[1], slot = report[3];
+      if (subOp === SUBOP.actuation) this.actuation.set(report.subarray(8, 10), slot * 2);
+      else if (subOp === SUBOP.release) this.release.set(report.subarray(8, 10), slot * 2);
+      else if (subOp === SUBOP.rtPress) this.rtPress.set(report.subarray(8, 10), slot * 2);
+      else if (subOp === SUBOP.rtRelease) this.rtRelease.set(report.subarray(8, 10), slot * 2);
+      else if (subOp === SUBOP.dksStartTravel) this.dksTravel.set(report.subarray(8, 10), slot * 2);
+      else if (subOp === SUBOP.mtHoldTime) this.mtTime[slot] = report[8];
+      else if (subOp === SUBOP.keyMode) this.keyMode[slot] = report[8];
+      else if (subOp === SUBOP.socdPartner) this.socdPartner[slot] = report[8];
+      else if (subOp === SUBOP.dksTriggerModes) {
+        for (let l = 0; l < 4; l++) this.dksStates[l * 128 + slot] = report[8 + l];
+      }
+    }
+    this.lastReply = reply;
+  }
+
+  async receiveFeature() { return this.lastReply.slice(); }
+  async close() { this.closed = true; }
+}
+
+let pass = 0;
+const fails: string[] = [];
+function eq(name: string, got: unknown, want: unknown) {
+  const g = JSON.stringify(got), w = JSON.stringify(want);
+  if (g === w) pass++;
+  else fails.push(`${name}\n    got  ${g}\n    want ${w}`);
+}
+
+const tr = new MockG84Transport();
+const drv = new EpomakerDriver(def, tr, core, {
+  sendDelayMs: 0, readDelayMs: 0, vendorSleepMs: 0, flashCommitMs: 0, livePacketDelayMs: 0,
+});
+
+await drv.open();
+eq("key count", drv.keyIds.length, 88);
+eq("info Device ID", drv.info()["Device ID"], "3703");
+eq("info Firmware", drv.info().Firmware, "0x0404");
+eq("info Battery", drv.info().Battery, "92%");
+
+// Performance: actuation & rapid trigger
+const ks0 = await drv.getKeySettings();
+eq("all 88 key settings", Object.keys(ks0).length, 88);
+eq("W initial settings", ks0.w, { actuation: 1.1, rt: true, rtPress: 0.2, rtRelease: 0.2 });
+
+await drv.setActuation(["w", "kana"], 0.65);
+const ks1 = await drv.getKeySettings();
+eq("W actuation updated", ks1.w.actuation, 0.65);
+eq("Kana actuation updated", ks1.kana.actuation, 0.65);
+
+await drv.setRapidTrigger(["w"], { enabled: true, press: 0.1, release: 0.15 });
+const ks2 = await drv.getKeySettings();
+eq("W RT updated", ks2.w, { actuation: 0.65, rt: true, rtPress: 0.1, rtRelease: 0.15 });
+
+await drv.setRapidTrigger(["w"], { enabled: false });
+eq("W RT disabled", (await drv.getKeySettings()).w.rt, false);
+
+// Telemetry
+const tel = await drv.telemetry();
+eq("telemetry key count", Object.keys(tel).length, 88);
+eq("telemetry W travel", tel.w, 1.45);
+eq("telemetry A rest", tel.a, 0);
+
+// Saved lighting & per-key colours
+const light0 = await drv.getLighting();
+eq("lighting effects count", light0.effects.length, 21);
+eq("lighting customEffect", light0.customEffect, 20);
+eq("lighting sleepMinutes", light0.settings.sleepMinutes, 2);
+
+await drv.setLighting({ effect: 3, brightness: 3, speed: 4, direction: true, effectColor: 0, sleepMinutes: 10 });
+const light1 = await drv.getLighting();
+eq("lighting updated", {
+  effect: light1.settings.effect,
+  brightness: light1.settings.brightness,
+  speed: light1.settings.speed,
+  direction: light1.settings.direction,
+  effectColor: light1.settings.effectColor,
+  sleepMinutes: light1.settings.sleepMinutes,
+}, { effect: 3, brightness: 3, speed: 4, direction: true, effectColor: 0, sleepMinutes: 10 });
+
+await drv.setKeyColors({ w: [10, 20, 30] });
+await drv.setKeyColors({ kana: [40, 50, 60] });
+const kc = await drv.getKeyColors();
+eq("per-key static preserves untouched keys", [kc.w, kc.kana], [[10, 20, 30], [40, 50, 60]]);
+
+// Live RGB takeover, incremental painting & restore
+const beforeLive = tr.sent.length;
+await drv.rgbLiveSet({ w: [0, 255, 0] });
+await drv.rgbLiveSet({ a: [255, 0, 0] });
+const liveSlice = tr.sent.slice(beforeLive);
+eq("live enters SCREEN_COLOR", [liveSlice[1][0], liveSlice[1][1]], [0x07, KEY_LIGHT_MODE.screenColor]);
+eq("live streams SYNC_COLOR", liveSlice[2][0], 0x0f);
+await drv.rgbLiveRelease();
+eq("live release restores saved effect", [tr.sent.at(-1)![0], tr.sent.at(-1)![1]], [0x07, KEY_LIGHT_MODE.wave]);
+
+// Profiles
+eq("profiles initial", await drv.getProfiles(), { active: 0, names: ["", "", "", ""] });
+await drv.setActiveProfile(2);
+eq("profile switched", (await drv.getProfiles()).active, 2);
+
+// Keymap (base + Fn layer)
+await drv.setKeymap(0, { caps: 41 });
+eq("remap base caps -> esc", (await drv.getKeymap(0)).caps, 41);
+await drv.setKeymap(1, { w: 82 });
+eq("remap Fn1 w -> up", (await drv.getKeymap(1)).w, 82);
+
+// Advanced keys (MT, TGL tap & hold, DKS, SOCD) + clear
+await drv.setAdvancedKey({ type: "mod_tap", key: "caps", tap: 41, hold: 224, holdMs: 250 });
+await drv.setAdvancedKey({ type: "toggle", key: "f2", code: 225, holdMs: 0 });
+await drv.setAdvancedKey({ type: "toggle", key: "f3", code: 224, holdMs: 200 });
+await drv.setAdvancedKey({ type: "dks", key: "w", codes: [26, 225, 0, 0], masks: [0x0b, 0x04, 0, 0], depth: 1.25 });
+await drv.setAdvancedKey({ type: "socd", key: "a", other: "d", mode: 0 });
+
+const adv = await drv.getAdvancedKeys();
+eq("advanced keys count", adv.length, 5);
+eq("adv mod_tap", adv.find((x) => x.key === "caps"), { type: "mod_tap", key: "caps", hold: 224, tap: 41, holdMs: 250 });
+eq("adv toggle tap", adv.find((x) => x.key === "f2"), { type: "toggle", key: "f2", code: 225, holdMs: 0 });
+eq("adv toggle hold", adv.find((x) => x.key === "f3"), { type: "toggle", key: "f3", code: 224, holdMs: 200 });
+eq("adv dks", adv.find((x) => x.key === "w"), { type: "dks", key: "w", codes: [26, 225, 0, 0], masks: [0x0b, 0x04, 0, 0], depth: 1.25 });
+eq("adv socd", adv.find((x) => x.type === "socd"), { type: "socd", key: "a", other: "d", mode: 0 });
+
+// Clear SOCD clears both partners and keeps RT bit!
+await drv.clearAdvancedKey("d");
+eq("socd cleared", (await drv.getAdvancedKeys()).some((x) => x.type === "socd"), false);
+eq("A kept RT bit after SOCD clear", core.modeRt(tr.keyMode[9]), true);
+eq("D kept RT bit after SOCD clear", core.modeRt(tr.keyMode[21]), true);
+
+// Clear DKS restores default W keycode and keeps mode normal
+await drv.clearAdvancedKey("w");
+eq("DKS cleared", (await drv.getAdvancedKeys()).some((x) => x.key === "w"), false);
+eq("W restored default code on layer 0", tr.layers[0][14 * 4 + 2], 26);
+
+// Device settings: OS mode preserves unrelated options; polling rate signals reconnects
+const dev0 = await drv.getDeviceSettings();
+eq("device settings initial", dev0, { pollingRate: 8000, pollingRates: [8000, 4000, 2000, 1000, 500, 250, 125], osMode: "win" });
+await drv.setDeviceSettings({ osMode: "mac" });
+eq("osMode switched to mac", (await drv.getDeviceSettings()).osMode, "mac");
+eq("antiGhosting & rtStability preserved", [tr.antiGhosting, tr.rtStability], [true, 2]);
+const pollRes = await drv.setDeviceSettings({ pollingRate: 4000 });
+eq("polling rate signals reconnects", pollRes, { reconnects: true });
+eq("polling rate updated", (await drv.getDeviceSettings()).pollingRate, 4000);
+
+// Close restores live lighting if still active
+await drv.rgbLiveSet({ esc: [255, 255, 255] });
+await drv.close();
+eq("close restores saved lighting", [tr.sent.at(-1)![0], tr.sent.at(-1)![1]], [0x07, KEY_LIGHT_MODE.wave]);
+eq("transport closed", tr.closed, true);
+
+console.log(`epomaker driver: ${pass} passed, ${fails.length} failed`);
+for (const f of fails) console.log(`  FAIL ${f}`);
+process.exit(fails.length ? 1 : 0);

@@ -10,9 +10,11 @@ export interface KeyDef {
   name?: string;
   /** Width in key units (default 1). */
   w?: number;
+  /** Height in key units (default 1, e.g. 2 for JIS/ISO Enter). */
+  h?: number;
   /** Gap before the key, in key units (default 0). */
   x?: number;
-  /** Driver-specific fields (e.g. AULA matrix keycode). The UI ignores them. */
+  /** Driver-specific fields (e.g. AULA matrix keycode or Epomaker matrix slot). The UI ignores them. */
   [driverField: string]: unknown;
 }
 
@@ -28,6 +30,7 @@ export interface UsbId {
   vid: number;
   pid: number;
   usagePage?: number;
+  usage?: number;
 }
 
 export interface KeyboardDefinition {

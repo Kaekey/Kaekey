@@ -12,20 +12,21 @@
 
   // Absolute positions in key units, computed once per definition.
   const keys = $derived.by(() => {
-    const out: { id: string; label: string; title: string; x: number; y: number; w: number }[] = [];
+    const out: { id: string; label: string; title: string; x: number; y: number; w: number; h: number }[] = [];
     def.layout.forEach((row, y) => {
       let x = 0;
       for (const k of row) {
         x += k.x ?? 0;
         const w = k.w ?? 1;
-        out.push({ id: k.id, label: k.label, title: k.name ?? k.label, x, y, w });
+        const h = k.h ?? 1;
+        out.push({ id: k.id, label: k.label, title: k.name ?? k.label, x, y, w, h });
         x += w;
       }
     });
     return out;
   });
   const cols = $derived(Math.max(...keys.map((k) => k.x + k.w)));
-  const rows = $derived(def.layout.length);
+  const rows = $derived(Math.max(def.layout.length, ...keys.map((k) => k.y + k.h)));
 
   let width = $state(0);
   const u = $derived(Math.max(26, Math.min(58, Math.floor((width - 40) / cols))));
@@ -59,7 +60,7 @@
         {@const selected = app.selection.has(k.id)}
         <button type="button" class="key" data-id={k.id} class:selected class:lit={!!o.bg} class:has-dot={o.dot}
           title={k.title} aria-pressed={selectable ? selected : undefined}
-          style:--x={k.x} style:--y={k.y} style:--w={k.w} style:--fill={o.fill ?? 0}
+          style:--x={k.x} style:--y={k.y} style:--w={k.w} style:--h={k.h} style:--fill={o.fill ?? 0}
           style:--key-bg={o.bg ? `rgb(${o.bg.join(",")})` : null} style:--key-ink={o.bg ? inkFor(o.bg) : null}
           onpointerdown={(e) => down(e, k.id)} onpointerenter={() => enter(k.id)} onkeydown={(e) => keydown(e, k.id)}>
           <span class="fill"></span>
