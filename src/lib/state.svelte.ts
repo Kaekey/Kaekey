@@ -4,6 +4,7 @@ import { SvelteSet } from "svelte/reactivity";
 import { type Driver, FeatureNotImplemented } from "./drivers/base";
 import type { Connection, DriverEntry, PairedDevice } from "./drivers/registry";
 import { formatEpomakerKeycode } from "./epomaker-macro";
+import { BUILTIN_SWITCH_CATALOG, matchFirmwarePreset, type CatalogSwitch } from "./switch-catalog";
 import { toast } from "./toasts.svelte";
 import type { AdvancedKey, Keycode, KeyboardDefinition, KeyMap, KeySettings, ProfileInfo, Rgb } from "./types";
 import { plural } from "./util";
@@ -62,12 +63,28 @@ class AppState {
   advanced = $state.raw<AdvancedKey[]>([]);
   copiedKey = $state<{ sourceLabel: string; settings: KeySettings } | null>(null);
   deviceInfo = $state<Record<string, string>>({});
+  customSwitches = $state<CatalogSwitch[]>(AppState.readCustomSwitches());
+  keySwitchLabels = $state<Record<string, string>>({});
   past = $state.raw<HistoryEntry[]>([]);
   future = $state.raw<HistoryEntry[]>([]);
   /** Bumped whenever keyboard state may have changed (undo, profile switch...); pages reload on it. */
   revision = $state(0);
   private stopWatching: (() => void) | null = null;
   private reconnectUntil = 0;
+
+  private static readCustomSwitches(): CatalogSwitch[] {
+    try {
+      const raw = store.get("customSwitches");
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+
+  get allSwitches(): CatalogSwitch[] {
+    return [...BUILTIN_SWITCH_CATALOG, ...this.customSwitches];
+  }
 
   get connected() { return this.driver !== null; }
   get keyCount() { return this.def?.layout.flat().length ?? 0; }
@@ -139,6 +156,7 @@ class AppState {
       this.past = [];
       this.future = [];
       this.refreshInfo();
+      this.loadSwitchLabels();
       await this.loadSettings();
       await Promise.all([this.loadProfiles(), this.loadKeycodes(), this.loadAdvanced()]);
       this.refreshInfo();
@@ -269,11 +287,86 @@ class AppState {
     this.remap.map = null;
     this.advanced = [];
     this.deviceInfo = {};
+    this.keySwitchLabels = {};
     this.past = [];
     this.future = [];
     this.selection.clear();
     if (forget) store.set("device", null);
     if (!quiet) toast("Disconnected");
+  }
+
+  private loadSwitchLabels() {
+    if (!this.def) { this.keySwitchLabels = {}; return; }
+    try {
+      const raw = store.get(`switchLabels.${this.def.id}`);
+      const parsed = raw ? JSON.parse(raw) : {};
+      this.keySwitchLabels = parsed && typeof parsed === "object" ? parsed : {};
+    } catch {
+      this.keySwitchLabels = {};
+    }
+  }
+
+  private saveSwitchLabels(next: Record<string, string>) {
+    this.keySwitchLabels = next;
+    if (!this.def) return;
+    store.set(`switchLabels.${this.def.id}`, Object.keys(next).length ? JSON.stringify(next) : null);
+  }
+
+  addCustomSwitch(sw: Omit<CatalogSwitch, "id" | "origin">): CatalogSwitch {
+    const entry: CatalogSwitch = {
+      ...sw,
+      id: `custom-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+      origin: "custom",
+    };
+    this.customSwitches = [...this.customSwitches, entry];
+    store.set("customSwitches", JSON.stringify(this.customSwitches));
+    return entry;
+  }
+
+  deleteCustomSwitch(id: string) {
+    this.customSwitches = this.customSwitches.filter((s) => s.id !== id);
+    store.set("customSwitches", this.customSwitches.length ? JSON.stringify(this.customSwitches) : null);
+    const cleaned = Object.fromEntries(Object.entries(this.keySwitchLabels).filter(([, v]) => v !== id));
+    if (Object.keys(cleaned).length !== Object.keys(this.keySwitchLabels).length) this.saveSwitchLabels(cleaned);
+  }
+
+  /** Resolve the display switch for a key: remembers friendly 3rd-party/custom name only if it matches the key's real firmware preset ID. */
+  switchForKey(keyId: string): CatalogSwitch | null {
+    const presetId = this.settings?.[keyId]?.switchType;
+    if (presetId == null) return null;
+    const labelId = this.keySwitchLabels[keyId];
+    if (labelId) {
+      const found = this.allSwitches.find((s) => s.id === labelId);
+      if (found && matchFirmwarePreset(found, found.nativePresetId).presetId === presetId) return found;
+    }
+    return this.allSwitches.find((s) => s.nativePresetId === presetId) ?? null;
+  }
+
+  async assignCatalogSwitch(keyIds: string[], sw: CatalogSwitch) {
+    if (!keyIds.length) return false;
+    const match = matchFirmwarePreset(sw, sw.nativePresetId);
+    const prevLabels = { ...this.keySwitchLabels };
+    const nextLabels = { ...this.keySwitchLabels };
+    for (const id of keyIds) {
+      if (sw.nativePresetId != null) delete nextLabels[id];
+      else nextLabels[id] = sw.id;
+    }
+    const label = sw.nativePresetId != null
+      ? `${sw.name} on ${plural(keyIds.length, "key")}`
+      : `${sw.name} → Preset #${match.presetId} on ${plural(keyIds.length, "key")}`;
+    const ok = await this.apply(
+      label,
+      (d) => d.setSwitchType(keyIds, match.presetId),
+      {
+        keys: keyIds,
+        undo: async (d) => {
+          await this.restoreKeys(keyIds)(d);
+          this.saveSwitchLabels(prevLabels);
+        },
+      },
+    );
+    if (ok) this.saveSwitchLabels(nextLabels);
+    return ok;
   }
 
   async loadSettings() {

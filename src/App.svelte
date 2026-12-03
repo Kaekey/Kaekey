@@ -100,7 +100,7 @@
       {#each NAV_GROUPS as group}
         <div class="nav-group">
           <p class="nav-title">{group}</p>
-          {#each PAGES.filter((p) => p.group === group) as p (p.id)}
+          {#each PAGES.filter((p) => p.group === group && (!p.visible || p.visible())) as p (p.id)}
             <a href="#/{p.id}" class="nav-item" class:active={page.id === p.id}><Icon name={p.icon} /><span>{p.title}</span></a>
           {/each}
         </div>

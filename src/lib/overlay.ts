@@ -14,6 +14,8 @@ export interface KeyOverlay {
   adv?: string;
   /** Small amber pip in bottom-right corner indicating non-stock switch preset. */
   sw?: boolean;
+  /** Optional accent hex colour tint for per-key category views (e.g. Switch Selector). */
+  tint?: string;
   /** Optional extra tooltip lines appended to the key's native title. */
   tooltip?: string;
 }

@@ -19,6 +19,7 @@ import {
   validateSingleMacro,
 } from "../src/lib/epomaker-macro.ts";
 import { renderAudioVisualizer, sampleScreenToKeys } from "../src/lib/live-fx.ts";
+import { BUILTIN_SWITCH_CATALOG, fluxTierOf, matchFirmwarePreset } from "../src/lib/switch-catalog.ts";
 import { EpomakerDongleTransport } from "../src/lib/transport/epomaker-dongle.ts";
 import type { FeatureReportTransport } from "../src/lib/transport/types.ts";
 import type { KeyboardDefinition } from "../src/lib/types.ts";
@@ -857,6 +858,20 @@ try {
 } finally {
   globalThis.fetch = origFetch;
 }
+
+// Switch catalogue & firmware LUT recommendation engine checks
+eq("switch catalog includes 6 native + third-party switches", BUILTIN_SWITCH_CATALOG.filter((s) => s.origin === "native").length, 6);
+eq("fluxTierOf categorizes low / medium / high", [fluxTierOf(480), fluxTierOf(620), fluxTierOf(750)], ["low", "medium", "high"]);
+const owlab = BUILTIN_SWITCH_CATALOG.find((s) => s.id === "owlab-ti-he")!;
+const owlabMatch = matchFirmwarePreset(owlab, owlab.nativePresetId);
+eq("Owlab Ti HE funnels to Preset #1 (Magnetic Jade)", [owlabMatch.presetId, owlabMatch.quality], [1, "close"]);
+const astrolink = BUILTIN_SWITCH_CATALOG.find((s) => s.id === "akko-astrolink")!;
+const astroMatch = matchFirmwarePreset(astrolink, astrolink.nativePresetId);
+eq("Akko Astrolink funnels to Preset #5 (TTC Magneto / KOM)", [astroMatch.presetId, astroMatch.quality], [5, "close"]);
+const flipKom = BUILTIN_SWITCH_CATALOG.find((s) => s.id === "ttc-flip-king-kom")!;
+eq("TTC Flip King KOM (480 Gs) funnels to Preset #4 (TTC Uranus)", matchFirmwarePreset(flipKom).presetId, 4);
+const shortCustom = matchFirmwarePreset({ travelMm: 3.2, initFluxGs: 120, bottomFluxGs: 700, polarity: "S-down" });
+eq("Short 3.2mm S-down custom switch emits deadzoneHint & polarityWarning", [Boolean(shortCustom.deadzoneHint), Boolean(shortCustom.polarityWarning)], [true, true]);
 
 console.log(`epomaker driver: ${pass} passed, ${fails.length} failed`);
 for (const f of fails) console.log(`  FAIL ${f}`);

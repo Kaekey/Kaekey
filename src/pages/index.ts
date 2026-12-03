@@ -17,6 +17,7 @@ import QuickSettings from "./QuickSettings.svelte";
 import RapidTrigger from "./RapidTrigger.svelte";
 import Remap from "./Remap.svelte";
 import Settings from "./Settings.svelte";
+import Switches from "./Switches.svelte";
 
 export interface PageDef {
   id: string;
@@ -28,6 +29,8 @@ export interface PageDef {
   keyboard: "select" | "view" | "hidden";
   /** Poll telemetry while open. */
   live?: boolean;
+  /** Optional predicate to hide a page from the sidebar when unsupported by the connected keyboard. */
+  visible?: () => boolean;
   overlay?: OverlayFn;
   component: Component;
 }
@@ -42,18 +45,16 @@ function keyMeta(id: string) {
   const s = app.settings?.[id];
   const a = app.advanced.find((x) => x.key === id || ("other" in x && x.other === id));
   const adv = a ? (ADV_SHORT[a.type] ?? "ADV") : undefined;
+  const swObj = app.switchForKey(id);
   const sw = !!(s?.switchType && app.driver?.switchTypes.length);
   const parts: string[] = [];
   if (s) {
     parts.push(`Actuation ${fmt(s.actuation)} mm`);
     if (s.rt) parts.push(`RT ${fmt(s.rtPress)}/${fmt(s.rtRelease)} mm`);
-    if (s.switchType && app.driver?.switchTypes.length) {
-      const swName = app.driver.switchTypes.find((x) => x.id === s.switchType)?.name;
-      if (swName) parts.push(swName);
-    }
+    if (swObj && app.driver?.switchTypes.length) parts.push(swObj.name);
   }
   if (adv) parts.push(`Advanced: ${adv}`);
-  return { s, adv, sw, tooltip: parts.length ? parts.join(" · ") : undefined };
+  return { s, adv, sw, swObj, tooltip: parts.length ? parts.join(" · ") : undefined };
 }
 
 export const PAGES: PageDef[] = [
@@ -70,6 +71,18 @@ export const PAGES: PageDef[] = [
       return s
         ? { sub: fmt(s.actuation), fill: (app.telemetry[id] ?? 0) / travel(), dot: s.rt, adv, sw, tooltip }
         : { adv, tooltip };
+    } },
+  { id: "switches", title: "Switches", icon: "switch", group: "Configure", keyboard: "select", live: true,
+    visible: () => !app.connected || (app.driver?.switchTypes.length ?? 0) > 0,
+    component: Switches,
+    overlay: (id) => {
+      const s = app.settings?.[id];
+      const swObj = app.switchForKey(id);
+      const presetId = s?.switchType ?? 0;
+      const v = app.telemetry[id] ?? 0;
+      return swObj
+        ? { sub: `#${presetId}`, tint: swObj.color, fill: v / travel(), tooltip: `${swObj.name} (Preset #${presetId})` }
+        : { fill: v / travel() };
     } },
   { id: "rapid", title: "Rapid trigger", icon: "rapid", group: "Configure", keyboard: "select", component: RapidTrigger,
     overlay: (id) => {
