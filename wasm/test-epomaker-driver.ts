@@ -7,7 +7,8 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { exportBackup, importBackup, validateBackup } from "../src/lib/backup.ts";
 import { EpomakerCore, KEY_LIGHT_MODE, MAG_MODE, OS_MODE, SIDE_LIGHT_MODE, SUBOP } from "../src/lib/core/epomaker-core.ts";
-import { EpomakerDriver } from "../src/lib/drivers/epomaker.ts";
+import { EPOMAKER_SWITCH_TYPES, EpomakerDriver } from "../src/lib/drivers/epomaker.ts";
+import { LocalServerDriver } from "../src/lib/drivers/local-server.ts";
 import {
   decodeEpomakerMacro,
   encodeEpomakerMacro,
@@ -752,6 +753,110 @@ await drv.rgbLiveSet({ esc: [255, 255, 255] });
 await drv.close();
 eq("close restores saved lighting", [tr.sent.at(-1)![0], tr.sent.at(-1)![1]], [0x07, KEY_LIGHT_MODE.wave]);
 eq("transport closed", tr.closed, true);
+
+// LocalServerDriver endpoint & snake_case/camelCase mapping checks
+const origFetch = globalThis.fetch;
+const requests: { method: string; path: string; body: unknown }[] = [];
+try {
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const path = url.replace(/^http:\/\/local\.test\/api\//, "");
+    const method = init?.method ?? "GET";
+    const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+    requests.push({ method, path, body });
+    const respond = (data: unknown) => new Response(JSON.stringify(data), { status: 200 });
+    if (path === "connect") {
+      return respond({
+        connected: true,
+        capabilities: ["actuation", "rapid_trigger", "deadzones", "rgb_effects", "rgb_side", "macros", "remap", "polling_rate", "os_mode"],
+        info: { device_id: 3703 },
+      });
+    }
+    if (path === "keys") {
+      return respond({
+        w: { actuation: 1.1, release: 1.2, rt: true, rt_press: 0.2, rt_release: 0.25, top_deadzone: 0.15, bottom_deadzone: 0.2, switch_type: 2 },
+      });
+    }
+    if (path === "lighting") {
+      return respond({
+        settings: { on: true, effect: 20, brightness: 4, speed: 2, direction: false, option: 2, sleep_minutes: 5, static_color: 0, effect_color: 0, colors: [[255, 0, 0]], super_response: false },
+        effects: ["Static", "Music Follow (Bars)", "Custom (per-key)"],
+        custom_slots: 5,
+        sleep_options: [0, 5],
+        effect_directions: { 1: { kind: "variant", options: [{ value: 0, label: "Upright" }] } },
+      });
+    }
+    if (path === "side-lighting") {
+      return respond({
+        settings: { on: true, effect: 1, brightness: 4, speed: 2, rainbow: false, color: [0, 255, 128] },
+        effects: ["Static", "Wave"],
+        static_effect: 0,
+        always_rainbow: [4],
+        min_brightness: 1,
+        max_brightness: 4,
+        max_speed: 3,
+      });
+    }
+    if (path.startsWith("key-colors")) return respond({ w: [10, 20, 30] });
+    if (path === "macros" && method === "GET") {
+      return respond({
+        count: 15,
+        max_bytes: 256,
+        slots: [{ slot: 0, repeat: 2, bytes_used: 12, events: [{ code: 4, down: true, delay_ms: 20 }] }],
+      });
+    }
+    if (path === "device" && method === "GET") {
+      return respond({
+        polling_rate: 8000,
+        os_mode: "win",
+        auto_os: true,
+        fn_index: 1,
+        rt_stability: 2,
+        switch_type: 3,
+        sleep_timers: { bt_sleep_min: 5, rf24_sleep_min: 10, bt_deep_sleep_min: 30, rf24_deep_sleep_min: 45 },
+      });
+    }
+    return respond({ ok: true });
+  }) as typeof fetch;
+
+  const ls = new LocalServerDriver(def, "epomaker:0", "http://local.test/api/");
+  eq("LocalServerDriver epomaker switchTypes", ls.switchTypes, EPOMAKER_SWITCH_TYPES);
+  await ls.open();
+  const lsKeys = await ls.getKeySettings();
+  eq("LocalServerDriver getKeySettings maps deadzones & switchType", lsKeys.w, {
+    actuation: 1.1, rt: true, rtPress: 0.2, rtRelease: 0.25, release: 1.2, topDeadzone: 0.15, bottomDeadzone: 0.2, switchType: 2,
+  });
+  await ls.setDeadzones(["w"], { top: 0.1, bottom: 0.2, release: 0.9 });
+  await ls.setSwitchType(["w"], 4);
+  const lsLight = await ls.getLighting();
+  eq("LocalServerDriver getLighting customSlots & effectDirections", [lsLight.customSlots, Boolean(lsLight.effectDirections?.[1])], [5, true]);
+  const lsSide = await ls.getSideLighting();
+  eq("LocalServerDriver getSideLighting", [lsSide.minBrightness, lsSide.alwaysRainbow, lsSide.settings.color], [1, [4], [0, 255, 128]]);
+  await ls.setSideLighting({ on: false });
+  await ls.getKeyColors(2);
+  await ls.setKeyColors({ w: [1, 2, 3] }, 2);
+  const lsMacros = await ls.getMacros();
+  eq("LocalServerDriver getMacros", [lsMacros.count, lsMacros.maxBytes, lsMacros.slots[0].bytesUsed, lsMacros.slots[0].events[0].delayMs], [15, 256, 12, 20]);
+  await ls.setMacro(0, [{ code: 4, down: true, delayMs: 15 }], 3);
+  await ls.clearMacro(0);
+  const lsDev = await ls.getDeviceSettings();
+  eq("LocalServerDriver getDeviceSettings maps nested sleepTimers", [lsDev.autoOs, lsDev.fnIndex, lsDev.sleepTimers], [
+    true, 1, { btSleepMin: 5, rf24SleepMin: 10, btDeepSleepMin: 30, rf24DeepSleepMin: 45 },
+  ]);
+  await ls.setDeviceSettings({ autoOs: false, fnIndex: 2, sleepTimers: { btSleepMin: 2, rf24SleepMin: 4, btDeepSleepMin: 20, rf24DeepSleepMin: 40 } });
+  const devPost = requests.find((r) => r.method === "POST" && r.path === "device");
+  eq("LocalServerDriver setDeviceSettings encodes nested sleep_timers", devPost?.body, {
+    auto_os: false,
+    fn_index: 2,
+    sleep_timers: { bt_sleep_min: 2, rf24_sleep_min: 4, bt_deep_sleep_min: 20, rf24_deep_sleep_min: 40 },
+  });
+  const kcGet = requests.find((r) => r.method === "GET" && r.path === "key-colors?slot=2");
+  const kcPost = requests.find((r) => r.method === "POST" && r.path === "key-colors");
+  eq("LocalServerDriver multi-slot key-colors requests", [Boolean(kcGet), kcPost?.body], [true, { slot: 2, colors: { w: [1, 2, 3] } }]);
+  await ls.close();
+} finally {
+  globalThis.fetch = origFetch;
+}
 
 console.log(`epomaker driver: ${pass} passed, ${fails.length} failed`);
 for (const f of fails) console.log(`  FAIL ${f}`);

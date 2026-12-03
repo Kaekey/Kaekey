@@ -5,10 +5,27 @@
 // The server only answers pages on localhost.
 
 import type {
-  AdvancedKey, AdvancedKeyType, DeviceSettings, KeyboardDefinition, KeyMap, KeySettings, LightingInfo, LightingSettings, ProfileInfo, Rgb,
+  AdvancedKey,
+  AdvancedKeyType,
+  DeadzoneChange,
+  DeviceSettings,
+  EffectDirectionControl,
+  KeyboardDefinition,
+  KeyMap,
+  KeySettings,
+  LightingInfo,
+  LightingSettings,
+  MacroEvent,
+  MacroInfo,
+  ProfileInfo,
+  Rgb,
+  SideLightingInfo,
+  SideLightingSettings,
+  SleepTimers,
+  SwitchOption,
 } from "../types.ts";
 import { Driver, FEATURES, FeatureNotImplemented, type Feature, type RapidTriggerChange } from "./base.ts";
-import { EPOMAKER_ADVANCED_KEY_TYPES } from "./epomaker.ts";
+import { EPOMAKER_ADVANCED_KEY_TYPES, EPOMAKER_SWITCH_TYPES } from "./epomaker.ts";
 
 export interface ServerDevice {
   id: string;
@@ -77,6 +94,7 @@ export class LocalServerDriver extends Driver {
   keycodeSet: string | null = null;
   override canRenameProfiles = true;
   override advancedKeyTypes: ReadonlySet<AdvancedKeyType> | null = null;
+  override readonly switchTypes: readonly SwitchOption[] = [];
 
   private readonly base: string;
   private readonly deviceId: string;
@@ -89,6 +107,7 @@ export class LocalServerDriver extends Driver {
     if (definition.driver === "epomaker") {
       this.canRenameProfiles = false;
       this.advancedKeyTypes = EPOMAKER_ADVANCED_KEY_TYPES;
+      this.switchTypes = EPOMAKER_SWITCH_TYPES;
     }
   }
 
@@ -104,11 +123,27 @@ export class LocalServerDriver extends Driver {
   info() { return this.facts; }
 
   async getKeySettings(): Promise<KeyMap<KeySettings>> {
-    type Raw = { actuation: number; rt: boolean; rt_press: number; rt_release: number };
+    type Raw = {
+      actuation: number;
+      release?: number;
+      rt: boolean;
+      rt_press: number;
+      rt_release: number;
+      top_deadzone?: number;
+      bottom_deadzone?: number;
+      switch_type?: number;
+    };
     const raw = await api<KeyMap<Raw>>(this.base, "GET", "keys");
-    return Object.fromEntries(Object.entries(raw).map(([id, s]) => [id, {
-      actuation: s.actuation, rt: s.rt, rtPress: s.rt_press, rtRelease: s.rt_release,
-    }]));
+    return Object.fromEntries(Object.entries(raw).map(([id, s]) => {
+      const entry: KeySettings = {
+        actuation: s.actuation, rt: s.rt, rtPress: s.rt_press, rtRelease: s.rt_release,
+      };
+      if (typeof s.release === "number") entry.release = s.release;
+      if (typeof s.top_deadzone === "number") entry.topDeadzone = s.top_deadzone;
+      if (typeof s.bottom_deadzone === "number") entry.bottomDeadzone = s.bottom_deadzone;
+      if (typeof s.switch_type === "number") entry.switchType = s.switch_type;
+      return [id, entry];
+    }));
   }
 
   async setActuation(keyIds: string[], mm: number) {
@@ -119,6 +154,14 @@ export class LocalServerDriver extends Driver {
     await api(this.base, "POST", "keys/rapid-trigger", { keys: keyIds, enabled, press, release });
   }
 
+  async setDeadzones(keyIds: string[], change: DeadzoneChange) {
+    await api(this.base, "POST", "keys/deadzones", { keys: keyIds, ...change });
+  }
+
+  async setSwitchType(keyIds: string[], switchId: number) {
+    await api(this.base, "POST", "keys/switch-type", { keys: keyIds, switch_id: switchId });
+  }
+
   async telemetry(): Promise<KeyMap<number>> { return api(this.base, "GET", "telemetry"); }
 
   async rgbLiveSet(colors: KeyMap<Rgb>) { await api(this.base, "POST", "rgb/live", { colors }); }
@@ -126,14 +169,59 @@ export class LocalServerDriver extends Driver {
   async rgbLiveRelease() { await api(this.base, "POST", "rgb/release"); }
 
   async getLighting(): Promise<LightingInfo> {
-    const r = await api<{ settings: Record<string, unknown>; effects: string[]; sleep_options: number[] }>(this.base, "GET", "lighting");
+    const r = await api<{
+      settings: Record<string, unknown>;
+      effects: string[];
+      sleep_options: number[];
+      custom_slots?: number;
+      effect_directions?: Record<number, EffectDirectionControl>;
+    }>(this.base, "GET", "lighting");
     const custom = r.effects.findIndex((e) => /custom/i.test(e));
-    return { settings: mapKeys(r.settings, camel) as unknown as LightingSettings, effects: r.effects, sleepOptions: r.sleep_options,
-      maxBrightness: 4, maxSpeed: 4, staticEffect: 0, customEffect: custom < 0 ? undefined : custom };
+    const info: LightingInfo = {
+      settings: mapKeys(r.settings, camel) as unknown as LightingSettings,
+      effects: r.effects,
+      sleepOptions: r.sleep_options,
+      maxBrightness: 4,
+      maxSpeed: 4,
+      staticEffect: 0,
+      customEffect: custom < 0 ? undefined : custom,
+    };
+    if (typeof r.custom_slots === "number") info.customSlots = r.custom_slots;
+    if (r.effect_directions) info.effectDirections = r.effect_directions;
+    return info;
   }
   async setLighting(change: Partial<LightingSettings>) { await api(this.base, "POST", "lighting", mapKeys(change, snake)); }
-  async getKeyColors(): Promise<KeyMap<Rgb>> { return api(this.base, "GET", "key-colors"); }
-  async setKeyColors(colors: KeyMap<Rgb>) { await api(this.base, "POST", "key-colors", colors); }
+  async getKeyColors(slot = 0): Promise<KeyMap<Rgb>> {
+    return api(this.base, "GET", slot > 0 ? `key-colors?slot=${slot}` : "key-colors");
+  }
+  async setKeyColors(colors: KeyMap<Rgb>, slot = 0) {
+    await api(this.base, "POST", "key-colors", slot > 0 ? { slot, colors } : colors);
+  }
+
+  async getSideLighting(): Promise<SideLightingInfo> {
+    const r = await api<{
+      settings: Record<string, unknown>;
+      effects: string[];
+      static_effect?: number;
+      always_rainbow?: number[];
+      min_brightness?: number;
+      max_brightness: number;
+      max_speed: number;
+    }>(this.base, "GET", "side-lighting");
+    const info: SideLightingInfo = {
+      settings: mapKeys(r.settings, camel) as unknown as SideLightingSettings,
+      effects: r.effects,
+      maxBrightness: r.max_brightness,
+      maxSpeed: r.max_speed,
+    };
+    if (typeof r.static_effect === "number") info.staticEffect = r.static_effect;
+    if (Array.isArray(r.always_rainbow)) info.alwaysRainbow = r.always_rainbow;
+    if (typeof r.min_brightness === "number") info.minBrightness = r.min_brightness;
+    return info;
+  }
+  async setSideLighting(change: Partial<SideLightingSettings>) {
+    await api(this.base, "POST", "side-lighting", mapKeys(change, snake));
+  }
 
   async getProfiles(): Promise<ProfileInfo> { return api(this.base, "GET", "profiles"); }
   async setActiveProfile(index: number) { await api(this.base, "POST", "profiles/active", { index }); }
@@ -142,6 +230,32 @@ export class LocalServerDriver extends Driver {
   async getKeymap(layer: number): Promise<KeyMap<number>> { return api(this.base, "GET", `keymap?layer=${layer}`); }
   async setKeymap(layer: number, changes: KeyMap<number>) { await api(this.base, "POST", "keymap", { layer, keys: changes }); }
 
+  async getMacros(): Promise<MacroInfo> {
+    type RawEvent = { code: number; down: boolean; delay_ms: number };
+    type RawSlot = { slot: number; repeat: number; events: RawEvent[]; bytes_used?: number };
+    const r = await api<{ count: number; max_bytes: number; slots: RawSlot[] }>(this.base, "GET", "macros");
+    return {
+      count: r.count,
+      maxBytes: r.max_bytes,
+      slots: r.slots.map((s) => ({
+        slot: s.slot,
+        repeat: s.repeat,
+        ...(typeof s.bytes_used === "number" ? { bytesUsed: s.bytes_used } : {}),
+        events: s.events.map((e) => ({ code: e.code, down: e.down, delayMs: e.delay_ms })),
+      })),
+    };
+  }
+  async setMacro(slot: number, events: MacroEvent[], repeat = 1) {
+    await api(this.base, "POST", "macros", {
+      slot,
+      repeat,
+      events: events.map((e) => ({ code: e.code, down: e.down, delay_ms: e.delayMs })),
+    });
+  }
+  async clearMacro(slot: number) {
+    await api(this.base, "POST", "macros/clear", { slot });
+  }
+
   async getAdvancedKeys(): Promise<AdvancedKey[]> {
     return (await api<Record<string, unknown>[]>(this.base, "GET", "advanced-keys")).map(advFromServer);
   }
@@ -149,7 +263,17 @@ export class LocalServerDriver extends Driver {
   async clearAdvancedKey(keyId: string) { await api(this.base, "POST", "advanced-keys/clear", { key: keyId }); }
 
   async getDeviceSettings(): Promise<DeviceSettings> {
-    return mapKeys(await api<object>(this.base, "GET", "device"), camel) as DeviceSettings;
+    const raw = mapKeys(await api<object>(this.base, "GET", "device"), camel) as Record<string, unknown>;
+    if (raw.sleepTimers && typeof raw.sleepTimers === "object") {
+      raw.sleepTimers = mapKeys(raw.sleepTimers as object, camel) as unknown as SleepTimers;
+    }
+    return raw as DeviceSettings;
   }
-  async setDeviceSettings(change: DeviceSettings) { await api(this.base, "POST", "device", mapKeys(change, snake)); }
+  async setDeviceSettings(change: DeviceSettings) {
+    const payload = mapKeys(change, snake) as Record<string, unknown>;
+    if (change.sleepTimers && typeof change.sleepTimers === "object") {
+      payload.sleep_timers = mapKeys(change.sleepTimers, snake);
+    }
+    await api(this.base, "POST", "device", payload);
+  }
 }
