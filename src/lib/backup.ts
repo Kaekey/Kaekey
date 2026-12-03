@@ -140,6 +140,16 @@ export async function importBackup(
       `Backup was exported from "${backup.keyboardName || backup.keyboardId}", current keyboard is "${driver.definition.name}". Only matching keys were restored.`,
     );
   }
+  // Keymaps, advanced keys, macros, lighting effects and switch presets are stored as each driver's
+  // own codes; from another driver they would mean different keys and effects. Travel settings (mm),
+  // key colours, polling rate and OS mode carry over.
+  const sameDriver = !backup.driver || backup.driver === driver.definition.driver;
+  if (!sameDriver) {
+    warnings.push(
+      `Backup was made with the "${backup.driver}" driver; this keyboard uses "${driver.definition.driver}". `
+      + "Restored travel settings, key colours, polling rate and OS mode only (keymaps, advanced keys, macros, lighting effects and switch types were skipped).",
+    );
+  }
 
   // 1. Key actuation, deadzones & rapid trigger (grouped by value to minimise USB writes)
   if (backup.keys && (driver.has("actuation") || driver.has("rapid_trigger") || driver.has("deadzones"))) {
@@ -175,7 +185,7 @@ export async function importBackup(
       }
     }
 
-    if (driver.switchTypes.length > 0) {
+    if (sameDriver && driver.switchTypes.length > 0) {
       const bySw = new Map<number, string[]>();
       for (const [id, s] of entries) {
         if (typeof s.switchType !== "number") continue;
@@ -208,7 +218,7 @@ export async function importBackup(
   }
 
   // 2. Onboard macros (restore before keymaps so macro bindings point at populated slots)
-  if (backup.macros && driver.has("macros")) {
+  if (sameDriver && backup.macros && driver.has("macros")) {
     onProgress?.("Restoring onboard macros…");
     const existing = await driver.getMacros();
     const bySlot = new Map(backup.macros.map((m) => [m.slot, m]));
@@ -222,8 +232,17 @@ export async function importBackup(
     }
   }
 
-  // 3. Keymaps
-  if (backup.keymaps && driver.has("remap")) {
+  // 3. Clear the current advanced keys first: on some keyboards (Epomaker) clearing one resets the
+  //    key's base-layer action, which would otherwise undo the keymap restored next.
+  const restoreAdvanced = sameDriver && !!backup.advancedKeys && driver.has("advanced_keys");
+  if (restoreAdvanced) {
+    onProgress?.("Clearing advanced keys…");
+    const existing = await driver.getAdvancedKeys();
+    for (const item of existing) await driver.clearAdvancedKey(item.key);
+  }
+
+  // 4. Keymaps
+  if (sameDriver && backup.keymaps && driver.has("remap")) {
     onProgress?.("Restoring keymaps…");
     for (let layer = 0; layer < driver.layers; layer++) {
       const map = backup.keymaps[layer];
@@ -236,12 +255,10 @@ export async function importBackup(
     }
   }
 
-  // 4. Advanced keys
-  if (backup.advancedKeys && driver.has("advanced_keys")) {
+  // 5. Advanced keys (after keymaps: they write the layers they need)
+  if (restoreAdvanced) {
     onProgress?.("Restoring advanced keys…");
-    const existing = await driver.getAdvancedKeys();
-    for (const item of existing) await driver.clearAdvancedKey(item.key);
-    for (const item of backup.advancedKeys) {
+    for (const item of backup.advancedKeys!) {
       if (item.type === "unknown" || item.type === "macro") continue;
       if (!validKeys.has(item.key)) continue;
       if ("other" in item && !validKeys.has(item.other)) continue;
@@ -253,7 +270,7 @@ export async function importBackup(
     }
   }
 
-  // 5. Lighting & per-key colours
+  // 6. Lighting & per-key colours
   if (driver.has("rgb_effects")) {
     const filterRgbMap = (src: KeyMap<Rgb>) => {
       const filtered: KeyMap<Rgb> = {};
@@ -277,25 +294,27 @@ export async function importBackup(
       const filtered = filterRgbMap(backup.keyColors);
       if (Object.keys(filtered).length) await driver.setKeyColors(filtered, 0);
     }
-    if (backup.lighting) {
+    if (sameDriver && backup.lighting) {
       onProgress?.("Restoring lighting…");
       await driver.setLighting(backup.lighting);
     }
   }
 
-  if (backup.sideLighting && driver.has("rgb_side")) {
+  if (sameDriver && backup.sideLighting && driver.has("rgb_side")) {
     onProgress?.("Restoring light bar settings…");
     await driver.setSideLighting(backup.sideLighting);
   }
 
-  // 6. Device settings (polling rate last since changing it may trigger USB reconnect)
+  // 7. Device settings (polling rate last since changing it may trigger USB reconnect)
   if (backup.device && (driver.has("polling_rate") || driver.has("os_mode"))) {
     onProgress?.("Restoring device settings…");
     const hasPerKeySwitches = driver.switchTypes.length > 0
       && !!backup.keys
       && Object.values(backup.keys).some((s) => typeof s.switchType === "number");
     const { pollingRate, pollingRates: _omit, switchType, ...rest } = backup.device;
-    const immediate: DeviceSettings = hasPerKeySwitches ? rest : { ...rest, ...(switchType !== undefined ? { switchType } : {}) };
+    const immediate: DeviceSettings = !sameDriver
+      ? { osMode: rest.osMode }
+      : hasPerKeySwitches ? rest : { ...rest, ...(switchType !== undefined ? { switchType } : {}) };
     if (Object.values(immediate).some((v) => v !== undefined)) {
       const r = await driver.setDeviceSettings(immediate);
       if (r?.reconnects) reconnects = true;

@@ -22,7 +22,6 @@ export class EpomakerContext {
   readonly sync = new Map<string, number[]>();
   readonly idBySlot = new Map<number, string>();
   readonly defaultCode = new Map<number, number>();
-  readonly comboBurstSlots = new Set<number>();
   readonly sendDelayMs: number;
   readonly readDelayMs: number;
   readonly vendorSleepMs: number;
@@ -31,6 +30,8 @@ export class EpomakerContext {
   readonly connectionLabel?: string;
 
   private queue: Promise<unknown> = Promise.resolve();
+  private readonly comboKey: string;
+  private combos: Record<number, number[]> | null = null;
 
   constructor(
     definition: KeyboardDefinition,
@@ -46,6 +47,7 @@ export class EpomakerContext {
     this.flashCommitMs = timing.flashCommitMs ?? 250;
     this.livePacketDelayMs = timing.livePacketDelayMs ?? 2;
     this.connectionLabel = timing.connectionLabel;
+    this.comboKey = `viber.epomaker.comboBurst.${definition.id}`;
 
     for (const k of definition.layout.flat()) {
       if (typeof k.slot !== "number" || k.slot < 0 || k.slot >= TOTAL_MATRIX_SLOTS) {
@@ -120,6 +122,45 @@ export class EpomakerContext {
       flat.set(reply.subarray(0, 64), p * 64);
     }
     return flat;
+  }
+
+  // ---- Combo Burst bookkeeping ------------------------------------------------
+  // A 2-key Combo Burst is stored on layer 0 as [0, a, b, 0]: the same bytes as a modifier remap
+  // (mask, key). Only the write's length byte differs, and it can't be read back. So the driver
+  // remembers which keys it made Combo Bursts, per profile, and keeps that in localStorage when it's
+  // available so it survives a reload. Keys it doesn't know about are read as remaps: misreading a
+  // remap as a combo would let "clear" reset a real remap to the default key.
+
+  private comboMap(): Record<number, number[]> {
+    if (!this.combos) {
+      this.combos = {};
+      try {
+        const raw = globalThis.localStorage?.getItem(this.comboKey);
+        if (raw) this.combos = JSON.parse(raw) as Record<number, number[]>;
+      } catch { /* storage unavailable or corrupt: start empty */ }
+    }
+    return this.combos;
+  }
+
+  isComboBurst(profile: number, slot: number): boolean {
+    return this.comboMap()[profile]?.includes(slot) ?? false;
+  }
+
+  /** Record (or forget) that `slot` holds a Combo Burst on `profile`. Returns whether it was one. */
+  markComboBurst(profile: number, slot: number, on: boolean): boolean {
+    const map = this.comboMap();
+    const set = new Set(map[profile] ?? []);
+    const was = set.has(slot);
+    if (on) set.add(slot); else set.delete(slot);
+    if (was === on) return was;
+    if (set.size) map[profile] = [...set].sort((a, b) => a - b); else delete map[profile];
+    try { globalThis.localStorage?.setItem(this.comboKey, JSON.stringify(map)); } catch { /* best effort */ }
+    return was;
+  }
+
+  /** Layer-0 slot bytes hold a Combo Burst: 3 keys (b3 set) or a 2-key combo this driver recorded. */
+  holdsComboBurst(profile: number, slot: number, b0: number, b1: number, b2: number, b3: number): boolean {
+    return b0 === 0 && b1 !== 0 && b2 !== 0 && (b3 !== 0 || this.isComboBurst(profile, slot));
   }
 
   slotOf(id: string): number {

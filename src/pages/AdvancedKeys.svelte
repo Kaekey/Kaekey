@@ -5,7 +5,7 @@
   import Slider from "../components/Slider.svelte";
   import { isAbortError } from "../lib/drivers/base";
   import { app } from "../lib/state.svelte";
-  import type { AdvancedKey, AdvancedKeyType } from "../lib/types";
+  import type { AdvancedKey, AdvancedKeyType, Keycode } from "../lib/types";
 
   type Editable = Exclude<AdvancedKeyType, "macro" | "unknown">;
   const TYPES: { type: Editable; name: string; desc: string; pair?: boolean }[] = [
@@ -27,6 +27,11 @@
   const supported = $derived(app.driver?.advancedKeyTypes ?? null);
   const availableTypes = $derived(supported ? TYPES.filter((x) => supported.has(x.type)) : TYPES);
   const isEpomaker = $derived(app.def?.driver === "epomaker");
+  // Only offer keycodes this keyboard can store in an advanced key.
+  const keyFilter = $derived.by(() => {
+    const ok = app.driver?.advancedKeyCode;
+    return ok ? (k: Keycode) => ok(k.code) : undefined;
+  });
   const selected = $derived([...app.selection]);
   let type = $state<Editable>("mod_tap");
   const meta = $derived(TYPES.find((x) => x.type === type)!);
@@ -152,18 +157,18 @@
 
         {#if type === "mod_tap"}
           <div class="fields">
-            <label class="field"><span>Tap</span><KeyPicker label="Tap action" value={tap} onpick={(c) => (tap = c)} /></label>
-            <label class="field"><span>Hold</span><KeyPicker label="Hold action" value={hold} onpick={(c) => (hold = c)} /></label>
+            <label class="field"><span>Tap</span><KeyPicker filter={keyFilter} label="Tap action" value={tap} onpick={(c) => (tap = c)} /></label>
+            <label class="field"><span>Hold</span><KeyPicker filter={keyFilter} label="Hold action" value={hold} onpick={(c) => (hold = c)} /></label>
           </div>
         {:else if type === "toggle" || type === "release"}
-          <label class="field"><span>Action</span><KeyPicker label="Action" value={code} onpick={(c) => (code = c)} /></label>
+          <label class="field"><span>Action</span><KeyPicker filter={keyFilter} label="Action" value={code} onpick={(c) => (code = c)} /></label>
         {:else if type === "dks"}
           <div class="field"><span>Press depth</span>
             <Slider min={isEpomaker ? 0.5 : t.min} max={isEpomaker ? 2.5 : t.max} step={t.step} value={depth} label="Press depth" onchange={(v) => (depth = v)} /></div>
           <div class="stage-grid" role="group" aria-label="Actions per stage">
             <span></span>{#each STAGES as [label]}<span class="head">{label}</span>{/each}
             {#each codes as c, i}
-              <KeyPicker label="Action {i + 1}" value={c} onpick={(v) => (codes[i] = v)} />
+              <KeyPicker filter={keyFilter} label="Action {i + 1}" value={c} onpick={(v) => (codes[i] = v)} />
               {#each STAGES as [label, bit]}
                 <input type="checkbox" aria-label="Action {i + 1}: {label}" checked={(masks[i] & bit) === bit}
                   onchange={(e) => (masks[i] = e.currentTarget.checked ? masks[i] | bit : masks[i] & ~bit)} />
@@ -174,22 +179,22 @@
         {:else if type === "multi_point"}
           {#each [0, 1, 2] as i}
             <div class="fields">
-              <label class="field"><span>Action {i + 1}</span><KeyPicker label="Action {i + 1}" value={codes[i]} onpick={(v) => (codes[i] = v)} /></label>
+              <label class="field"><span>Action {i + 1}</span><KeyPicker filter={keyFilter} label="Action {i + 1}" value={codes[i]} onpick={(v) => (codes[i] = v)} /></label>
               <div class="field"><span>Depth</span>
                 <Slider min={t.min} max={t.max} step={t.step} value={depths[i]} label="Depth {i + 1}" onchange={(v) => (depths[i] = v)} /></div>
             </div>
           {/each}
         {:else if type === "combo_burst"}
           <div class="fields">
-            <label class="field"><span>Key 1</span><KeyPicker label="Combo key 1" value={codes[0]} onpick={(v) => (codes[0] = v)} /></label>
-            <label class="field"><span>Key 2</span><KeyPicker label="Combo key 2" value={codes[1]} onpick={(v) => (codes[1] = v)} /></label>
+            <label class="field"><span>Key 1</span><KeyPicker filter={keyFilter} label="Combo key 1" value={codes[0]} onpick={(v) => (codes[0] = v)} /></label>
+            <label class="field"><span>Key 2</span><KeyPicker filter={keyFilter} label="Combo key 2" value={codes[1]} onpick={(v) => (codes[1] = v)} /></label>
           </div>
           <div class="field">
             <div class="row between">
               <span>Key 3 (optional)</span>
               {#if codes[2]}<button type="button" class="btn small ghost" onclick={() => (codes[2] = null)}>Clear</button>{/if}
             </div>
-            <KeyPicker label="Combo key 3" value={codes[2]} onpick={(v) => (codes[2] = v)} />
+            <KeyPicker filter={keyFilter} label="Combo key 3" value={codes[2]} onpick={(v) => (codes[2] = v)} />
           </div>
         {:else if type === "socd"}
           {#if isEpomaker}

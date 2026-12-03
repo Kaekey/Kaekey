@@ -15,7 +15,6 @@ import {
   MIN_DKS_MM,
   MIN_RT_MM,
   clamp,
-  isLikelyModMask,
   round2,
   sleep,
   u16le,
@@ -65,10 +64,17 @@ export async function setActuation(ctx: EpomakerContext, keyIds: string[], mm: n
   const slots = keyIds.map((id) => ctx.slotOf(id));
   const raw = Math.round(clamp(mm, MIN_ACTUATION_MM, MAX_ACTUATION_MM) * STROKE_SCALE);
   await ctx.serialize(async () => {
+    // The release point follows the actuation point only while it matches it (or is unset);
+    // a custom release point set on the Deadzones card is kept.
+    const act = await ctx.readMagneticBulkRaw(SUBOP.actuation);
+    const rel = await ctx.readMagneticBulkRaw(SUBOP.release);
     for (let i = 0; i < slots.length; i++) {
+      const s = slots[i];
       const isLast = i === slots.length - 1;
-      await ctx.sendRaw(ctx.core.setMagneticU16(SUBOP.actuation, slots[i], raw, false));
-      await ctx.sendRaw(ctx.core.setMagneticU16(SUBOP.release, slots[i], raw, isLast));
+      const curRel = u16le(rel, s * 2);
+      const follows = curRel === 0 || curRel === u16le(act, s * 2);
+      await ctx.sendRaw(ctx.core.setMagneticU16(SUBOP.actuation, s, raw, isLast && !follows));
+      if (follows) await ctx.sendRaw(ctx.core.setMagneticU16(SUBOP.release, s, raw, isLast));
     }
     await sleep(ctx.flashCommitMs);
   });
@@ -203,7 +209,7 @@ export async function getAdvancedKeys(ctx: EpomakerContext, signal?: AbortSignal
       if (adv === MAG_MODE.normal) {
         const off = s * 4;
         const b0 = layers[0][off], b1 = layers[0][off + 1], b2 = layers[0][off + 2], b3 = layers[0][off + 3];
-        if (b0 === 0 && b1 !== 0 && b2 !== 0 && (b3 !== 0 || ctx.comboBurstSlots.has(s) || !isLikelyModMask(b1))) {
+        if (ctx.holdsComboBurst(profile, s, b0, b1, b2, b3)) {
           out.push({
             type: "combo_burst",
             key: keyId,
@@ -254,7 +260,8 @@ export async function getAdvancedKeys(ctx: EpomakerContext, signal?: AbortSignal
 
 async function clearAdvancedKeyRaw(ctx: EpomakerContext, keyId: string) {
   const s = ctx.slotOf(keyId);
-  const wasComboBurst = ctx.comboBurstSlots.delete(s);
+  const profile = ctx.core.decodeProfile(await ctx.queryRaw(ctx.core.getProfile()));
+  const wasComboBurst = ctx.markComboBurst(profile, s, false);
   const modeRaw = await ctx.readMagneticBulkRaw(SUBOP.keyMode);
   const socdRaw = await ctx.readMagneticBulkRaw(SUBOP.socdPartner);
   const curMode = modeRaw[s] ?? 0;
@@ -273,7 +280,6 @@ async function clearAdvancedKeyRaw(ctx: EpomakerContext, keyId: string) {
   }
 
   if (adv !== MAG_MODE.normal) {
-    const profile = ctx.core.decodeProfile(await ctx.queryRaw(ctx.core.getProfile()));
     const defHid = ctx.defaultCode.get(s) ?? 0;
     for (let l = 0; l < 4; l++) {
       await ctx.sendRaw(ctx.core.setKeyMatrix(profile, s, l, l === 3, 0, 0, l === 0 ? defHid : 0, 0, 0));
@@ -284,12 +290,11 @@ async function clearAdvancedKeyRaw(ctx: EpomakerContext, keyId: string) {
     return;
   }
 
-  // Check if layer 0 holds a Combo Burst (RYCB) and restore default if so.
-  const profile = ctx.core.decodeProfile(await ctx.queryRaw(ctx.core.getProfile()));
+  // Layer 0 holds a Combo Burst: restore the default key. A 2-key [0, mask, key, 0] that wasn't
+  // recorded as a combo is a modifier remap and is left alone.
   const l0 = await ctx.readMatrixPagesRaw(profile, 0);
   const off = s * 4;
-  if (l0[off] === 0 && l0[off + 1] !== 0 && l0[off + 2] !== 0
-      && (l0[off + 3] !== 0 || wasComboBurst || !isLikelyModMask(l0[off + 1]))) {
+  if (l0[off] === 0 && l0[off + 1] !== 0 && l0[off + 2] !== 0 && (l0[off + 3] !== 0 || wasComboBurst)) {
     const defHid = ctx.defaultCode.get(s) ?? 0;
     for (let l = 0; l < 4; l++) {
       await ctx.sendRaw(ctx.core.setKeyMatrix(profile, s, l, l === 3, 0, 0, l === 0 ? defHid : 0, 0, 0));
@@ -304,10 +309,42 @@ export async function clearAdvancedKey(ctx: EpomakerContext, keyId: string) {
   await ctx.serialize(() => clearAdvancedKeyRaw(ctx, keyId));
 }
 
+/** Advanced keys store a single 8-bit HID usage per action (letters, numbers, F-keys, modifiers...).
+ *  Media, mouse, Fn, macro and modifier-combo codes are wider; truncating them would bind another key. */
+function plainKey(code: number, what: string, allowEmpty = false): number {
+  if (allowEmpty && !code) return 0;
+  if (Number.isInteger(code) && code > 0 && code <= 0xff) return code;
+  if (!code) throw new Error(`${what} needs a key`);
+  throw new Error(`${what}: only plain keys work in advanced keys on this keyboard (not media, mouse, Fn, macro or modifier-combo keys)`);
+}
+
+/** Check an advanced-key request completely before anything on the keyboard is cleared. */
+function validateAdvancedKey(item: AdvancedKey) {
+  switch (item.type) {
+    case "mod_tap": plainKey(item.hold, "Mod-tap hold"); plainKey(item.tap, "Mod-tap tap"); return;
+    case "toggle": plainKey(item.code, "Toggle"); return;
+    case "dks": {
+      const codes = [0, 1, 2, 3].map((i) => plainKey(item.codes[i] ?? 0, `Dynamic keystroke action ${i + 1}`, true));
+      if (!codes.some(Boolean)) throw new Error("Dynamic keystroke needs at least one action");
+      return;
+    }
+    case "socd": return;
+    case "combo_burst": {
+      const codes = item.codes.filter((c) => c !== 0);
+      if (codes.length < 2 || codes.length > 3) throw new Error("Combo burst needs 2 or 3 keys");
+      codes.forEach((c, i) => plainKey(c, `Combo burst key ${i + 1}`));
+      return;
+    }
+    default:
+      throw new Error(`advanced key type "${item.type}" is not supported on Epomaker G84 HE`);
+  }
+}
+
 export async function setAdvancedKey(ctx: EpomakerContext, item: AdvancedKey) {
   const slot = ctx.slotOf(item.key);
   const otherSlot = "other" in item ? ctx.slotOf(item.other) : null;
   if (otherSlot != null && otherSlot === slot) throw new Error("SOCD pair requires two distinct keys");
+  validateAdvancedKey(item);
 
   await ctx.serialize(async () => {
     await clearAdvancedKeyRaw(ctx, item.key);
@@ -319,9 +356,8 @@ export async function setAdvancedKey(ctx: EpomakerContext, item: AdvancedKey) {
 
     switch (item.type) {
       case "mod_tap": {
-        const holdHid = item.hold & 0xff;
-        const tapHid = item.tap & 0xff;
-        if (!holdHid || !tapHid) throw new Error("Mod-tap requires non-zero tap and hold keys");
+        const holdHid = item.hold;
+        const tapHid = item.tap;
         const holdUnits = clamp(Math.round(clamp(item.holdMs, 10, 2550) / 10), 1, 255);
         await ctx.sendRaw(ctx.core.setKeyMatrix(profile, slot, 0, false, 0, holdHid, 0, 0, 0));
         await ctx.sendRaw(ctx.core.setKeyMatrix(profile, slot, 1, true, 0, tapHid, 0, 0, 0));
@@ -332,8 +368,7 @@ export async function setAdvancedKey(ctx: EpomakerContext, item: AdvancedKey) {
         break;
       }
       case "toggle": {
-        const hid = item.code & 0xff;
-        if (!hid) throw new Error("Toggle requires a non-zero key");
+        const hid = item.code;
         const modeVal = item.holdMs > 0 ? MAG_MODE.tglHold : MAG_MODE.tglTap;
         await ctx.sendRaw(ctx.core.setKeyMatrix(profile, slot, 0, true, 0, hid, 0, 0, 0));
         await sleep(ctx.flashCommitMs);
@@ -345,7 +380,7 @@ export async function setAdvancedKey(ctx: EpomakerContext, item: AdvancedKey) {
         const depthRaw = Math.round(clamp(item.depth, MIN_DKS_MM, MAX_DKS_MM) * STROKE_SCALE);
         const stateBytes = [0, 1, 2, 3].map((i) => (item.masks[i] ?? 0) & 0xff);
         for (let l = 0; l < 4; l++) {
-          const hid = (item.codes[l] ?? 0) & 0xff;
+          const hid = item.codes[l] ?? 0;
           await ctx.sendRaw(ctx.core.setKeyMatrix(profile, slot, l, l === 3, 0, hid, 0, 0, 0));
         }
         await sleep(ctx.flashCommitMs);
@@ -366,10 +401,9 @@ export async function setAdvancedKey(ctx: EpomakerContext, item: AdvancedKey) {
         break;
       }
       case "combo_burst": {
-        const codes = item.codes.map((c) => c & 0xff).filter((c) => c > 0).slice(0, 3);
-        if (codes.length < 2) throw new Error("Combo burst requires 2 or 3 non-zero keys");
+        const codes = item.codes.filter((c) => c !== 0);
         await ctx.sendRaw(ctx.core.setKeyMatrix(profile, slot, 0, true, 0, codes[0], codes[1], codes[2] ?? 0, 4));
-        ctx.comboBurstSlots.add(slot);
+        ctx.markComboBurst(profile, slot, true);
         await sleep(ctx.flashCommitMs);
         break;
       }

@@ -205,6 +205,15 @@
     }
   }
 
+  /** A live stream that fails partway (HID error, sleeping keyboard) must still leave live mode:
+   *  otherwise the driver keeps holding the lighting and later lighting changes never reach it. */
+  async function releaseAfterFailure(drv: Driver, what: string, err: unknown) {
+    app.liveColors = {};
+    toast(`${what} stopped: ${err instanceof Error ? err.message : String(err)}`, "error");
+    if (app.driver !== drv) return; // disconnected or switched: the page cleanup handles it
+    try { await drv.rgbLiveRelease(); } catch { /* still in live mode; "Stop painting" retries */ }
+  }
+
   async function startWave() {
     const drv = app.driver;
     if (!drv?.has("rgb_live") || waveRunning) return;
@@ -236,8 +245,8 @@
           const elapsed = performance.now() - now;
           await new Promise<void>((r) => setTimeout(r, Math.max(10, frameIntervalMs - elapsed)));
         }
-      } catch {
-        // Disconnect or HID error ends the stream cleanly.
+      } catch (e) {
+        if (liveToken === myToken) void releaseAfterFailure(drv, "Live wave", e);
       } finally {
         if (liveToken === myToken) liveMode = "none";
       }
@@ -318,8 +327,8 @@
           const elapsed = performance.now() - now;
           await new Promise<void>((r) => setTimeout(r, Math.max(15, 50 - elapsed)));
         }
-      } catch {
-        // Disconnect or capture error ends cleanly.
+      } catch (e) {
+        if (liveToken === myToken) void releaseAfterFailure(drv, "Screen sync", e);
       } finally {
         if (liveToken === myToken) {
           cleanupMedia();
@@ -408,8 +417,8 @@
           const elapsed = performance.now() - now;
           await new Promise<void>((r) => setTimeout(r, Math.max(12, 42 - elapsed)));
         }
-      } catch {
-        // Disconnect or audio error ends cleanly.
+      } catch (e) {
+        if (liveToken === myToken) void releaseAfterFailure(drv, "Audio visualizer", e);
       } finally {
         if (liveToken === myToken) {
           cleanupMedia();

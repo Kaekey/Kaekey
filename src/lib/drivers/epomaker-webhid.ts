@@ -52,8 +52,10 @@ export async function connectDevice(device: HIDDevice, defs: KeyboardDefinition[
         connectionLabel: "2.4 GHz wireless dongle",
       }
     : { connectionLabel: "USB wired" };
-  await transport.open();
+  // Load the core and build the driver before opening the device, so a failure there (offline,
+  // bad definition) never leaves the keyboard open with no driver attached.
   const driver = new EpomakerDriver(def, transport, await loadCore(), timing);
+  await transport.open();
   try {
     await driver.open();
   } catch (e) {

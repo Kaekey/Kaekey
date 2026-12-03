@@ -278,6 +278,21 @@ function eq(name: string, got: unknown, want: unknown) {
   if (g === w) pass++;
   else fails.push(`${name}\n    got  ${g}\n    want ${w}`);
 }
+async function throws(name: string, fn: () => Promise<unknown>) {
+  try { await fn(); fails.push(`${name}\n    expected an error, got none`); } catch { pass++; }
+}
+
+// In-memory localStorage (Node has none without --localstorage-file); the driver keeps Combo Burst
+// markers there so they survive a reload.
+const memStore = new Map<string, string>();
+Object.defineProperty(globalThis, "localStorage", {
+  configurable: true,
+  value: {
+    getItem: (k: string) => memStore.get(k) ?? null,
+    setItem: (k: string, v: string) => void memStore.set(k, String(v)),
+    removeItem: (k: string) => void memStore.delete(k),
+  },
+});
 
 const tr = new MockG84Transport();
 const drv = new EpomakerDriver(def, tr, core, {
@@ -579,6 +594,64 @@ eq("D kept RT bit after SOCD clear", core.modeRt(tr.keyMode[21]), true);
 await drv.clearAdvancedKey("w");
 eq("DKS cleared", (await drv.getAdvancedKeys()).some((x) => x.key === "w"), false);
 eq("W restored default code on layer 0", tr.layers[0][14 * 4 + 2], 26);
+
+// ---- Review fixes (PR #1), on a separate mock so the state above is untouched ----------------
+{
+  const fast = { sendDelayMs: 0, readDelayMs: 0, vendorSleepMs: 0, flashCommitMs: 0, livePacketDelayMs: 0 };
+  const trR = new MockG84Transport();
+  const drvR = new EpomakerDriver(def, trR, core, fast);
+  await drvR.open();
+
+  // Actuation keeps a custom release point; a matching one follows.
+  await drvR.setActuation(["q"], 1.5);
+  eq("release follows actuation when it matched", (await drvR.getKeySettings()).q.release, 1.5);
+  await drvR.setDeadzones(["q"], { release: 1.0 });
+  await drvR.setActuation(["q"], 0.5);
+  const q = (await drvR.getKeySettings()).q;
+  eq("custom release kept when actuation changes", [q.actuation, q.release], [0.5, 1.0]);
+
+  // Invalid advanced-key requests are rejected before the key's current binding is touched.
+  await drvR.setAdvancedKey({ type: "mod_tap", key: "e", tap: 8, hold: 224, holdMs: 200 });
+  await throws("toggle with Volume Up rejected", () => drvR.setAdvancedKey({ type: "toggle", key: "e", code: 0x0300e9, holdMs: 0 }));
+  await throws("mod-tap with Fn hold rejected", () => drvR.setAdvancedKey({ type: "mod_tap", key: "e", tap: 8, hold: 0x0a0100, holdMs: 200 }));
+  await throws("combo burst with Ctrl-combo rejected", () => drvR.setAdvancedKey({ type: "combo_burst", key: "e", codes: [0x0106, 0x06] }));
+  await throws("mouse key in DKS rejected", () => drvR.setAdvancedKey({ type: "dks", key: "e", codes: [0x010001, 0, 0, 0], masks: [1, 0, 0, 0], depth: 1 }));
+  eq("existing mod-tap survives rejected requests",
+    (await drvR.getAdvancedKeys()).find((a) => a.key === "e"), { type: "mod_tap", key: "e", hold: 224, tap: 8, holdMs: 200 });
+
+  // Combo Burst vs modifier remap: identical [0, a, b, 0] bytes.
+  await drvR.setKeymap(0, { r: 0x411b }); // Ctrl + RAlt + X
+  await drvR.setAdvancedKey({ type: "combo_burst", key: "t", codes: [0x04, 0x05] }); // A + B
+  const advR = await drvR.getAdvancedKeys();
+  eq("Ctrl+RAlt+X remap is not a combo burst", advR.some((a) => a.key === "r"), false);
+  eq("A+B combo burst detected", advR.find((a) => a.key === "t"), { type: "combo_burst", key: "t", codes: [4, 5] });
+  const drvReload = new EpomakerDriver(def, trR, core, fast); // same keyboard, fresh page
+  await drvReload.open();
+  eq("A+B combo burst still detected after a reload",
+    (await drvReload.getAdvancedKeys()).find((a) => a.key === "t"), { type: "combo_burst", key: "t", codes: [4, 5] });
+  await drvReload.clearAdvancedKey("r");
+  eq("clearing a key with a modifier remap keeps the remap", (await drvReload.getKeymap(0)).r, 0x411b);
+  memStore.clear();
+  const drvNoMemory = new EpomakerDriver(def, trR, core, fast); // marker lost (other browser)
+  await drvNoMemory.open();
+  eq("unknown 2-key bytes read as a remap, not a combo", (await drvNoMemory.getAdvancedKeys()).some((a) => a.key === "t"), false);
+
+  // Backup import: clearing advanced keys must not undo the restored keymap.
+  await drvR.clearAdvancedKey("e");
+  await drvR.setKeymap(0, { caps: 224 }); // Caps -> Left Ctrl, no advanced key
+  const bk = validateBackup(JSON.parse(JSON.stringify(await exportBackup(drvR))));
+  await drvR.setAdvancedKey({ type: "mod_tap", key: "caps", tap: 41, hold: 224, holdMs: 250 });
+  await importBackup(drvR, bk);
+  eq("backup import keeps restored Caps -> Ctrl", (await drvR.getKeymap(0)).caps, 224);
+  eq("backup import removed the mod-tap", (await drvR.getAdvancedKeys()).some((a) => a.key === "caps"), false);
+
+  // A backup from another driver doesn't write its raw keycodes.
+  await drvR.setKeymap(0, { caps: 57 });
+  const impOther = await importBackup(drvR, { ...bk, driver: "aula" });
+  eq("cross-driver import skips keymaps", (await drvR.getKeymap(0)).caps, 57);
+  eq("cross-driver import warns", impOther.warnings.some((w) => w.includes('"aula" driver')), true);
+  await drvR.close();
+}
 
 // Onboard macros: codec edge cases + mouse buttons (0xF0..0xF4) + textToMacroEvents + 0x0B/0x8B round-trip
 const testEvents = [

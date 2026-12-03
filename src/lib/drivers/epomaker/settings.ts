@@ -70,7 +70,7 @@ export async function setKeymap(ctx: EpomakerContext, layer: number, maxLayers: 
       for (let i = 0; i < entries.length; i++) {
         const [id, code] = entries[i];
         const s = ctx.slotOf(id);
-        ctx.comboBurstSlots.delete(s);
+        ctx.markComboBurst(profile, s, false);
         const isLast = i === entries.length - 1;
         const [b0, b1, b2, b3] = encodeEpomakerSlotBytes(code);
         await ctx.sendRaw(ctx.core.setKeyMatrix(profile, s, 0, isLast, b0, b1, b2, b3, 0));

@@ -114,7 +114,6 @@ export const sleep = (ms: number) => (ms > 0 ? new Promise<void>((r) => setTimeo
 export const round2 = (v: number) => Math.round(v * 100) / 100;
 export const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 export const u16le = (buf: Uint8Array, off: number) => (off + 1 < buf.length ? buf[off] | (buf[off + 1] << 8) : 0);
-export const isLikelyModMask = (m: number) => (m >= 1 && m <= 0x0f) || m === 0x10 || m === 0x20 || m === 0x40 || m === 0x80;
 
 export function validOptionForEffect(effectIdx: number, opt: number): number {
   const ctrl = EPOMAKER_EFFECT_DIRECTIONS[effectIdx];

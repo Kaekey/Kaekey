@@ -140,6 +140,8 @@ export abstract class Driver {
   readonly layers: number = 0;
   /** Name of the action-keycode catalogue: public/keycodes/<name>.json. */
   readonly keycodeSet: string | null = null;
+  /** Which action keycodes advanced keys accept (null = every code in the catalogue). */
+  readonly advancedKeyCode: ((code: number) => boolean) | null = null;
   /** Key id -> action keycode. */
   async getKeymap(_layer: number, _signal?: AbortSignal): Promise<KeyMap<number>> { throw new FeatureNotImplemented("remap"); }
   async setKeymap(_layer: number, _changes: KeyMap<number>): Promise<void> { throw new FeatureNotImplemented("remap"); }

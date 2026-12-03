@@ -356,9 +356,13 @@ class AppState {
     const label = sw.nativePresetId != null
       ? `${sw.name} on ${plural(keyIds.length, "key")}`
       : `${sw.name} → Preset #${match.presetId} on ${plural(keyIds.length, "key")}`;
-    const ok = await this.apply(
+    // The friendly labels are part of the change, so redo puts them back too.
+    return this.apply(
       label,
-      (d) => d.setSwitchType(keyIds, match.presetId),
+      async (d) => {
+        await d.setSwitchType(keyIds, match.presetId);
+        this.saveSwitchLabels(nextLabels);
+      },
       {
         keys: keyIds,
         undo: async (d) => {
@@ -367,8 +371,6 @@ class AppState {
         },
       },
     );
-    if (ok) this.saveSwitchLabels(nextLabels);
-    return ok;
   }
 
   async loadSettings({ keepOnError = false } = {}) {
