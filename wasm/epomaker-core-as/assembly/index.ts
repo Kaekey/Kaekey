@@ -533,7 +533,7 @@ export function dec_key_light(): i32 {
   const low = flags & 0x0f;
   let r = rx(5), g = rx(6), b = rx(7);
   if (r == 250 && g == 255 && b == 250) { r = 255; g = 255; b = 255; }
-  if (mode != MODE_MUSIC_FOLLOW_2 && mode != MODE_SCREEN_COLOR && low <= 6) {
+  if (mode != MODE_MUSIC_FOLLOW_2 && mode != MODE_MUSIC_FOLLOW_3 && mode != MODE_SCREEN_COLOR && low <= 6) {
     r = commonR(low); g = commonG(low); b = commonB(low);
   }
   const dazzle = (mode == MODE_MUSIC_FOLLOW_2 || mode == MODE_MUSIC_FOLLOW_3)

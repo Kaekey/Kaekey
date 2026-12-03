@@ -194,6 +194,18 @@ eq("decodeKeyLight white quirk", core.decodeKeyLight(whitePkt), {
 eq("decodeKeyLight common color slot 3 (green)", core.decodeKeyLight(mk([0x87, 4, 2, 4, 0x13, 0, 0, 0])), {
   mode: 4, brightness: 4, speed: 2, rgb: [0, 255, 0], dazzle: false, option: 1,
 });
+const mf2Pkt = core.setKeyLight({
+  mode: KEY_LIGHT_MODE.musicFollow2, brightness: 4, speed: 3, rgb: [12, 34, 56], dazzle: true, option: 2,
+});
+eq("decodeKeyLight Music Follow 2 (Intersect + rainbow)", core.decodeKeyLight(mf2Pkt), {
+  mode: KEY_LIGHT_MODE.musicFollow2, brightness: 4, speed: 3, rgb: [12, 34, 56], dazzle: true, option: 2,
+});
+const mf3Pkt = core.setKeyLight({
+  mode: KEY_LIGHT_MODE.musicFollow3, brightness: 3, speed: 2, rgb: [12, 34, 56], dazzle: false, option: 0,
+});
+eq("decodeKeyLight Music Follow 3 preserves custom RGB when fixed color (low=4)", core.decodeKeyLight(mf3Pkt), {
+  mode: KEY_LIGHT_MODE.musicFollow3, brightness: 3, speed: 2, rgb: [12, 34, 56], dazzle: false, option: 0,
+});
 eq("decodeSideLight speed not inverted", core.decodeSideLight(mk([0x88, SIDE_LIGHT_MODE.wave, 3, 4, 0x08, 0, 0, 0])), {
   mode: SIDE_LIGHT_MODE.wave, brightness: 4, speed: 3, rgb: [0, 0, 0], dazzle: true, option: 0,
 });

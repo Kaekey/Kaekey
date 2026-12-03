@@ -122,9 +122,11 @@
 
   // Audio Visualizer controls
   const AUDIO_MODES: { value: AudioVisMode; label: string }[] = [
-    { value: "bars", label: "Spectrum bars" },
-    { value: "pulse", label: "Energy pulse" },
-    { value: "wave", label: "Centre ripple" },
+    { value: "bars", label: "Upright" },
+    { value: "separate", label: "Separate" },
+    { value: "intersect", label: "Intersect" },
+    { value: "pulse", label: "Pulse" },
+    { value: "wave", label: "Ripple" },
   ];
   let audioVisMode = $state<AudioVisMode>("bars");
   let audioSensitivity = $state(1.4);

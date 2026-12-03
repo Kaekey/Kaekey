@@ -8,6 +8,7 @@
     decodeMacroBind,
     encodeMacroBind,
     EPOMAKER_MODIFIERS,
+    FN_KEY_CODE,
     MACRO_MODES,
     MAX_MACRO_SLOTS,
   } from "../lib/epomaker-macro";
@@ -30,6 +31,11 @@
       : first,
   );
 
+  let baseMap = $state<KeyMap<number> | null>(null);
+  const fnKeys = $derived(
+    baseMap ? Object.entries(baseMap).filter(([, code]) => code === FN_KEY_CODE).map(([id]) => id) : [],
+  );
+
   let macroSlot = $state(0);
   let macroMode = $state(0);
 
@@ -44,7 +50,13 @@
     void app.revision;
     const layer = app.remap.layer;
     if (!app.driver?.has("remap")) return;
-    app.driver.getKeymap(layer).then((m) => { if (app.remap.layer === layer) app.remap.map = m; }).catch(() => (app.remap.map = null));
+    app.driver.getKeymap(layer).then((m) => {
+      if (app.remap.layer === layer) app.remap.map = m;
+      if (layer === 0) baseMap = m;
+    }).catch(() => (app.remap.map = null));
+    if (layer !== 0 && isEpomaker) {
+      app.driver.getKeymap(0).then((m) => (baseMap = m)).catch(() => (baseMap = null));
+    }
   });
 
   async function assign(ids: string[], code: (id: string) => number | null, label: string) {
@@ -54,7 +66,29 @@
     if (!Object.keys(changes).length || !app.remap.map) return;
     const prev = Object.fromEntries(Object.keys(changes).map((id) => [id, app.remap.map![id]]));
     const ok = await app.apply(label, (d) => d.setKeymap(layer, changes), { reload: false, undo: (d) => d.setKeymap(layer, prev) });
-    if (ok && app.remap.layer === layer) app.remap.map = { ...app.remap.map, ...changes };
+    if (ok && app.remap.layer === layer) {
+      app.remap.map = { ...app.remap.map, ...changes };
+      if (layer === 0) baseMap = app.remap.map;
+    }
+  }
+
+  async function assignFnOnBase(targetId: string, move: boolean) {
+    if (!baseMap) return;
+    const changes: KeyMap<number> = { [targetId]: FN_KEY_CODE };
+    if (move) {
+      for (const oldId of fnKeys) {
+        if (oldId === targetId) continue;
+        const defCode = app.defaultKeycode(oldId, 0);
+        if (defCode != null && defCode !== FN_KEY_CODE) changes[oldId] = defCode;
+      }
+    }
+    const prev = Object.fromEntries(Object.keys(changes).map((id) => [id, baseMap![id]]));
+    const label = move ? `Moved Fn to ${app.keyName(targetId)}` : `Added Fn on ${app.keyName(targetId)}`;
+    const ok = await app.apply(label, (d) => d.setKeymap(0, changes), { reload: false, undo: (d) => d.setKeymap(0, prev) });
+    if (ok) {
+      baseMap = { ...baseMap, ...changes };
+      if (app.remap.layer === 0 && app.remap.map) app.remap.map = { ...app.remap.map, ...changes };
+    }
   }
 
   function pickKey(code: number) {
@@ -75,7 +109,7 @@
     assign(selected, () => code, `${plural(selected.length, "key")} → ${app.keycodeName(code)}`);
   }
 
-  // ---- Win / Mac, Win-lock
+  // ---- Win / Mac, Win-lock, Fn layer index
   let device = $state<DeviceSettings | null>(null);
   $effect(() => {
     void app.revision;
@@ -165,23 +199,62 @@
       </Card>
     </FeatureGate>
 
-    <FeatureGate feature="os_mode">
-      <Card title="Win / Mac mode" desc="The keyboard keeps a separate keymap for each mode.">
-        {#if device}
-          <div class="segmented" role="radiogroup" aria-label="OS mode">
-            <button class:active={device.osMode === "win"} role="radio" aria-checked={device.osMode === "win"}
-              onclick={() => setDevice({ osMode: "win" }, "Windows mode")}>Windows</button>
-            <button class:active={device.osMode === "mac"} role="radio" aria-checked={device.osMode === "mac"}
-              onclick={() => setDevice({ osMode: "mac" }, "macOS mode")}>macOS</button>
-          </div>
-          {#if device.winLock !== undefined}
-            <label class="row gap"><Toggle label="Lock Windows key" checked={!!device.winLock}
-              onchange={(on) => setDevice({ winLock: on }, on ? "Windows key locked" : "Windows key unlocked")} /><span>Lock the Windows key</span></label>
+    <div class="stack" style="gap: 16px">
+      <FeatureGate feature="os_mode">
+        <Card title="Win / Mac mode" desc="The keyboard keeps a separate keymap for each mode.">
+          {#if device}
+            <div class="segmented" role="radiogroup" aria-label="OS mode">
+              <button class:active={device.osMode === "win"} role="radio" aria-checked={device.osMode === "win"}
+                onclick={() => setDevice({ osMode: "win" }, "Windows mode")}>Windows</button>
+              <button class:active={device.osMode === "mac"} role="radio" aria-checked={device.osMode === "mac"}
+                onclick={() => setDevice({ osMode: "mac" }, "macOS mode")}>macOS</button>
+            </div>
+            {#if device.winLock !== undefined}
+              <label class="row gap"><Toggle label="Lock Windows key" checked={!!device.winLock}
+                onchange={(on) => setDevice({ winLock: on }, on ? "Windows key locked" : "Windows key unlocked")} /><span>Lock the Windows key</span></label>
+            {/if}
+          {:else}
+            <p class="muted">Reading…</p>
           {/if}
-        {:else}
-          <p class="muted">Reading…</p>
-        {/if}
-      </Card>
-    </FeatureGate>
+        </Card>
+      </FeatureGate>
+
+      {#if isEpomaker && (device?.fnIndex !== undefined || baseMap)}
+        <Card title="Fn key position & layer" desc="Choose which Fn layer holding Fn activates, or relocate the physical Fn key to another key (e.g. Caps Lock).">
+          {#if device?.fnIndex !== undefined}
+            <div class="field">
+              <span>Active Fn layer (when Fn is held)</span>
+              <div class="segmented" role="radiogroup" aria-label="Active Fn layer">
+                {#each [0, 1, 2] as idx}
+                  <button class:active={device.fnIndex === idx} role="radio" aria-checked={device.fnIndex === idx}
+                    onclick={() => setDevice({ fnIndex: idx }, `Active Fn layer: Fn${idx + 1}`)}>Fn{idx + 1}</button>
+                {/each}
+              </div>
+            </div>
+          {/if}
+          {#if baseMap}
+            <div class="field">
+              <div class="row between wrap gap">
+                <span>Current Fn key{fnKeys.length > 1 ? "s" : ""}</span>
+                <span class="badge ok">
+                  {fnKeys.length ? fnKeys.map((id) => app.keyName(id)).join(", ") : "None assigned"}
+                </span>
+              </div>
+              <div class="row gap wrap">
+                <button type="button" class="btn small" disabled={selected.length !== 1}
+                  onclick={() => assignFnOnBase(selected[0], true)}>
+                  Move Fn to {selected.length === 1 ? app.keyName(selected[0]) : "selected key"}
+                </button>
+                <button type="button" class="btn small ghost" disabled={selected.length !== 1}
+                  onclick={() => assignFnOnBase(selected[0], false)}>
+                  Add extra Fn
+                </button>
+              </div>
+              <p class="note">Select a single key above to move or duplicate the Fn modifier on the Base layer (undoable).</p>
+            </div>
+          {/if}
+        </Card>
+      {/if}
+    </div>
   </div>
 </div>

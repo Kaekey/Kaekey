@@ -14,9 +14,17 @@
     const old = app.profiles?.names[i] ?? "";
     name = name.trim();
     if (name === old) return;
-    const ok = await app.apply(name ? `Renamed to “${name}”` : "Name cleared", (d) => d.renameProfile(i, name),
-      { reload: false, undo: (d) => d.renameProfile(i, old).then(() => app.loadProfiles()) });
-    if (ok) await app.loadProfiles();
+    if (app.driver?.canRenameProfiles ?? true) {
+      const ok = await app.apply(name ? `Renamed to “${name}”` : "Name cleared", (d) => d.renameProfile(i, name),
+        { reload: false, undo: (d) => d.renameProfile(i, old).then(() => app.loadProfiles()) });
+      if (ok) await app.loadProfiles();
+    } else {
+      await app.apply(
+        name ? `Saved local name “${name}”` : "Local name cleared",
+        async () => { app.setLocalProfileName(i, name); },
+        { reload: false, undo: async () => { app.setLocalProfileName(i, old); } },
+      );
+    }
   }
 
   async function doExport() {
@@ -82,14 +90,10 @@
               {@const active = app.profiles.active === i}
               <li class="list-item">
                 <div class="grow field">
-                  {#if canRename}
-                    <span>Profile {i + 1}</span>
-                    <input class="input" value={name} placeholder="Profile {i + 1}" maxlength="49" aria-label="Name of profile {i + 1}"
-                      onchange={(e) => rename(i, e.currentTarget.value)}
-                      onkeydown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }} />
-                  {:else}
-                    <strong>Profile {i + 1}</strong>
-                  {/if}
+                  <span>Profile {i + 1}{#if !canRename} <small class="muted">(local label)</small>{/if}</span>
+                  <input class="input" value={name} placeholder="Profile {i + 1}" maxlength="49" aria-label="Name of profile {i + 1}"
+                    onchange={(e) => rename(i, e.currentTarget.value)}
+                    onkeydown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }} />
                 </div>
                 {#if active}<span class="badge ok">Active</span>
                 {:else}<button class="btn" onclick={() => app.switchProfile(i)}>Switch</button>{/if}
@@ -98,7 +102,7 @@
           </ul>
           <p class="note">{canRename
             ? "Names are stored on the keyboard. The keyboard can also switch profiles with its own key combo."
-            : "This keyboard stores numbered profiles without text names. You can also switch profiles with the keyboard's own key combo."}</p>
+            : "This keyboard stores numbered profiles only, so custom names are saved locally in this browser. You can also switch profiles with the keyboard's own key combo."}</p>
         {:else}
           <p class="muted">Reading profiles…</p>
         {/if}

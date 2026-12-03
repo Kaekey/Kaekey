@@ -8,11 +8,13 @@
     DOM_CODE_TO_HID,
     encodeMacroBind,
     EPOMAKER_MACRO_MOUSE_BUTTONS,
+    exportSingleMacro,
     MACRO_MODES,
     MACRO_TOTAL_BYTES,
     macroModeLabel,
     measureEpomakerMacroBytes,
     textToMacroEvents,
+    validateSingleMacro,
   } from "../lib/epomaker-macro";
   import { app } from "../lib/state.svelte";
   import { toast } from "../lib/toasts.svelte";
@@ -24,6 +26,7 @@
   let info = $state<MacroInfo | null>(null);
   let baseKeymap = $state<KeyMap<number> | null>(null);
   let activeSlot = $state(0);
+  let importInput = $state<HTMLInputElement | undefined>();
 
   // Editable draft for the selected slot
   let events = $state<MacroEvent[]>([]);
@@ -234,6 +237,36 @@
       if (app.remap.layer === 0 && app.remap.map) app.remap.map = { ...app.remap.map, ...changes };
     }
   }
+
+  function exportMacroFile() {
+    if (!events.length) return;
+    const payload = exportSingleMacro(events, repeat, `M${activeSlot + 1}`);
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `viber-macro-m${activeSlot + 1}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    toast(`Exported Macro M${activeSlot + 1}`, "ok", 1800);
+  }
+
+  async function onMacroFileSelected(e: Event) {
+    const input = e.currentTarget as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = "";
+    if (!file) return;
+    if (recording) stopRecording();
+    try {
+      const parsed = validateSingleMacro(JSON.parse(await file.text()));
+      events = parsed.events;
+      repeat = parsed.repeat;
+      dirty = true;
+      toast(`Loaded ${plural(parsed.events.length, "event")} into M${activeSlot + 1} — click Save to write to keyboard`, "ok", 2600);
+    } catch (err) {
+      toast(`Import failed: ${(err as Error).message}`, "error");
+    }
+  }
 </script>
 
 <svelte:window onkeydown={(e) => onWindowKey(e, true)} onkeyup={(e) => onWindowKey(e, false)} />
@@ -363,7 +396,12 @@
           {/if}
 
           <div class="row between wrap gap">
-            <button class="btn ghost" onclick={clearSlot}>Clear slot on keyboard</button>
+            <div class="row gap wrap">
+              <button class="btn ghost" onclick={clearSlot}>Clear slot on keyboard</button>
+              <button class="btn small ghost" disabled={!events.length} onclick={exportMacroFile}>Export M{activeSlot + 1}</button>
+              <button class="btn small ghost" onclick={() => importInput?.click()}>Import JSON…</button>
+              <input bind:this={importInput} type="file" accept="application/json,.json" hidden onchange={onMacroFileSelected} />
+            </div>
             <button class="btn primary" disabled={overLimit || (!dirty && events.length === (info.slots[activeSlot]?.events.length ?? 0))}
               onclick={saveSlot}>Save M{activeSlot + 1} to keyboard</button>
           </div>

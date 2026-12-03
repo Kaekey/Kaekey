@@ -71,6 +71,7 @@ export class DemoDriver extends Driver {
           pollingRates: [8000, 4000, 2000, 1000, 500, 250, 125],
           osMode: "win",
           autoOs: false,
+          fnIndex: 0,
           debounce: 3,
           antiGhosting: true,
           rtStability: 1,

@@ -5,6 +5,7 @@
   import Meter from "../components/Meter.svelte";
   import SelectionHint from "../components/SelectionHint.svelte";
   import Slider from "../components/Slider.svelte";
+  import TravelDiagram from "../components/TravelDiagram.svelte";
   import { app } from "../lib/state.svelte";
   import type { DeadzoneChange } from "../lib/types";
   import { fmt, plural } from "../lib/util";
@@ -14,6 +15,8 @@
   const t = $derived(app.def!.travel);
   const max = $derived(t.max);
   const sel = $derived(app.firstSelected);
+  const firstId = $derived(selected[0] ?? null);
+  const firstTravel = $derived(firstId ? (app.telemetry[firstId] ?? 0) : 0);
   const topDz = $derived(sel?.topDeadzone ?? 0);
   const bottomDz = $derived(sel?.bottomDeadzone ?? 0);
   const releasePt = $derived(sel?.release ?? sel?.actuation ?? 2.0);
@@ -77,32 +80,46 @@
   {#if app.driver?.has("deadzones")}
     <FeatureGate feature="deadzones">
       <Card title="Deadzones & release travel" desc="Ignore tiny sensor noise at the top or bottom of a keypress, or set an independent release point.">
-        <div class="grid three">
-          <div class="field">
-            <span>Top deadzone</span>
-            <Slider min={0} max={1} step={0.01} value={topDz} label="Top deadzone" {disabled}
-              ends={["0.00 mm (none)", "1.00 mm"]}
-              onchange={(v) => setDz({ top: v }, `Top deadzone ${fmt(v)} mm`)} />
-          </div>
-          <div class="field">
-            <span>Bottom deadzone</span>
-            <Slider min={0} max={1} step={0.01} value={bottomDz} label="Bottom deadzone" {disabled}
-              ends={["0.00 mm (none)", "1.00 mm"]}
-              onchange={(v) => setDz({ bottom: v }, `Bottom deadzone ${fmt(v)} mm`)} />
-          </div>
-          <div class="field">
-            <div class="row between">
-              <span>Release point</span>
-              {#if sel && sel.release != null && sel.release !== sel.actuation}
-                <button class="btn small ghost" {disabled}
-                  onclick={() => setDz({ release: sel.actuation }, `Release point ${fmt(sel.actuation)} mm`)}>
-                  Match actuation
-                </button>
-              {/if}
+        <div class="grid two">
+          <TravelDiagram
+            label={firstId ? app.keyName(firstId) : "Select a key"}
+            {max}
+            actuation={sel?.actuation ?? 2.0}
+            release={releasePt}
+            topDeadzone={topDz}
+            bottomDeadzone={bottomDz}
+            rt={!!sel?.rt}
+            rtPress={sel?.rtPress ?? 0.2}
+            rtRelease={sel?.rtRelease ?? 0.2}
+            travel={firstTravel}
+          />
+          <div class="stack" style="gap: 14px">
+            <div class="field">
+              <span>Top deadzone</span>
+              <Slider min={0} max={1} step={0.01} value={topDz} label="Top deadzone" {disabled}
+                ends={["0.00 mm (none)", "1.00 mm"]}
+                onchange={(v) => setDz({ top: v }, `Top deadzone ${fmt(v)} mm`)} />
             </div>
-            <Slider min={t.min} max={t.max} step={t.step} value={releasePt} label="Release point" {disabled}
-              ends={[`${t.min} mm`, `${t.max} mm`]}
-              onchange={(v) => setDz({ release: v }, `Release point ${fmt(v)} mm`)} />
+            <div class="field">
+              <span>Bottom deadzone</span>
+              <Slider min={0} max={1} step={0.01} value={bottomDz} label="Bottom deadzone" {disabled}
+                ends={["0.00 mm (none)", "1.00 mm"]}
+                onchange={(v) => setDz({ bottom: v }, `Bottom deadzone ${fmt(v)} mm`)} />
+            </div>
+            <div class="field">
+              <div class="row between">
+                <span>Release point</span>
+                {#if sel && sel.release != null && sel.release !== sel.actuation}
+                  <button class="btn small ghost" {disabled}
+                    onclick={() => setDz({ release: sel.actuation }, `Release point ${fmt(sel.actuation)} mm`)}>
+                    Match actuation
+                  </button>
+                {/if}
+              </div>
+              <Slider min={t.min} max={t.max} step={t.step} value={releasePt} label="Release point" {disabled}
+                ends={[`${t.min} mm`, `${t.max} mm`]}
+                onchange={(v) => setDz({ release: v }, `Release point ${fmt(v)} mm`)} />
+            </div>
           </div>
         </div>
       </Card>

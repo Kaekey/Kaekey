@@ -161,6 +161,8 @@ export interface DeviceSettings {
   pollingRates?: number[];
   osMode?: "win" | "mac";
   autoOs?: boolean;
+  /** Active Fn layer index triggered when holding Fn (0 = Fn1, 1 = Fn2, 2 = Fn3). */
+  fnIndex?: number;
   winLock?: boolean;
   debounce?: number;        // 1..10
   antiGhosting?: boolean;

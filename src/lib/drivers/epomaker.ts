@@ -84,6 +84,8 @@ export const EPOMAKER_EFFECT_ENTRIES: readonly [number, string][] = [
   [KEY_LIGHT_MODE.pressActionOff, "Press Action Off"],
   [KEY_LIGHT_MODE.train, "Train"],
   [KEY_LIGHT_MODE.fireworks, "Fireworks"],
+  [KEY_LIGHT_MODE.musicFollow2, "Music Follow (Bars)"],
+  [KEY_LIGHT_MODE.musicFollow3, "Music Follow (Reactive)"],
   [KEY_LIGHT_MODE.userPicture, "Custom (per-key)"],
 ];
 
@@ -116,6 +118,15 @@ export const EPOMAKER_EFFECT_DIRECTIONS: Record<number, EffectDirectionControl> 
   },
   // Circle Wave (mode 15)
   13: { kind: "variant", options: [{ value: 0, label: "Counter-clockwise" }, { value: 1, label: "Clockwise" }] },
+  // Music Follow 2 (mode 22): 0=upright, 1=separate, 2=intersect
+  20: {
+    kind: "variant",
+    options: [
+      { value: 0, label: "Upright" },
+      { value: 1, label: "Separate" },
+      { value: 2, label: "Intersect" },
+    ],
+  },
 };
 
 export const EPOMAKER_SIDE_EFFECT_ENTRIES: readonly [number, string][] = [
@@ -1158,6 +1169,7 @@ export class EpomakerDriver extends Driver {
         pollingRates: [...POLLING_HZ],
         osMode: opts.osMode === OS_MODE.mac ? "mac" : "win",
         ...(autoOs != null ? { autoOs } : {}),
+        fnIndex: clamp(opts.fnIndex, 0, 2),
         debounce: clamp(debounce || 1, 1, 10),
         antiGhosting: opts.antiGhosting,
         rtStability: clamp(opts.rtStability, 0, 3),
@@ -1176,11 +1188,12 @@ export class EpomakerDriver extends Driver {
   async setDeviceSettings(change: DeviceSettings) {
     let reconnects = false;
     await this.serialize(async () => {
-      if (change.osMode != null || change.antiGhosting != null || change.rtStability != null || change.wasdSwap != null) {
+      if (change.osMode != null || change.fnIndex != null || change.antiGhosting != null || change.rtStability != null || change.wasdSwap != null) {
         const cur = this.core.decodeKbOptions(await this.queryRaw(this.core.getKbOptions()));
         const next = {
           ...cur,
           osMode: change.osMode ? (change.osMode === "mac" ? OS_MODE.mac : OS_MODE.win) : cur.osMode,
+          fnIndex: change.fnIndex != null ? clamp(Math.round(change.fnIndex), 0, 2) : cur.fnIndex,
           antiGhosting: change.antiGhosting != null ? change.antiGhosting : cur.antiGhosting,
           rtStability: change.rtStability != null ? clamp(Math.round(change.rtStability), 0, 3) : cur.rtStability,
           wasdSwap: change.wasdSwap != null ? change.wasdSwap : cur.wasdSwap,

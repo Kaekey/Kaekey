@@ -162,10 +162,40 @@ class AppState {
   /** Call before a change that makes the keyboard re-enumerate (e.g. polling rate). */
   expectReconnect() { this.reconnectUntil = Date.now() + RECONNECT_MS; }
 
+  private readLocalProfileNames(): Record<number, string> {
+    if (!this.def) return {};
+    try {
+      const raw = store.get(`profileNames.${this.def.id}`);
+      const parsed = raw ? JSON.parse(raw) : {};
+      return parsed && typeof parsed === "object" ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+
+  setLocalProfileName(index: number, name: string) {
+    if (!this.def || !this.profiles) return;
+    const trimmed = name.trim();
+    const map = this.readLocalProfileNames();
+    if (trimmed) map[index] = trimmed;
+    else delete map[index];
+    store.set(`profileNames.${this.def.id}`, Object.keys(map).length ? JSON.stringify(map) : null);
+    this.profiles.names[index] = trimmed;
+  }
+
   async loadProfiles() {
     this.profiles = null;
     if (!this.driver?.has("profiles")) return;
-    try { this.profiles = await this.driver.getProfiles(); } catch (e) { toast(`Couldn't read profiles: ${(e as Error).message}`, "error"); }
+    try {
+      const p = await this.driver.getProfiles();
+      if (!this.driver.canRenameProfiles) {
+        const local = this.readLocalProfileNames();
+        p.names = p.names.map((n, i) => n || local[i] || "");
+      }
+      this.profiles = p;
+    } catch (e) {
+      toast(`Couldn't read profiles: ${(e as Error).message}`, "error");
+    }
   }
 
   async loadKeycodes() {

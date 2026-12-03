@@ -12,7 +12,7 @@ export interface ScreenSyncOptions {
   saturation: number;
 }
 
-export type AudioVisMode = "bars" | "pulse" | "wave";
+export type AudioVisMode = "bars" | "separate" | "intersect" | "pulse" | "wave";
 
 export interface AudioVisOptions {
   mode: AudioVisMode;
@@ -108,7 +108,9 @@ export function sampleScreenToKeys(
 
 /**
  * Render one frame of an audio-reactive per-key RGB visualizer from FFT magnitude bins (0..255).
- * - `bars`: classic bottom-up spectrum analyzer across keyboard columns.
+ * - `bars`: classic bottom-up spectrum analyzer across keyboard columns (Music Follow: Upright).
+ * - `separate`: mirrored split spectrum growing outward from the vertical midpoint (Music Follow: Separate).
+ * - `intersect`: interleaved left-to-right and right-to-left crossing bars (Music Follow: Intersect).
  * - `pulse`: global energy pulse modulated by per-column frequency colour.
  * - `wave`: centre-outward energy ripple driven by bass/mid/treble bands.
  */
@@ -131,7 +133,6 @@ export function renderAudioVisualizer(
   const bandEnergy = (nx: number): number => {
     if (nBins === 0) return 0;
     const t = Math.max(0, Math.min(1, nx));
-    // Logarithmic-ish mapping so bass/mids get generous column spread.
     const idx = Math.min(usableBins - 1, Math.floor(Math.pow(t, 1.5) * usableBins));
     const lo = Math.max(0, idx - 1);
     const hi = Math.min(usableBins - 1, idx + 1);
@@ -152,6 +153,13 @@ export function renderAudioVisualizer(
     bass = Math.min(1, (bSum / (bassEnd * 255)) * sens);
   }
 
+  const barLevel = (pos: number, level: number): number => {
+    if (level <= 0.02) return 0;
+    if (pos <= level) return 0.25 + 0.75 * Math.min(1, (level - pos) * 3 + 0.35);
+    const overhang = pos - level;
+    return overhang < 0.16 ? (1 - overhang / 0.16) * 0.25 : 0;
+  };
+
   for (const p of pts) {
     const nx = (p.x - minX) / spanX; // 0 left .. 1 right
     const ny = (p.y - minY) / spanY; // 0 top .. 1 bottom
@@ -163,16 +171,14 @@ export function renderAudioVisualizer(
 
     let intensity = 0;
     if (opts.mode === "bars") {
-      const level = bandEnergy(nx);
-      // Soft feathering near the top of the bar so transitions look smooth on 5-6 rows.
-      if (level <= 0.02) {
-        intensity = 0;
-      } else if (fromBottom <= level) {
-        intensity = 0.25 + 0.75 * Math.min(1, (level - fromBottom) * 3 + 0.35);
-      } else {
-        const overhang = fromBottom - level;
-        intensity = overhang < 0.16 ? (1 - overhang / 0.16) * 0.25 : 0;
-      }
+      intensity = barLevel(fromBottom, bandEnergy(nx));
+    } else if (opts.mode === "separate") {
+      const fromMid = Math.abs(ny - 0.5) * 2; // 0 at vertical centre .. 1 at top/bottom edge
+      intensity = barLevel(fromMid, bandEnergy(Math.abs(nx - 0.5) * 2));
+    } else if (opts.mode === "intersect") {
+      const leftToRight = barLevel(fromBottom, bandEnergy(nx));
+      const rightToLeft = barLevel(ny, bandEnergy(1 - nx));
+      intensity = Math.max(leftToRight, rightToLeft);
     } else if (opts.mode === "pulse") {
       const local = bandEnergy(nx);
       intensity = Math.min(1, overall * 0.65 + local * 0.5);

@@ -12,8 +12,10 @@ import {
   decodeEpomakerMacro,
   encodeEpomakerMacro,
   encodeMacroBind,
+  exportSingleMacro,
   formatEpomakerKeycode,
   textToMacroEvents,
+  validateSingleMacro,
 } from "../src/lib/epomaker-macro.ts";
 import { renderAudioVisualizer, sampleScreenToKeys } from "../src/lib/live-fx.ts";
 import { EpomakerDongleTransport } from "../src/lib/transport/epomaker-dongle.ts";
@@ -333,8 +335,16 @@ eq("telemetry A rest", tel.a, 0);
 
 // Saved lighting & per-key colours
 const light0 = await drv.getLighting();
-eq("lighting effects count", light0.effects.length, 21);
-eq("lighting customEffect", light0.customEffect, 20);
+eq("lighting effects count", light0.effects.length, 23);
+eq("lighting customEffect", light0.customEffect, 22);
+eq("lighting Music Follow (Bars) exposes Upright/Separate/Intersect", light0.effectDirections?.[20], {
+  kind: "variant",
+  options: [
+    { value: 0, label: "Upright" },
+    { value: 1, label: "Separate" },
+    { value: 2, label: "Intersect" },
+  ],
+});
 eq("lighting sleepMinutes", light0.settings.sleepMinutes, 2);
 eq("Wave exposes 4-way angle dial", light0.effectDirections?.[3], {
   kind: "angle",
@@ -433,6 +443,12 @@ bins.fill(200, 0, 12); // strong bass
 const visBars = renderAudioVisualizer(pts, bins, {
   mode: "bars", brightness: 1, rainbow: false, color: [0, 200, 255], sensitivity: 1.2, phase: 0,
 });
+const visSeparate = renderAudioVisualizer(pts, bins, {
+  mode: "separate", brightness: 1, rainbow: false, color: [0, 200, 255], sensitivity: 1.2, phase: 0,
+});
+const visIntersect = renderAudioVisualizer(pts, bins, {
+  mode: "intersect", brightness: 1, rainbow: true, color: [0, 200, 255], sensitivity: 1.2, phase: 0,
+});
 const visPulse = renderAudioVisualizer(pts, bins, {
   mode: "pulse", brightness: 0.8, rainbow: true, color: [0, 200, 255], sensitivity: 1.2, phase: 0.2,
 });
@@ -440,7 +456,24 @@ const visWave = renderAudioVisualizer(pts, bins, {
   mode: "wave", brightness: 1, rainbow: false, color: [255, 100, 0], sensitivity: 1.2, phase: 0.1,
 });
 eq("audio vis bars lights bass side brighter than silent treble side", visBars.lctrl[2] > visBars.right[2], true);
-eq("audio vis pulse & wave render all 88 keys", [Object.keys(visPulse).length, Object.keys(visWave).length], [88, 88]);
+eq("audio vis separate/intersect/pulse/wave render all 88 keys", [
+  Object.keys(visSeparate).length,
+  Object.keys(visIntersect).length,
+  Object.keys(visPulse).length,
+  Object.keys(visWave).length,
+], [88, 88, 88, 88]);
+
+// Firmware Music-Follow modes (22 Bars w/ Intersect & 20 Reactive w/ fixed color)
+await drv.setLighting({ effect: 20, option: 2, effectColor: 0, on: true });
+eq("Music Follow (Bars) Intersect rainbow writes mode=22, flags=0x20", [tr.keyLight[1], tr.keyLight[4]], [KEY_LIGHT_MODE.musicFollow2, 0x20]);
+await drv.setLighting({ effect: 21, effectColor: 1, colors: [[12, 34, 56], [0, 255, 0], [0, 0, 255], [255, 255, 0], [0, 255, 255], [255, 0, 255], [255, 255, 255]], on: true });
+eq("Music Follow (Reactive) fixed RGB writes mode=20, flags=0x04, rgb=[12,34,56]", [
+  tr.keyLight[1], tr.keyLight[4], tr.keyLight[5], tr.keyLight[6], tr.keyLight[7],
+], [KEY_LIGHT_MODE.musicFollow3, 0x04, 12, 34, 56]);
+eq("Music Follow (Reactive) reads back effect=21 & custom RGB", {
+  effect: (await drv.getLighting()).settings.effect,
+  rgb0: (await drv.getLighting()).settings.colors[0],
+}, { effect: 21, rgb0: [12, 34, 56] });
 
 // Multi-slot per-key static RGB (0x0C / 0x8C, slots 0..4) + Mode 13 option slot picker
 eq("lighting reports 5 custom UserPicture slots", light0.customSlots, 5);
@@ -456,7 +489,7 @@ eq("0x0C userPics writes column-major slots (slot 0: w=14, kana=65; slot 3: esc=
   Array.from(tr.userPics[0].subarray(65 * 3, 65 * 3 + 3)),
   Array.from(tr.userPics[3].subarray(0, 3)),
 ], [[10, 20, 30], [40, 50, 60], [200, 100, 50]]);
-await drv.setLighting({ effect: 20, option: 3, on: true });
+await drv.setLighting({ effect: 22, option: 3, on: true });
 eq("Mode 13 Custom selects UserPicture slot 3 in flags high nibble", [tr.keyLight[1], (tr.keyLight[4] >> 4) & 0x0f], [KEY_LIGHT_MODE.userPicture, 3]);
 eq("Mode 13 reads back option=3", (await drv.getLighting()).settings.option, 3);
 await drv.setLighting({ effect: 3, option: 3, on: true }); // back to Wave for live-release test
@@ -559,6 +592,15 @@ eq("macro codec round-trip (incl. mouse button 0xF0)", decoded, { slot: 2, repea
 const hiEvents = textToMacroEvents("Hi!", 15);
 eq("textToMacroEvents('Hi!') produces Shift+H, i, Shift+1 (10 events)", hiEvents.length, 10);
 eq("textToMacroEvents('Hi!') round-trips through macro codec", decodeEpomakerMacro(0, encodeEpomakerMacro(hiEvents, 1).raw).events, hiEvents);
+
+// Single-macro JSON export & validation
+const singleFile = JSON.parse(JSON.stringify(exportSingleMacro(testEvents, 3, "Combo")));
+eq("exportSingleMacro format & name", [singleFile.format, singleFile.version, singleFile.name], ["viber-macro", 1, "Combo"]);
+eq("validateSingleMacro round-trip", validateSingleMacro(singleFile), { repeat: 3, events: testEvents, name: "Combo" });
+let badMacroCaught = false;
+try { validateSingleMacro({ format: "wrong", version: 1, events: [] }); } catch { badMacroCaught = true; }
+eq("validateSingleMacro rejects unknown format", badMacroCaught, true);
+
 let overflowCaught = false;
 try {
   encodeEpomakerMacro(Array.from({ length: 130 }, () => ({ code: 4, down: true, delayMs: 10 })), 1);
@@ -576,13 +618,14 @@ eq("macro M15 readback", macrosAfter.slots[14].events.length, 2);
 await drv.clearMacro(14);
 eq("macro M15 cleared", (await drv.getMacros()).slots[14].events.length, 0);
 
-// Device settings, Auto-OS (0x17/0x97), & separate BT/2.4G wireless sleep timers (0x11/0x91)
+// Device settings, Auto-OS (0x17/0x97), fnIndex (0x09/0x89), & separate BT/2.4G wireless sleep timers (0x11/0x91)
 const dev0 = await drv.getDeviceSettings();
 eq("device settings initial", dev0, {
   pollingRate: 8000,
   pollingRates: [8000, 4000, 2000, 1000, 500, 250, 125],
   osMode: "win",
   autoOs: false,
+  fnIndex: 0,
   debounce: 3,
   antiGhosting: true,
   rtStability: 2,
@@ -593,6 +636,7 @@ eq("device settings initial", dev0, {
 await drv.setDeviceSettings({
   osMode: "mac",
   autoOs: true,
+  fnIndex: 2,
   debounce: 5,
   antiGhosting: false,
   rtStability: 3,
@@ -601,9 +645,10 @@ await drv.setDeviceSettings({
   sleepTimers: { btSleepMin: 3, rf24SleepMin: 15, btDeepSleepMin: 45, rf24DeepSleepMin: 60 },
 });
 const dev1 = await drv.getDeviceSettings();
-eq("device tuning, autoOs & sleepTimers updated", {
+eq("device tuning, autoOs, fnIndex & sleepTimers updated", {
   osMode: dev1.osMode,
   autoOs: dev1.autoOs,
+  fnIndex: dev1.fnIndex,
   debounce: dev1.debounce,
   antiGhosting: dev1.antiGhosting,
   rtStability: dev1.rtStability,
@@ -613,6 +658,7 @@ eq("device tuning, autoOs & sleepTimers updated", {
 }, {
   osMode: "mac",
   autoOs: true,
+  fnIndex: 2,
   debounce: 5,
   antiGhosting: false,
   rtStability: 3,
@@ -624,7 +670,7 @@ const pollRes = await drv.setDeviceSettings({ pollingRate: 4000 });
 eq("polling rate signals reconnects", pollRes, { reconnects: true });
 eq("polling rate updated", (await drv.getDeviceSettings()).pollingRate, 4000);
 
-// JSON backup export & full import into a fresh MockG84Transport (including 5 RGB slots, Auto-OS, sleep timers & per-key switches)
+// JSON backup export & full import into a fresh MockG84Transport (including 5 RGB slots, Auto-OS, fnIndex, sleep timers & per-key switches)
 await drv.setSwitchType(["w"], 4);
 const backup = validateBackup(JSON.parse(JSON.stringify(await exportBackup(drv))));
 eq("backup format & keyboardId", [backup.format, backup.version, backup.keyboardId], ["viber-backup", 1, def.id]);
@@ -657,8 +703,9 @@ eq("backup restored per-key RGB slot 0 and slot 3", [
 ], [[10, 20, 30], [200, 100, 50]]);
 eq("backup restored macro M3", (await drv2.getMacros()).slots[2].events, testEvents);
 const dev2 = await drv2.getDeviceSettings();
-eq("backup restored tuning, autoOs, sleepTimers & pollingRate", {
+eq("backup restored tuning, autoOs, fnIndex, sleepTimers & pollingRate", {
   autoOs: dev2.autoOs,
+  fnIndex: dev2.fnIndex,
   debounce: dev2.debounce,
   rtStability: dev2.rtStability,
   wasdSwap: dev2.wasdSwap,
@@ -667,6 +714,7 @@ eq("backup restored tuning, autoOs, sleepTimers & pollingRate", {
   pollingRate: dev2.pollingRate,
 }, {
   autoOs: true,
+  fnIndex: 2,
   debounce: 5,
   rtStability: 3,
   wasdSwap: true,

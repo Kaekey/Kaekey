@@ -29,6 +29,8 @@ export const MACRO_BIND_PREFIX = 0x090000;
 export const MOUSE_KEY_PREFIX = 0x010000;
 export const MEDIA_KEY_PREFIX = 0x030000;
 export const SPECIAL_KEY_PREFIX = 0x0a0000;
+/** Keymap encoding for the physical Fn modifier key: [0x0A, 0x01, 0x00, 0x00]. */
+export const FN_KEY_CODE = 0x0a0100;
 
 /** Mouse button event codes inside RY5088 0x0B onboard macros. */
 export const EPOMAKER_MACRO_MOUSE_BUTTONS = [
@@ -243,3 +245,64 @@ export const DOM_CODE_TO_HID: Readonly<Record<string, number>> = {
   ControlLeft: 0xe0, ShiftLeft: 0xe1, AltLeft: 0xe2, MetaLeft: 0xe3,
   ControlRight: 0xe4, ShiftRight: 0xe5, AltRight: 0xe6, MetaRight: 0xe7,
 };
+
+export const MACRO_FILE_FORMAT = "viber-macro" as const;
+export const MACRO_FILE_VERSION = 1;
+
+export interface ViberMacroFile {
+  format: typeof MACRO_FILE_FORMAT;
+  version: number;
+  exportedAt: string;
+  name?: string;
+  repeat: number;
+  events: MacroEvent[];
+}
+
+/** Package a single macro slot as a standalone portable JSON object. */
+export function exportSingleMacro(events: MacroEvent[], repeat = 1, name?: string): ViberMacroFile {
+  return {
+    format: MACRO_FILE_FORMAT,
+    version: MACRO_FILE_VERSION,
+    exportedAt: new Date().toISOString(),
+    ...(name?.trim() ? { name: name.trim() } : {}),
+    repeat: Math.max(1, Math.min(0xffff, Math.round(repeat) || 1)),
+    events: events.map((e) => ({
+      code: e.code & 0xff,
+      down: !!e.down,
+      delayMs: Math.max(0, Math.min(0xffff, Math.round(e.delayMs) || 0)),
+    })),
+  };
+}
+
+/** Validate and normalize an imported standalone macro JSON object. */
+export function validateSingleMacro(raw: unknown): { repeat: number; events: MacroEvent[]; name?: string } {
+  if (!raw || typeof raw !== "object") throw new Error("Macro file is not a JSON object");
+  const obj = raw as Record<string, unknown>;
+  if (obj.format !== MACRO_FILE_FORMAT) {
+    throw new Error(`Unsupported macro format (expected "${MACRO_FILE_FORMAT}")`);
+  }
+  if (typeof obj.version !== "number" || obj.version > MACRO_FILE_VERSION) {
+    throw new Error(`Unsupported macro file version: ${String(obj.version)}`);
+  }
+  if (!Array.isArray(obj.events)) {
+    throw new Error("Macro file is missing an events array");
+  }
+  const events: MacroEvent[] = [];
+  for (let i = 0; i < obj.events.length; i++) {
+    const item = obj.events[i] as Record<string, unknown> | null;
+    if (!item || typeof item !== "object" || typeof item.code !== "number" || typeof item.down !== "boolean") {
+      throw new Error(`Invalid macro event at index ${i}`);
+    }
+    const code = Math.round(item.code) & 0xff;
+    if (code === 0) throw new Error(`Invalid zero keycode at event ${i}`);
+    const delayMs = typeof item.delayMs === "number" ? Math.max(0, Math.min(0xffff, Math.round(item.delayMs))) : 20;
+    events.push({ code, down: item.down, delayMs });
+  }
+  const bytes = measureEpomakerMacroBytes(events);
+  if (bytes > MACRO_TOTAL_BYTES) {
+    throw new Error(`Imported macro is ${bytes} bytes (exceeds ${MACRO_TOTAL_BYTES}-byte onboard limit)`);
+  }
+  const repeat = typeof obj.repeat === "number" ? Math.max(1, Math.min(0xffff, Math.round(obj.repeat))) : 1;
+  const name = typeof obj.name === "string" && obj.name.trim() ? obj.name.trim() : undefined;
+  return { repeat, events, name };
+}
