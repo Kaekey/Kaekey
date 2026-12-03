@@ -13,7 +13,9 @@ import {
   encodeEpomakerMacro,
   encodeMacroBind,
   formatEpomakerKeycode,
+  textToMacroEvents,
 } from "../src/lib/epomaker-macro.ts";
+import { renderAudioVisualizer, sampleScreenToKeys } from "../src/lib/live-fx.ts";
 import { EpomakerDongleTransport } from "../src/lib/transport/epomaker-dongle.ts";
 import type { FeatureReportTransport } from "../src/lib/transport/types.ts";
 import type { KeyboardDefinition } from "../src/lib/types.ts";
@@ -31,6 +33,7 @@ class MockG84Transport implements FeatureReportTransport {
   pollingCode = 0; // 8000 Hz
   debounce = 3;
   osMode = OS_MODE.win;
+  autoOs = false;
   fnIndex = 0;
   antiGhosting = true;
   rtStability = 2;
@@ -52,7 +55,7 @@ class MockG84Transport implements FeatureReportTransport {
   socdPartner = new Uint8Array(128);
   dksStates = new Uint8Array(512);
   liveTravel = new Uint8Array(256);
-  userPic = new Uint8Array(6 * 64);
+  userPics = Array.from({ length: 5 }, () => new Uint8Array(6 * 64));
   syncColor = new Uint8Array(7 * 56);
   layers = Array.from({ length: 4 }, () => new Uint8Array(8 * 64));
   fnLayers = [
@@ -113,6 +116,10 @@ class MockG84Transport implements FeatureReportTransport {
     } else if (cmd === 0x09) {
       this.osMode = report[1]; this.fnIndex = report[2];
       this.antiGhosting = report[3] !== 0; this.rtStability = report[4]; this.wasdSwap = report[5] === 1;
+    } else if (cmd === 0x97) {
+      reply[1] = this.autoOs ? 1 : 0;
+    } else if (cmd === 0x17) {
+      this.autoOs = report[1] === 1;
     } else if (cmd === 0x87) {
       reply.set(this.keyLight);
     } else if (cmd === 0x07) {
@@ -131,12 +138,11 @@ class MockG84Transport implements FeatureReportTransport {
     } else if (cmd === 0x11) {
       for (let i = 0; i < 4; i++) this.sleep[i] = report[8 + i * 2] | (report[9 + i * 2] << 8);
     } else if (cmd === 0x8c) {
-      const page = report[3];
-      reply.set(this.userPic.subarray(page * 64, (page + 1) * 64));
+      const slot = report[1], page = report[3];
+      reply.set(this.userPics[slot].subarray(page * 64, (page + 1) * 64));
     } else if (cmd === 0x0c) {
-      const pkt = report[3];
-      const len = report[4];
-      this.userPic.set(report.subarray(8, 8 + len), pkt * 56);
+      const slot = report[1], pkt = report[3], len = report[4];
+      this.userPics[slot].set(report.subarray(8, 8 + len), pkt * 56);
     } else if (cmd === 0x0f) {
       const pkt = report[2];
       const len = report[3];
@@ -397,7 +403,7 @@ eq("side light back on restores Static color & brightness", (await drv.getSideLi
 await drv.setSideLighting({ effect: 2, rainbow: false }); // Neon always forces rainbow
 eq("side light Neon forces rainbow flag (8)", tr.sideLight[4] & 0x0f, 8);
 
-// 360-degree live angled wave generator
+// 360-degree live angled wave + Screen Sync + Audio Visualizer generators
 const pts = keyCenters(def.layout);
 eq("wave keyCenters covers all 88 keys", pts.length, 88);
 const waveFrame45 = renderAngledWave(pts, { angleDeg: 45, phase: 0.25, rainbow: true, color: [255, 0, 0], brightness: 0.5 });
@@ -406,14 +412,54 @@ eq("wave respects brightness cap <= 128", Object.values(waveFrame45).every(([r, 
 const waveSingle = renderAngledWave(pts, { angleDeg: 90, phase: 0, rainbow: false, color: [0, 200, 100], brightness: 1 });
 eq("wave single-colour 90 deg keeps R=0 and scales G/B", waveSingle.esc[0] === 0 && waveSingle.esc[1] > waveSingle.space[1] * 0 + 0, true);
 
-await drv.setKeyColors({ w: [10, 20, 30] });
-await drv.setKeyColors({ kana: [40, 50, 60] });
-const kc = await drv.getKeyColors();
-eq("per-key static preserves untouched keys", [kc.w, kc.kana], [[10, 20, 30], [40, 50, 60]]);
-eq("0x0C userPic writes column-major slots (w=14, kana=65)", [
-  Array.from(tr.userPic.subarray(14 * 3, 14 * 3 + 3)),
-  Array.from(tr.userPic.subarray(65 * 3, 65 * 3 + 3)),
-], [[10, 20, 30], [40, 50, 60]]);
+// Screen Color Sync: left half pure red, right half pure blue
+const rgba = new Uint8ClampedArray(16 * 8 * 4);
+for (let y = 0; y < 8; y++) {
+  for (let x = 0; x < 16; x++) {
+    const off = (y * 16 + x) * 4;
+    if (x < 8) { rgba[off] = 240; rgba[off + 1] = 20; rgba[off + 2] = 20; rgba[off + 3] = 255; }
+    else { rgba[off] = 20; rgba[off + 1] = 20; rgba[off + 2] = 240; rgba[off + 3] = 255; }
+  }
+}
+const screenFrame = sampleScreenToKeys(pts, rgba, 16, 8, { brightness: 1, saturation: 1 });
+eq("screen sync maps left key (esc) red and right key (pgdn) blue", [
+  screenFrame.esc[0] > 200 && screenFrame.esc[2] < 50,
+  screenFrame.pgdn[2] > 200 && screenFrame.pgdn[0] < 50,
+], [true, true]);
+
+// Audio visualizer: bars, pulse, wave
+const bins = new Uint8Array(128).fill(0);
+bins.fill(200, 0, 12); // strong bass
+const visBars = renderAudioVisualizer(pts, bins, {
+  mode: "bars", brightness: 1, rainbow: false, color: [0, 200, 255], sensitivity: 1.2, phase: 0,
+});
+const visPulse = renderAudioVisualizer(pts, bins, {
+  mode: "pulse", brightness: 0.8, rainbow: true, color: [0, 200, 255], sensitivity: 1.2, phase: 0.2,
+});
+const visWave = renderAudioVisualizer(pts, bins, {
+  mode: "wave", brightness: 1, rainbow: false, color: [255, 100, 0], sensitivity: 1.2, phase: 0.1,
+});
+eq("audio vis bars lights bass side brighter than silent treble side", visBars.lctrl[2] > visBars.right[2], true);
+eq("audio vis pulse & wave render all 88 keys", [Object.keys(visPulse).length, Object.keys(visWave).length], [88, 88]);
+
+// Multi-slot per-key static RGB (0x0C / 0x8C, slots 0..4) + Mode 13 option slot picker
+eq("lighting reports 5 custom UserPicture slots", light0.customSlots, 5);
+await drv.setKeyColors({ w: [10, 20, 30] }, 0);
+await drv.setKeyColors({ kana: [40, 50, 60] }, 0);
+await drv.setKeyColors({ esc: [200, 100, 50] }, 3);
+const kc0 = await drv.getKeyColors(0);
+const kc3 = await drv.getKeyColors(3);
+eq("per-key static slot 0 preserves untouched keys", [kc0.w, kc0.kana, kc0.esc], [[10, 20, 30], [40, 50, 60], [0, 0, 0]]);
+eq("per-key static slot 3 is isolated from slot 0", [kc3.esc, kc3.w], [[200, 100, 50], [0, 0, 0]]);
+eq("0x0C userPics writes column-major slots (slot 0: w=14, kana=65; slot 3: esc=0)", [
+  Array.from(tr.userPics[0].subarray(14 * 3, 14 * 3 + 3)),
+  Array.from(tr.userPics[0].subarray(65 * 3, 65 * 3 + 3)),
+  Array.from(tr.userPics[3].subarray(0, 3)),
+], [[10, 20, 30], [40, 50, 60], [200, 100, 50]]);
+await drv.setLighting({ effect: 20, option: 3, on: true });
+eq("Mode 13 Custom selects UserPicture slot 3 in flags high nibble", [tr.keyLight[1], (tr.keyLight[4] >> 4) & 0x0f], [KEY_LIGHT_MODE.userPicture, 3]);
+eq("Mode 13 reads back option=3", (await drv.getLighting()).settings.option, 3);
+await drv.setLighting({ effect: 3, option: 3, on: true }); // back to Wave for live-release test
 
 // Live RGB takeover, incremental painting (6x21 row-major sync map) & restore
 const beforeLive = tr.sent.length;
@@ -437,17 +483,30 @@ eq("profiles initial", await drv.getProfiles(), { active: 0, names: ["", "", "",
 await drv.setActiveProfile(2);
 eq("profile switched", (await drv.getProfiles()).active, 2);
 
-// Keymap: plain remap, modifier combo remaps (Ctrl+C, Alt+F4), and Base-layer macro binding
-await drv.setKeymap(0, { caps: 41, f1: (0x01 << 8) | 0x06, f4: encodeMacroBind(2, 1) });
+// Keymap: plain remap, modifier combo remaps, Base-layer macro binding, AND Media/Mouse/Special on Base & Fn layers
+await drv.setKeymap(0, {
+  caps: 41,
+  f1: (0x01 << 8) | 0x06,       // Ctrl+C
+  f4: encodeMacroBind(2, 1),     // Macro M3 Toggle
+  f7: 0x0300e9,                  // Media Volume Up
+  f8: 0x030192,                  // Media Calculator (2-byte consumer usage 0x0192)
+  f9: 0x010001,                  // Mouse Left
+  f10: 0x0a0100,                 // Special Fn
+});
 const km0 = await drv.getKeymap(0);
 eq("remap base caps -> esc", km0.caps, 41);
 eq("remap base f1 -> Ctrl+C", km0.f1, 0x0106);
 eq("remap base f4 -> Macro M3 Toggle", km0.f4, encodeMacroBind(2, 1));
+eq("remap base Media/Mouse/Special round-trip", [km0.f7, km0.f8, km0.f9, km0.f10], [0x0300e9, 0x030192, 0x010001, 0x0a0100]);
+const f8Slot = def.layout.flat().find((k) => k.id === "f8")!.slot as number;
+eq("Calculator consumer wire bytes [0x03, 0x00, 0x92, 0x01]", Array.from(tr.layers[0].subarray(f8Slot * 4, f8Slot * 4 + 4)), [0x03, 0x00, 0x92, 0x01]);
 eq("formatEpomakerKeycode Ctrl+C", formatEpomakerKeycode(0x0106, () => "C"), "Ctrl + C");
 eq("formatEpomakerKeycode Macro M3 Toggle", formatEpomakerKeycode(encodeMacroBind(2, 1), () => ""), "M3 (Toggle)");
-await drv.setKeymap(1, { w: 82, f1: (0x04 << 8) | 0x3d }); // Alt+F4 on Fn1
+eq("formatEpomakerKeycode Mouse Left macro code 0xF0", formatEpomakerKeycode(0xf0, () => ""), "Mouse Left");
+
+await drv.setKeymap(1, { w: 82, f1: (0x04 << 8) | 0x3d, f11: 0x0300ea, f12: 0x010002 }); // Fn1: Up, Alt+F4, Vol-, Mouse Right
 const km1 = await drv.getKeymap(1);
-eq("remap Fn1 w -> up & f1 -> Alt+F4", [km1.w, km1.f1], [82, 0x043d]);
+eq("remap Fn1 w/f1/f11(Vol-)/f12(Mouse Right)", [km1.w, km1.f1, km1.f11, km1.f12], [82, 0x043d, 0x0300ea, 0x010002]);
 
 // Advanced keys (MT, TGL tap & hold, DKS, SOCD, Combo Burst 2-key & 3-key) + clear
 await drv.setAdvancedKey({ type: "mod_tap", key: "caps", tap: 41, hold: 224, holdMs: 250 });
@@ -462,7 +521,7 @@ const cbPkt = tr.sent.slice(beforeCb).find((p) => p[0] === 0x0a && p[4] === 4);
 eq("combo_burst writes 0x0A with dataLen=4 and [0, h1, h2, h3]", cbPkt ? [cbPkt[4], cbPkt[8], cbPkt[9], cbPkt[10], cbPkt[11]] : null, [4, 0, 4, 5, 6]);
 
 const adv = await drv.getAdvancedKeys();
-eq("advanced keys count (excludes Ctrl+C & Macro bind on f1/f4)", adv.length, 7);
+eq("advanced keys count (excludes Ctrl+C, Macro, Media/Mouse/Special)", adv.length, 7);
 eq("adv mod_tap", adv.find((x) => x.key === "caps"), { type: "mod_tap", key: "caps", hold: 224, tap: 41, holdMs: 250 });
 eq("adv toggle tap", adv.find((x) => x.key === "f2"), { type: "toggle", key: "f2", code: 225, holdMs: 0 });
 eq("adv toggle hold", adv.find((x) => x.key === "f3"), { type: "toggle", key: "f3", code: 224, holdMs: 200 });
@@ -486,17 +545,20 @@ await drv.clearAdvancedKey("w");
 eq("DKS cleared", (await drv.getAdvancedKeys()).some((x) => x.key === "w"), false);
 eq("W restored default code on layer 0", tr.layers[0][14 * 4 + 2], 26);
 
-// Onboard macros: codec edge cases (0 ms, short 1..127 ms, extended >127 ms, overflow) + 0x0B/0x8B round-trip
+// Onboard macros: codec edge cases + mouse buttons (0xF0..0xF4) + textToMacroEvents + 0x0B/0x8B round-trip
 const testEvents = [
   { code: 0x04, down: true, delayMs: 0 },     // 4 bytes (extended because delay == 0)
   { code: 0x04, down: false, delayMs: 25 },   // 2 bytes (short)
-  { code: 0x05, down: true, delayMs: 300 },   // 4 bytes (extended > 127)
-  { code: 0x05, down: false, delayMs: 127 },  // 2 bytes (short max)
+  { code: 0xf0, down: true, delayMs: 300 },   // 4 bytes (Mouse Left down, extended > 127)
+  { code: 0xf0, down: false, delayMs: 127 },  // 2 bytes (Mouse Left up, short max)
 ];
 const encoded = encodeEpomakerMacro(testEvents, 3);
 eq("macro encoded byte count (2 hdr + 4+2+4+2 + 2 term = 16)", encoded.bytesUsed, 16);
 const decoded = decodeEpomakerMacro(2, encoded.raw);
-eq("macro codec round-trip", decoded, { slot: 2, repeat: 3, events: testEvents, bytesUsed: 16 });
+eq("macro codec round-trip (incl. mouse button 0xF0)", decoded, { slot: 2, repeat: 3, events: testEvents, bytesUsed: 16 });
+const hiEvents = textToMacroEvents("Hi!", 15);
+eq("textToMacroEvents('Hi!') produces Shift+H, i, Shift+1 (10 events)", hiEvents.length, 10);
+eq("textToMacroEvents('Hi!') round-trips through macro codec", decodeEpomakerMacro(0, encodeEpomakerMacro(hiEvents, 1).raw).events, hiEvents);
 let overflowCaught = false;
 try {
   encodeEpomakerMacro(Array.from({ length: 130 }, () => ({ code: 4, down: true, delayMs: 10 })), 1);
@@ -514,36 +576,59 @@ eq("macro M15 readback", macrosAfter.slots[14].events.length, 2);
 await drv.clearMacro(14);
 eq("macro M15 cleared", (await drv.getMacros()).slots[14].events.length, 0);
 
-// Device settings & tuning options
+// Device settings, Auto-OS (0x17/0x97), & separate BT/2.4G wireless sleep timers (0x11/0x91)
 const dev0 = await drv.getDeviceSettings();
 eq("device settings initial", dev0, {
   pollingRate: 8000,
   pollingRates: [8000, 4000, 2000, 1000, 500, 250, 125],
   osMode: "win",
+  autoOs: false,
   debounce: 3,
   antiGhosting: true,
   rtStability: 2,
   wasdSwap: false,
   switchType: 0,
+  sleepTimers: { btSleepMin: 10, rf24SleepMin: 10, btDeepSleepMin: 30, rf24DeepSleepMin: 30 },
 });
-await drv.setDeviceSettings({ osMode: "mac", debounce: 5, antiGhosting: false, rtStability: 3, wasdSwap: true, switchType: 2 });
+await drv.setDeviceSettings({
+  osMode: "mac",
+  autoOs: true,
+  debounce: 5,
+  antiGhosting: false,
+  rtStability: 3,
+  wasdSwap: true,
+  switchType: 2,
+  sleepTimers: { btSleepMin: 3, rf24SleepMin: 15, btDeepSleepMin: 45, rf24DeepSleepMin: 60 },
+});
 const dev1 = await drv.getDeviceSettings();
-eq("device tuning options updated", {
+eq("device tuning, autoOs & sleepTimers updated", {
   osMode: dev1.osMode,
+  autoOs: dev1.autoOs,
   debounce: dev1.debounce,
   antiGhosting: dev1.antiGhosting,
   rtStability: dev1.rtStability,
   wasdSwap: dev1.wasdSwap,
   switchType: dev1.switchType,
-}, { osMode: "mac", debounce: 5, antiGhosting: false, rtStability: 3, wasdSwap: true, switchType: 2 });
+  sleepTimers: dev1.sleepTimers,
+}, {
+  osMode: "mac",
+  autoOs: true,
+  debounce: 5,
+  antiGhosting: false,
+  rtStability: 3,
+  wasdSwap: true,
+  switchType: 2,
+  sleepTimers: { btSleepMin: 3, rf24SleepMin: 15, btDeepSleepMin: 45, rf24DeepSleepMin: 60 },
+});
 const pollRes = await drv.setDeviceSettings({ pollingRate: 4000 });
 eq("polling rate signals reconnects", pollRes, { reconnects: true });
 eq("polling rate updated", (await drv.getDeviceSettings()).pollingRate, 4000);
 
-// JSON backup export & full import into a fresh MockG84Transport (including mixed per-key switches)
+// JSON backup export & full import into a fresh MockG84Transport (including 5 RGB slots, Auto-OS, sleep timers & per-key switches)
 await drv.setSwitchType(["w"], 4);
 const backup = validateBackup(JSON.parse(JSON.stringify(await exportBackup(drv))));
 eq("backup format & keyboardId", [backup.format, backup.version, backup.keyboardId], ["viber-backup", 1, def.id]);
+eq("backup exported 5 per-key RGB slots", backup.keyColorSlots?.length, 5);
 const tr2 = new MockG84Transport();
 const drv2 = new EpomakerDriver(def, tr2, core, {
   sendDelayMs: 0, readDelayMs: 0, vendorSleepMs: 0, flashCommitMs: 0, livePacketDelayMs: 0,
@@ -560,18 +645,35 @@ eq("backup restored W actuation, deadzones, release & per-key switch", {
   wSwitch: ks2Imp.w.switchType,
   aSwitch: ks2Imp.a.switchType,
 }, { actuation: 0.65, release: 0.9, topDeadzone: 0.25, bottomDeadzone: 0.35, wSwitch: 4, aSwitch: 2 });
-eq("backup restored Ctrl+C & Macro bind on base keymap", {
+eq("backup restored Ctrl+C, Macro, Media & Mouse on base keymap", {
   f1: (await drv2.getKeymap(0)).f1,
   f4: (await drv2.getKeymap(0)).f4,
-}, { f1: 0x0106, f4: encodeMacroBind(2, 1) });
+  f7: (await drv2.getKeymap(0)).f7,
+  f9: (await drv2.getKeymap(0)).f9,
+}, { f1: 0x0106, f4: encodeMacroBind(2, 1), f7: 0x0300e9, f9: 0x010001 });
+eq("backup restored per-key RGB slot 0 and slot 3", [
+  (await drv2.getKeyColors(0)).w,
+  (await drv2.getKeyColors(3)).esc,
+], [[10, 20, 30], [200, 100, 50]]);
 eq("backup restored macro M3", (await drv2.getMacros()).slots[2].events, testEvents);
-eq("backup restored tuning options", {
-  debounce: (await drv2.getDeviceSettings()).debounce,
-  rtStability: (await drv2.getDeviceSettings()).rtStability,
-  wasdSwap: (await drv2.getDeviceSettings()).wasdSwap,
-  switchType: (await drv2.getDeviceSettings()).switchType,
-  pollingRate: (await drv2.getDeviceSettings()).pollingRate,
-}, { debounce: 5, rtStability: 3, wasdSwap: true, switchType: 2, pollingRate: 4000 });
+const dev2 = await drv2.getDeviceSettings();
+eq("backup restored tuning, autoOs, sleepTimers & pollingRate", {
+  autoOs: dev2.autoOs,
+  debounce: dev2.debounce,
+  rtStability: dev2.rtStability,
+  wasdSwap: dev2.wasdSwap,
+  switchType: dev2.switchType,
+  sleepTimers: dev2.sleepTimers,
+  pollingRate: dev2.pollingRate,
+}, {
+  autoOs: true,
+  debounce: 5,
+  rtStability: 3,
+  wasdSwap: true,
+  switchType: 2,
+  sleepTimers: { btSleepMin: 3, rf24SleepMin: 15, btDeepSleepMin: 45, rf24DeepSleepMin: 60 },
+  pollingRate: 4000,
+});
 await drv2.close();
 
 // 2.4 GHz wireless dongle relay transport (0xF7 -> 0xF6 -> cmd -> 0xF7 -> 0xFC -> reply)

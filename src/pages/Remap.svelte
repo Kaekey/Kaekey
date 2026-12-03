@@ -22,8 +22,13 @@
   const map = $derived(app.remap.map);
   const first = $derived(selected[0] && map ? map[selected[0]] : null);
   const firstMacro = $derived(first != null && isEpomaker ? decodeMacroBind(first) : null);
-  const firstModMask = $derived(first != null && isEpomaker && !firstMacro ? ((first >> 8) & 0xff) : 0);
-  const firstBaseHid = $derived(first != null && isEpomaker ? (firstMacro ? null : (first & 0xff)) : first);
+  const firstPrefixed = $derived(first != null && isEpomaker && (first & 0xff0000) !== 0);
+  const firstModMask = $derived(first != null && isEpomaker && !firstPrefixed ? ((first >> 8) & 0xff) : 0);
+  const firstBaseHid = $derived(
+    first != null && isEpomaker
+      ? (firstMacro ? null : (firstPrefixed ? first : (first & 0xff)))
+      : first,
+  );
 
   let macroSlot = $state(0);
   let macroMode = $state(0);
@@ -58,9 +63,9 @@
   }
 
   function toggleModifier(mask: number) {
-    if (!isEpomaker || !selected.length || !map) return;
+    if (!isEpomaker || !selected.length || !map || firstPrefixed) return;
     const nextMod = firstModMask ^ mask;
-    const hid = firstBaseHid && firstBaseHid > 0 ? firstBaseHid : 0;
+    const hid = firstBaseHid && firstBaseHid > 0 && firstBaseHid <= 0xff ? firstBaseHid : 0;
     const combined = (nextMod << 8) | hid;
     assign(selected, () => combined, `${plural(selected.length, "key")} → ${app.keycodeName(combined)}`);
   }
@@ -120,7 +125,9 @@
               <div class="row gap wrap">
                 {#each EPOMAKER_MODIFIERS as m (m.mask)}
                   <button type="button" class="btn small" class:primary={(firstModMask & m.mask) !== 0}
-                    title={m.full} onclick={() => toggleModifier(m.mask)}>{m.label}</button>
+                    disabled={firstPrefixed}
+                    title={firstPrefixed ? "Modifiers apply to keyboard keys only" : m.full}
+                    onclick={() => toggleModifier(m.mask)}>{m.label}</button>
                 {/each}
               </div>
             </div>

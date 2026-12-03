@@ -24,9 +24,9 @@ import {
 } from "../core/epomaker-core.ts";
 import {
   decodeEpomakerMacro,
-  decodeMacroBind,
+  decodeEpomakerSlotBytes,
   encodeEpomakerMacro,
-  encodeMacroBind,
+  encodeEpomakerSlotBytes,
   MACRO_TOTAL_BYTES,
   MAX_MACRO_SLOTS,
 } from "../epomaker-macro.ts";
@@ -202,6 +202,7 @@ export class EpomakerDriver extends Driver {
   private lastBrightness = 4;
   private lastSpeed = 2;
   private lastOption = 0;
+  private lastUserPicSlot = 0;
   private lastDazzle = false;
   private lastSideEffectIdx = 3; // Wave
   private lastSideBrightness = 4;
@@ -553,8 +554,11 @@ export class EpomakerDriver extends Driver {
     }
 
     const dazzle = isOff ? this.lastDazzle : current.dazzle;
-    const opt = current.mode === KEY_LIGHT_MODE.userPicture
-      ? 0
+    if (current.mode === KEY_LIGHT_MODE.userPicture) {
+      this.lastUserPicSlot = clamp(current.option, 0, 4);
+    }
+    const opt = effectIdx === CUSTOM_EFFECT_IDX
+      ? this.lastUserPicSlot
       : validOptionForEffect(effectIdx, isOff ? this.lastOption : current.option);
 
     return {
@@ -585,6 +589,7 @@ export class EpomakerDriver extends Driver {
         effects: EPOMAKER_EFFECTS,
         staticEffect: 0,
         customEffect: CUSTOM_EFFECT_IDX,
+        customSlots: 5,
         maxBrightness: 4,
         maxSpeed: 4,
         sleepOptions,
@@ -619,7 +624,14 @@ export class EpomakerDriver extends Driver {
         ? clamp(Math.round(change.option), 0, 15)
         : (change.direction != null ? (change.direction ? 1 : 0) : (s.option ?? 0));
       const targetMode = s.on ? EPOMAKER_EFFECT_ENTRIES[s.effect][0] : KEY_LIGHT_MODE.off;
-      const effOption = targetMode === KEY_LIGHT_MODE.userPicture ? 0 : validOptionForEffect(s.effect, rawOpt);
+      let effOption: number;
+      if (targetMode === KEY_LIGHT_MODE.userPicture) {
+        const picSlot = change.option != null ? clamp(Math.round(change.option), 0, 4) : this.lastUserPicSlot;
+        this.lastUserPicSlot = picSlot;
+        effOption = picSlot;
+      } else {
+        effOption = validOptionForEffect(s.effect, rawOpt);
+      }
 
       let dazzle: boolean;
       if (EPOMAKER_EFFECT_ENTRIES[s.effect][0] === KEY_LIGHT_MODE.alwaysOn) {
@@ -633,7 +645,7 @@ export class EpomakerDriver extends Driver {
       this.lastEffectIdx = s.effect;
       if (s.brightness > 0) this.lastBrightness = s.brightness;
       this.lastSpeed = s.speed;
-      this.lastOption = effOption;
+      if (targetMode !== KEY_LIGHT_MODE.userPicture) this.lastOption = effOption;
       this.lastDazzle = dazzle;
 
       // RY5088 gen2 mode 0 (LightOff) freezes the frame unless brightness is also zeroed.
@@ -765,9 +777,10 @@ export class EpomakerDriver extends Driver {
     return flat;
   }
 
-  async getKeyColors(): Promise<KeyMap<Rgb>> {
+  async getKeyColors(slot?: number): Promise<KeyMap<Rgb>> {
+    const targetSlot = clamp(Math.round(slot ?? this.lastUserPicSlot), 0, 4);
     return this.serialize(async () => {
-      const flat = await this.readUserPicRaw(0);
+      const flat = await this.readUserPicRaw(targetSlot);
       const out: KeyMap<Rgb> = {};
       for (const [id, s] of this.slot) {
         const off = s * 3;
@@ -777,9 +790,10 @@ export class EpomakerDriver extends Driver {
     });
   }
 
-  async setKeyColors(colors: KeyMap<Rgb>) {
+  async setKeyColors(colors: KeyMap<Rgb>, slot?: number) {
+    const targetSlot = clamp(Math.round(slot ?? this.lastUserPicSlot), 0, 4);
     await this.serialize(async () => {
-      const existing = await this.readUserPicRaw(0);
+      const existing = await this.readUserPicRaw(targetSlot);
       const buf = new Uint8Array(TOTAL_MATRIX_SLOTS * 3);
       buf.set(existing.subarray(0, buf.length));
       for (const [id, [r, g, b]] of Object.entries(colors)) {
@@ -790,7 +804,7 @@ export class EpomakerDriver extends Driver {
           buf[s * 3 + 2] = clamp(Math.round(b), 0, 255);
         }
       }
-      for (const pkt of this.core.setUserPicturePackets(buf, 0)) {
+      for (const pkt of this.core.setUserPicturePackets(buf, targetSlot)) {
         await this.sendRaw(pkt);
       }
       await sleep(this.vendorSleepMs);
@@ -853,14 +867,7 @@ export class EpomakerDriver extends Driver {
       const out: KeyMap<number> = {};
       for (const [id, s] of this.slot) {
         const off = s * 4;
-        const b0 = flat[off], b1 = flat[off + 1], b2 = flat[off + 2];
-        if (layer === 0 && b0 === 0x09) {
-          out[id] = encodeMacroBind(b2, b1);
-        } else if (b0 === 0) {
-          out[id] = (b1 << 8) | b2;
-        } else {
-          out[id] = 0;
-        }
+        out[id] = decodeEpomakerSlotBytes(flat[off], flat[off + 1], flat[off + 2], flat[off + 3]);
       }
       return out;
     });
@@ -878,23 +885,16 @@ export class EpomakerDriver extends Driver {
           const s = this.slotOf(id);
           this.comboBurstSlots.delete(s);
           const isLast = i === entries.length - 1;
-          const macro = decodeMacroBind(code);
-          if (macro) {
-            await this.sendRaw(this.core.setKeyMatrix(profile, s, 0, isLast, 0x09, macro.mode, macro.slot, 0, 0));
-          } else {
-            const hid = code & 0xff;
-            const mod = (code >> 8) & 0xff;
-            await this.sendRaw(this.core.setKeyMatrix(profile, s, 0, isLast, 0, mod, hid, 0, 0));
-          }
+          const [b0, b1, b2, b3] = encodeEpomakerSlotBytes(code);
+          await this.sendRaw(this.core.setKeyMatrix(profile, s, 0, isLast, b0, b1, b2, b3, 0));
         }
         await sleep(this.vendorSleepMs);
       } else {
         const opts = this.core.decodeKbOptions(await this.queryRaw(this.core.getKbOptions()));
         const sysCode = opts.osMode === OS_MODE.mac ? OS_MODE.mac : OS_MODE.win;
         for (const [id, code] of entries) {
-          const hid = code & 0xff;
-          const mod = (code >> 8) & 0xff;
-          await this.sendRaw(this.core.setFnKey(sysCode, layer - 1, this.slotOf(id), mod, hid));
+          const [b0, b1, b2, b3] = encodeEpomakerSlotBytes(code);
+          await this.sendRaw(this.core.setFnKeyRaw(sysCode, layer - 1, this.slotOf(id), b0, b1, b2, b3));
         }
         await sleep(this.vendorSleepMs);
       }
@@ -1148,6 +1148,8 @@ export class EpomakerDriver extends Driver {
       const opts = this.core.decodeKbOptions(await this.queryRaw(this.core.getKbOptions()));
       const rate = this.core.decodePollingRate(await this.queryRaw(this.core.getPollingRate()));
       const debounce = this.core.decodeDebounce(await this.queryRaw(this.core.getDebounce()));
+      const slp = this.core.decodeSleepTime(await this.queryRaw(this.core.getSleepTime()));
+      const autoOs = this.core.decodeAutoOs(await this.queryRaw(this.core.getAutoOs()));
       const sw = await this.readMagneticBulkRaw(SUBOP.switchType);
       const firstSlot = this.slot.values().next().value ?? 0;
       const switchType = clamp(sw[firstSlot] ?? 0, 0, 5);
@@ -1155,11 +1157,18 @@ export class EpomakerDriver extends Driver {
         pollingRate: rate ?? undefined,
         pollingRates: [...POLLING_HZ],
         osMode: opts.osMode === OS_MODE.mac ? "mac" : "win",
+        ...(autoOs != null ? { autoOs } : {}),
         debounce: clamp(debounce || 1, 1, 10),
         antiGhosting: opts.antiGhosting,
         rtStability: clamp(opts.rtStability, 0, 3),
         wasdSwap: opts.wasdSwap,
         switchType,
+        sleepTimers: {
+          btSleepMin: Math.round(slp.btSleepS / 60),
+          rf24SleepMin: Math.round(slp.rf24SleepS / 60),
+          btDeepSleepMin: Math.round(slp.btDeepSleepS / 60),
+          rf24DeepSleepMin: Math.round(slp.rf24DeepSleepS / 60),
+        },
       };
     });
   }
@@ -1179,8 +1188,25 @@ export class EpomakerDriver extends Driver {
         await this.sendRaw(this.core.setKbOptions(next));
         await sleep(this.vendorSleepMs);
       }
+      if (change.autoOs != null) {
+        await this.sendRaw(this.core.setAutoOs(change.autoOs));
+        await sleep(this.vendorSleepMs);
+      }
       if (change.debounce != null) {
         await this.sendRaw(this.core.setDebounce(clamp(Math.round(change.debounce), 1, 10)));
+        await sleep(this.vendorSleepMs);
+      }
+      if (change.sleepTimers != null) {
+        const cur = this.core.decodeSleepTime(await this.queryRaw(this.core.getSleepTime()));
+        const t = change.sleepTimers;
+        const toSec = (min: number | undefined, fallback: number) =>
+          min == null ? fallback : clamp(Math.round(min), 0, 18 * 60) * 60;
+        await this.sendRaw(this.core.setSleepTime({
+          btSleepS: toSec(t.btSleepMin, cur.btSleepS),
+          rf24SleepS: toSec(t.rf24SleepMin, cur.rf24SleepS),
+          btDeepSleepS: toSec(t.btDeepSleepMin, cur.btDeepSleepS),
+          rf24DeepSleepS: toSec(t.rf24DeepSleepMin, cur.rf24DeepSleepS),
+        }));
         await sleep(this.vendorSleepMs);
       }
       if (change.switchType != null) {

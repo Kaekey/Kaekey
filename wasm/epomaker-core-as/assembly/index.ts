@@ -35,6 +35,7 @@ const CMD_SET_USERPIC: i32 = 0x0c;
 const CMD_SYNC_COLOR: i32 = 0x0f;
 const CMD_SET_FN: i32 = 0x10;
 const CMD_SET_SLEEP_TIME: i32 = 0x11;
+const CMD_SET_AUTO_OS: i32 = 0x17;
 const CMD_SET_MAGNETIC: i32 = 0x65;
 const CMD_GET_RF_VERSION: i32 = 0x80;
 const CMD_GET_BATTERY: i32 = 0x82;
@@ -50,6 +51,7 @@ const CMD_GET_USERPIC: i32 = 0x8c;
 const CMD_GET_USB_VERSION: i32 = 0x8f;
 const CMD_GET_FN: i32 = 0x90;
 const CMD_GET_SLEEP_TIME: i32 = 0x91;
+const CMD_GET_AUTO_OS: i32 = 0x97;
 const CMD_GET_MAGNETIC: i32 = 0xe5;
 const CMD_GET_FEATURE_LIST: i32 = 0xe6;
 
@@ -385,6 +387,17 @@ export function enc_set_sleep_time(btSleep: i32, rf24Sleep: i32, btDeep: i32, rf
   return finishBit7();
 }
 
+export function enc_get_auto_os(): i32 {
+  clearTx(); tx(0, CMD_GET_AUTO_OS); return finishBit7();
+}
+
+export function enc_set_auto_os(enabled: i32): i32 {
+  clearTx();
+  tx(0, CMD_SET_AUTO_OS);
+  tx(1, enabled != 0 ? 1 : 0);
+  return finishBit7();
+}
+
 // ---- encoders: keymap, Fn layers & macros ----------------------------------
 
 export function enc_get_key_matrix(profile: i32, layer: i32, page: i32): i32 {
@@ -431,16 +444,23 @@ export function enc_get_fn_matrix(sysCode: i32, fnLayer: i32, page: i32): i32 {
 }
 
 export function enc_set_fn_key(sysCode: i32, fnLayer: i32, slot: i32, modMask: i32, hidCode: i32): i32 {
+  return enc_set_fn_key_raw(sysCode, fnLayer, slot, 0, modMask, hidCode, 0);
+}
+
+export function enc_set_fn_key_raw(
+  sysCode: i32, fnLayer: i32, slot: i32,
+  b0: i32, b1: i32, b2: i32, b3: i32,
+): i32 {
   if (sysCode < 0 || sysCode > 3 || fnLayer < 0 || fnLayer > 3 || slot < 0 || slot >= TOTAL_SLOTS) return ERR_ARG;
   clearTx();
   tx(0, CMD_SET_FN);
   tx(1, sysCode);
   tx(2, fnLayer);
   tx(3, slot);
-  tx(8, 0);
-  tx(9, modMask & 0xff);
-  tx(10, hidCode & 0xff);
-  tx(11, 0);
+  tx(8, b0 & 0xff);
+  tx(9, b1 & 0xff);
+  tx(10, b2 & 0xff);
+  tx(11, b3 & 0xff);
   return finishBit7();
 }
 
@@ -582,6 +602,11 @@ export function dec_kb_options(): i32 {
 export function dec_sleep_time(): i32 {
   for (let i = 0; i < 8; i++) out(i, rx(8 + i));
   return 8;
+}
+
+export function dec_auto_os(): i32 {
+  if (rx(0) != CMD_GET_AUTO_OS) return ERR_REPLY;
+  return rx(1) == 1 ? 1 : 0;
 }
 
 /** Suppresses command-echo pages `[0xE5, 254, 1, pageIdx]`.

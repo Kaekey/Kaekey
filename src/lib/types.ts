@@ -107,6 +107,8 @@ export interface LightingInfo {
   effects: string[];
   /** Effect index that shows the saved per-key colours, if any. */
   customEffect?: number;
+  /** Number of onboard per-key custom colour slots (default 1 when omitted). */
+  customSlots?: number;
   staticEffect?: number;
   maxBrightness: number;
   maxSpeed: number;
@@ -143,16 +145,29 @@ export interface ProfileInfo {
   names: string[];
 }
 
+export interface SleepTimers {
+  /** Bluetooth backlight-off timeout in minutes (0 = never). */
+  btSleepMin: number;
+  /** 2.4 GHz backlight-off timeout in minutes (0 = never). */
+  rf24SleepMin: number;
+  /** Bluetooth deep-sleep timeout in minutes (0 = never). */
+  btDeepSleepMin: number;
+  /** 2.4 GHz deep-sleep timeout in minutes (0 = never). */
+  rf24DeepSleepMin: number;
+}
+
 export interface DeviceSettings {
   pollingRate?: number;     // Hz
   pollingRates?: number[];
   osMode?: "win" | "mac";
+  autoOs?: boolean;
   winLock?: boolean;
   debounce?: number;        // 1..10
   antiGhosting?: boolean;
   rtStability?: number;     // 0..3
   wasdSwap?: boolean;
   switchType?: number;      // 0..5
+  sleepTimers?: SleepTimers;
 }
 
 /** One entry of a driver's action-keycode catalogue (public/keycodes/<driver>.json). */

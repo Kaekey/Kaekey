@@ -44,7 +44,8 @@ export class DemoDriver extends Driver {
   private sideLighting: SideLightingSettings = {
     on: true, effect: 3, brightness: 4, speed: 2, rainbow: true, color: [139, 108, 255],
   };
-  private keyColors: KeyMap<Rgb> = {};
+  private keyColorSlots: KeyMap<Rgb>[] = Array.from({ length: 5 }, () => ({}));
+  private lastCustomSlot = 0;
   private profiles: ProfileInfo = { active: 0, names: ["", "", "", ""] };
   private keymaps: KeyMap<number>[];
   private advanced = new Map<string, AdvancedKey>();
@@ -69,11 +70,13 @@ export class DemoDriver extends Driver {
           pollingRate: 1000,
           pollingRates: [8000, 4000, 2000, 1000, 500, 250, 125],
           osMode: "win",
+          autoOs: false,
           debounce: 3,
           antiGhosting: true,
           rtStability: 1,
           wasdSwap: false,
           switchType: 0,
+          sleepTimers: { btSleepMin: 5, rf24SleepMin: 5, btDeepSleepMin: 30, rf24DeepSleepMin: 30 },
         }
       : { pollingRate: 1000, pollingRates: [8000, 4000, 2000, 1000, 500, 250, 125], osMode: "win", winLock: false };
     const transparent = isEpomaker ? 0 : 1;
@@ -154,18 +157,30 @@ export class DemoDriver extends Driver {
 
   async getLighting() {
     return { settings: structuredClone(this.lighting), effects: ["Static", "Wave", "Breathing", "Ripple", "Rainbow", "Custom (per-key)"],
-      staticEffect: 0, customEffect: 5, maxBrightness: 4, maxSpeed: 4, sleepOptions: [0, 1, 2, 5, 10, 30, 60],
+      staticEffect: 0, customEffect: 5, customSlots: this.definition.driver === "epomaker" ? 5 : 1,
+      maxBrightness: 4, maxSpeed: 4, sleepOptions: [0, 1, 2, 5, 10, 30, 60],
       effectDirections: DEMO_DIRECTIONS };
   }
   async setLighting(change: Partial<LightingSettings>) {
     Object.assign(this.lighting, structuredClone(change));
-    if (change.option != null) this.lighting.direction = change.option === 1;
-    else if (change.direction != null) this.lighting.option = change.direction ? 1 : 0;
+    if (this.lighting.effect === 5) {
+      if (change.option != null) this.lastCustomSlot = Math.max(0, Math.min(4, Math.round(change.option)));
+      this.lighting.option = this.lastCustomSlot;
+    } else if (change.option != null) {
+      this.lighting.direction = change.option === 1;
+    } else if (change.direction != null) {
+      this.lighting.option = change.direction ? 1 : 0;
+    }
   }
-  async getKeyColors() {
-    return Object.fromEntries(this.keyIds.map((id) => [id, this.keyColors[id] ?? [0, 0, 0]])) as KeyMap<Rgb>;
+  async getKeyColors(slot = 0) {
+    const idx = Math.max(0, Math.min(4, Math.round(slot)));
+    const map = this.keyColorSlots[idx];
+    return Object.fromEntries(this.keyIds.map((id) => [id, map[id] ?? [0, 0, 0]])) as KeyMap<Rgb>;
   }
-  async setKeyColors(colors: KeyMap<Rgb>) { Object.assign(this.keyColors, structuredClone(colors)); }
+  async setKeyColors(colors: KeyMap<Rgb>, slot = 0) {
+    const idx = Math.max(0, Math.min(4, Math.round(slot)));
+    Object.assign(this.keyColorSlots[idx], structuredClone(colors));
+  }
 
   async getSideLighting(): Promise<SideLightingInfo> {
     return {
@@ -215,7 +230,14 @@ export class DemoDriver extends Driver {
 
   async getDeviceSettings() { return structuredClone(this.device); }
   async setDeviceSettings(change: DeviceSettings) {
-    Object.assign(this.device, change);
+    const { sleepTimers, ...rest } = change;
+    Object.assign(this.device, rest);
+    if (sleepTimers) {
+      this.device.sleepTimers = {
+        ...(this.device.sleepTimers ?? { btSleepMin: 5, rf24SleepMin: 5, btDeepSleepMin: 30, rf24DeepSleepMin: 30 }),
+        ...sleepTimers,
+      };
+    }
     if (change.switchType !== undefined) {
       for (const id of this.keyIds) this.settings[id].switchType = change.switchType;
     }

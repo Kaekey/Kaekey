@@ -24,8 +24,20 @@ export const EPOMAKER_MODIFIERS = [
   { mask: 0x80, label: "RWin", full: "Right Win / Cmd" },
 ] as const;
 
-/** Keymap encoding for an Epomaker base-layer macro binding: [0x09, mode, slot, 0x00]. */
+/** Keymap encoding for an Epomaker macro binding: [0x09, mode, slot, 0x00]. */
 export const MACRO_BIND_PREFIX = 0x090000;
+export const MOUSE_KEY_PREFIX = 0x010000;
+export const MEDIA_KEY_PREFIX = 0x030000;
+export const SPECIAL_KEY_PREFIX = 0x0a0000;
+
+/** Mouse button event codes inside RY5088 0x0B onboard macros. */
+export const EPOMAKER_MACRO_MOUSE_BUTTONS = [
+  { code: 0xf0, label: "Mouse Left", short: "LClick" },
+  { code: 0xf1, label: "Mouse Right", short: "RClick" },
+  { code: 0xf2, label: "Mouse Middle", short: "MClick" },
+  { code: 0xf3, label: "Mouse Back", short: "MBack" },
+  { code: 0xf4, label: "Mouse Forward", short: "MFwd" },
+] as const;
 
 export function encodeMacroBind(slot: number, mode = 0): number {
   return MACRO_BIND_PREFIX | ((mode & 0xff) << 8) | (slot & 0xff);
@@ -36,21 +48,85 @@ export function decodeMacroBind(code: number): { slot: number; mode: number } | 
   return { mode: (code >> 8) & 0xff, slot: code & 0xff };
 }
 
+/** Encode a JS Epomaker keycode into the 4-byte RY5088 keymap/Fn slot payload [b0, b1, b2, b3]. */
+export function encodeEpomakerSlotBytes(code: number): [number, number, number, number] {
+  const prefix = (code >> 16) & 0xff;
+  if (prefix === 0x03) {
+    // Consumer / Media usage: [0x03, 0x00, usageLo, usageHi]
+    return [0x03, 0x00, code & 0xff, (code >> 8) & 0xff];
+  }
+  return [prefix, (code >> 8) & 0xff, code & 0xff, 0x00];
+}
+
+/** Decode a 4-byte RY5088 keymap/Fn slot payload [b0, b1, b2, b3] into a JS Epomaker keycode. */
+export function decodeEpomakerSlotBytes(b0: number, b1: number, b2: number, b3: number): number {
+  if (b0 === 0x00) return ((b1 & 0xff) << 8) | (b2 & 0xff);
+  if (b0 === 0x03) return MEDIA_KEY_PREFIX | ((b3 & 0xff) << 8) | (b2 & 0xff);
+  return ((b0 & 0xff) << 16) | ((b1 & 0xff) << 8) | (b2 & 0xff);
+}
+
 export function macroModeLabel(mode: number): string {
   return MACRO_MODES.find((m) => m.value === mode)?.label ?? `Mode ${mode}`;
 }
 
-/** Format an Epomaker encoded keycode (macro bind or modifier combo); returns null for plain 8-bit HID codes. */
+/** Format an Epomaker encoded keycode (macro bind, macro mouse code, modifier combo, or raw prefixed code); returns null for plain 8-bit HID codes. */
 export function formatEpomakerKeycode(code: number, lookupHid: (hid: number) => string): string | null {
   const macro = decodeMacroBind(code);
   if (macro) return `M${macro.slot + 1} (${macroModeLabel(macro.mode)})`;
+  const mouseMacro = EPOMAKER_MACRO_MOUSE_BUTTONS.find((m) => m.code === code);
+  if (mouseMacro) return mouseMacro.label;
   if (code > 0xff && code <= 0xffff) {
     const mod = (code >> 8) & 0xff;
     const hid = code & 0xff;
     const mods = EPOMAKER_MODIFIERS.filter((m) => (mod & m.mask) !== 0).map((m) => m.label);
     if (mods.length) return hid ? `${mods.join(" + ")} + ${lookupHid(hid)}` : mods.join(" + ");
   }
+  const prefix = (code >> 16) & 0xff;
+  if (prefix === 0x03) return `Media 0x${(code & 0xffff).toString(16).toUpperCase()}`;
+  if (prefix === 0x01) return `Mouse 0x${(code & 0xffff).toString(16).toUpperCase()}`;
+  if (prefix === 0x0a) return `Special 0x${(code & 0xffff).toString(16).toUpperCase()}`;
   return null;
+}
+
+const ASCII_TO_HID: Readonly<Record<string, [number, boolean]>> = {
+  a: [0x04, false], b: [0x05, false], c: [0x06, false], d: [0x07, false],
+  e: [0x08, false], f: [0x09, false], g: [0x0a, false], h: [0x0b, false],
+  i: [0x0c, false], j: [0x0d, false], k: [0x0e, false], l: [0x0f, false],
+  m: [0x10, false], n: [0x11, false], o: [0x12, false], p: [0x13, false],
+  q: [0x14, false], r: [0x15, false], s: [0x16, false], t: [0x17, false],
+  u: [0x18, false], v: [0x19, false], w: [0x1a, false], x: [0x1b, false],
+  y: [0x1c, false], z: [0x1d, false],
+  "1": [0x1e, false], "2": [0x1f, false], "3": [0x20, false], "4": [0x21, false], "5": [0x22, false],
+  "6": [0x23, false], "7": [0x24, false], "8": [0x25, false], "9": [0x26, false], "0": [0x27, false],
+  "!": [0x1e, true], "@": [0x1f, true], "#": [0x20, true], "$": [0x21, true], "%": [0x22, true],
+  "^": [0x23, true], "&": [0x24, true], "*": [0x25, true], "(": [0x26, true], ")": [0x27, true],
+  "\n": [0x28, false], "\t": [0x2b, false], " ": [0x2c, false],
+  "-": [0x2d, false], "_": [0x2d, true], "=": [0x2e, false], "+": [0x2e, true],
+  "[": [0x2f, false], "{": [0x2f, true], "]": [0x30, false], "}": [0x30, true],
+  "\\": [0x31, false], "|": [0x31, true], ";": [0x33, false], ":": [0x33, true],
+  "'": [0x34, false], "\"": [0x34, true], "`": [0x35, false], "~": [0x35, true],
+  ",": [0x36, false], "<": [0x36, true], ".": [0x37, false], ">": [0x37, true],
+  "/": [0x38, false], "?": [0x38, true],
+};
+
+/** Convert ASCII text (including uppercase, punctuation, Enter, Tab) into HID keystroke MacroEvents. */
+export function textToMacroEvents(text: string, delayMs = 20): MacroEvent[] {
+  const d = Math.max(1, Math.min(0xffff, Math.round(delayMs)));
+  const events: MacroEvent[] = [];
+  for (const ch of text) {
+    let mapping = ASCII_TO_HID[ch];
+    if (!mapping && ch >= "A" && ch <= "Z") {
+      const lower = ASCII_TO_HID[ch.toLowerCase()];
+      if (lower) mapping = [lower[0], true];
+    }
+    if (!mapping) continue;
+    const [hid, shifted] = mapping;
+    if (shifted) events.push({ code: 0xe1, down: true, delayMs: d });
+    events.push({ code: hid, down: true, delayMs: d });
+    events.push({ code: hid, down: false, delayMs: d });
+    if (shifted) events.push({ code: 0xe1, down: false, delayMs: d });
+  }
+  return events;
 }
 
 /**

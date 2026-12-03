@@ -137,12 +137,12 @@ const REQUIRED = [
   "enc_get_magnetic_bulk", "enc_set_magnetic_u8", "enc_set_magnetic_u16", "enc_set_magnetic_bytes",
   "enc_get_polling_rate", "enc_set_polling_rate", "enc_get_profile", "enc_set_profile",
   "enc_get_debounce", "enc_set_debounce", "enc_get_kb_options", "enc_set_kb_options",
-  "enc_get_sleep_time", "enc_set_sleep_time",
-  "enc_get_key_matrix", "enc_set_key_matrix", "enc_get_fn_matrix", "enc_set_fn_key",
+  "enc_get_sleep_time", "enc_set_sleep_time", "enc_get_auto_os", "enc_set_auto_os",
+  "enc_get_key_matrix", "enc_set_key_matrix", "enc_get_fn_matrix", "enc_set_fn_key", "enc_set_fn_key_raw",
   "enc_get_macro_paired256", "enc_set_macro_page",
   "dec_usb_version", "dec_rf_version", "dec_battery", "dec_feature_list",
   "dec_key_light", "dec_side_light", "dec_polling_rate", "dec_profile", "dec_debounce",
-  "dec_kb_options", "dec_sleep_time", "dec_live_travel_page",
+  "dec_kb_options", "dec_sleep_time", "dec_auto_os", "dec_live_travel_page",
 ];
 
 const PRECISION_MAP: Record<number, string> = { 0: "0.01mm", 1: "0.005mm", 2: "0.001mm" };
@@ -267,6 +267,8 @@ export class EpomakerCore {
       "setSleepTime",
     );
   }
+  getAutoOs() { return this.takeTx(this.x.enc_get_auto_os(), "getAutoOs"); }
+  setAutoOs(enabled: boolean) { return this.takeTx(this.x.enc_set_auto_os(enabled ? 1 : 0), "setAutoOs"); }
 
   getKeyMatrix(profile: number, layer: number, page: number) {
     return this.takeTx(this.x.enc_get_key_matrix(profile, layer, page), "getKeyMatrix");
@@ -285,6 +287,9 @@ export class EpomakerCore {
   }
   setFnKey(sysCode: number, fnLayer: number, slot: number, modMask: number, hidCode: number) {
     return this.takeTx(this.x.enc_set_fn_key(sysCode, fnLayer, slot, modMask, hidCode), "setFnKey");
+  }
+  setFnKeyRaw(sysCode: number, fnLayer: number, slot: number, b0: number, b1: number, b2: number, b3: number) {
+    return this.takeTx(this.x.enc_set_fn_key_raw(sysCode, fnLayer, slot, b0, b1, b2, b3), "setFnKeyRaw");
   }
   getMacroPaired256(slot: number, pktIdx: number) {
     return this.takeTx(this.x.enc_get_macro_paired256(slot, pktIdx), "getMacroPaired256");
@@ -358,6 +363,11 @@ export class EpomakerCore {
       btDeepSleepS: v.getUint16(4, true),
       rf24DeepSleepS: v.getUint16(6, true),
     };
+  }
+  decodeAutoOs(reply: Uint8Array): boolean | null {
+    this.loadReply(reply);
+    const v = this.x.dec_auto_os();
+    return v >= 0 ? v === 1 : null;
   }
   /** Decode one 64-byte live-travel page; returns 64 zero bytes if the reply was a command echo. */
   decodeLiveTravelPage(reply: Uint8Array, pageIdx: number): Uint8Array {

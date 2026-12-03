@@ -4,11 +4,15 @@
   import Slider from "../components/Slider.svelte";
   import Toggle from "../components/Toggle.svelte";
   import { app, type Theme } from "../lib/state.svelte";
-  import type { DeviceSettings } from "../lib/types";
+  import type { DeviceSettings, SleepTimers } from "../lib/types";
 
   const themes: Theme[] = ["system", "dark", "light"];
   const hz = (r: number) => (r >= 1000 ? `${r / 1000} kHz` : `${r} Hz`);
   const RT_STABILITY = ["Off", "Low", "Medium", "High"];
+  const LIGHT_SLEEP_OPTIONS = [0, 1, 2, 3, 5, 10, 15, 20, 30, 60];
+  const DEEP_SLEEP_OPTIONS = [0, 5, 10, 15, 20, 30, 45, 60, 120];
+  const withCurrent = (base: number[], cur: number) =>
+    base.includes(cur) ? base : [...base, cur].sort((a, b) => a - b);
 
   let device = $state<DeviceSettings | null>(null);
   const switchTypes = $derived(app.driver?.switchTypes ?? []);
@@ -22,6 +26,7 @@
       || device.antiGhosting !== undefined
       || device.rtStability !== undefined
       || device.wasdSwap !== undefined
+      || device.autoOs !== undefined
       || device.switchType !== undefined
     ),
   );
@@ -54,6 +59,17 @@
       undo: (d) => d.setDeviceSettings(prev),
     });
     if (ok) device = { ...device, ...change };
+  }
+
+  async function setSleepTimer(patch: Partial<SleepTimers>, label: string) {
+    if (!device?.sleepTimers) return;
+    const prev = { ...device.sleepTimers };
+    const next: SleepTimers = { ...prev, ...patch };
+    const ok = await app.apply(label, (d) => d.setDeviceSettings({ sleepTimers: next }), {
+      reload: false,
+      undo: (d) => d.setDeviceSettings({ sleepTimers: prev }),
+    });
+    if (ok && device) device = { ...device, sleepTimers: next };
   }
 
   function setAllSwitches(switchId: number) {
@@ -131,6 +147,13 @@
             <span>Swap WASD and Arrow keys</span>
           </label>
         {/if}
+        {#if device.autoOs !== undefined}
+          <label class="row gap">
+            <Toggle label="Auto-detect OS" checked={device.autoOs}
+              onchange={(on) => setTuning({ autoOs: on }, on ? "Auto-OS detection on" : "Auto-OS detection off")} />
+            <span>Auto-detect OS (Windows / macOS)</span>
+          </label>
+        {/if}
         {#if switchTypes.length > 0}
           <label class="field">
             <span>Magnetic switch profile (all keys)</span>
@@ -149,6 +172,50 @@
             <span class="note">To mix switches on specific keys, select them on the Actuation point page.</span>
           </label>
         {/if}
+      </Card>
+    {/if}
+    {#if device?.sleepTimers}
+      {@const t = device.sleepTimers}
+      <Card title="Wireless sleep timers" desc="Separate backlight-off and deep-sleep timeouts for Bluetooth and 2.4 GHz wireless modes.">
+        <div class="fields">
+          <label class="field">
+            <span>Bluetooth backlight off</span>
+            <select class="input" aria-label="Bluetooth backlight off" value={t.btSleepMin}
+              onchange={(e) => setSleepTimer({ btSleepMin: +e.currentTarget.value }, "Bluetooth backlight timer set")}>
+              {#each withCurrent(LIGHT_SLEEP_OPTIONS, t.btSleepMin) as m}
+                <option value={m}>{m ? `${m} min idle` : "Never"}</option>
+              {/each}
+            </select>
+          </label>
+          <label class="field">
+            <span>2.4 GHz backlight off</span>
+            <select class="input" aria-label="2.4 GHz backlight off" value={t.rf24SleepMin}
+              onchange={(e) => setSleepTimer({ rf24SleepMin: +e.currentTarget.value }, "2.4 GHz backlight timer set")}>
+              {#each withCurrent(LIGHT_SLEEP_OPTIONS, t.rf24SleepMin) as m}
+                <option value={m}>{m ? `${m} min idle` : "Never"}</option>
+              {/each}
+            </select>
+          </label>
+          <label class="field">
+            <span>Bluetooth deep sleep</span>
+            <select class="input" aria-label="Bluetooth deep sleep" value={t.btDeepSleepMin}
+              onchange={(e) => setSleepTimer({ btDeepSleepMin: +e.currentTarget.value }, "Bluetooth deep-sleep timer set")}>
+              {#each withCurrent(DEEP_SLEEP_OPTIONS, t.btDeepSleepMin) as m}
+                <option value={m}>{m ? `${m} min idle` : "Never"}</option>
+              {/each}
+            </select>
+          </label>
+          <label class="field">
+            <span>2.4 GHz deep sleep</span>
+            <select class="input" aria-label="2.4 GHz deep sleep" value={t.rf24DeepSleepMin}
+              onchange={(e) => setSleepTimer({ rf24DeepSleepMin: +e.currentTarget.value }, "2.4 GHz deep-sleep timer set")}>
+              {#each withCurrent(DEEP_SLEEP_OPTIONS, t.rf24DeepSleepMin) as m}
+                <option value={m}>{m ? `${m} min idle` : "Never"}</option>
+              {/each}
+            </select>
+          </label>
+        </div>
+        <p class="note">Deep sleep powers down the radio until a key is pressed. Saved directly on the keyboard.</p>
       </Card>
     {/if}
   </div>

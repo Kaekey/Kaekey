@@ -207,6 +207,21 @@ eq("decodeSleepTime", core.decodeSleepTime(mk([0x91, 0, 0, 0, 0, 0, 0, 0, 120, 0
   btSleepS: 120, rf24SleepS: 300, btDeepSleepS: 1800, rf24DeepSleepS: 3600,
 });
 
+// Auto-OS (0x17 / 0x97) and raw Fn key (0x10)
+const getAutoOsPkt = core.getAutoOs();
+eq("getAutoOs opcode & Bit7 checksum", [getAutoOsPkt[0], getAutoOsPkt[7]], [0x97, (255 - 0x97) & 0xff]);
+const setAutoOsOn = core.setAutoOs(true);
+eq("setAutoOs(true) opcode, flag & Bit7 checksum", [setAutoOsOn[0], setAutoOsOn[1], setAutoOsOn[7]], [0x17, 1, (255 - 0x18) & 0xff]);
+eq("decodeAutoOs true/false/mismatch", [
+  core.decodeAutoOs(mk([0x97, 1])),
+  core.decodeAutoOs(mk([0x97, 0])),
+  core.decodeAutoOs(mk([0x00, 1])),
+], [true, false, null]);
+const fnVolUp = core.setFnKeyRaw(OS_MODE.win, 0, 14, 0x03, 0x00, 0xe9, 0x00);
+eq("setFnKeyRaw consumer Vol+ bytes & checksum", [
+  fnVolUp[0], fnVolUp[1], fnVolUp[2], fnVolUp[3], fnVolUp[7], fnVolUp[8], fnVolUp[9], fnVolUp[10], fnVolUp[11],
+], [0x10, 0, 0, 14, (255 - (0x10 + 14)) & 0xff, 0x03, 0x00, 0xe9, 0x00]);
+
 // Live travel echo suppression
 const echo = core.decodeLiveTravelPage(mk([0xe5, 254, 1, 2, 99, 99]), 2);
 eq("live travel echo zeroed", echo.every((b) => b === 0), true);

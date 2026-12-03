@@ -7,15 +7,19 @@
     decodeMacroBind,
     DOM_CODE_TO_HID,
     encodeMacroBind,
+    EPOMAKER_MACRO_MOUSE_BUTTONS,
     MACRO_MODES,
     MACRO_TOTAL_BYTES,
     macroModeLabel,
     measureEpomakerMacroBytes,
+    textToMacroEvents,
   } from "../lib/epomaker-macro";
   import { app } from "../lib/state.svelte";
   import { toast } from "../lib/toasts.svelte";
-  import type { KeyMap, MacroEvent, MacroInfo } from "../lib/types";
+  import type { Keycode, KeyMap, MacroEvent, MacroInfo } from "../lib/types";
   import { plural } from "../lib/util";
+
+  const macroKeyFilter = (k: Keycode) => k.code > 0 && k.code <= 0xff;
 
   let info = $state<MacroInfo | null>(null);
   let baseKeymap = $state<KeyMap<number> | null>(null);
@@ -25,6 +29,8 @@
   let events = $state<MacroEvent[]>([]);
   let repeat = $state(1);
   let dirty = $state(false);
+  let textInput = $state("");
+  let bulkDelayMs = $state(20);
 
   // Live recorder state
   let recording = $state(false);
@@ -119,12 +125,40 @@
   }
 
   function addTap(code = 0x04) {
-    events = [...events, { code, down: true, delayMs: 20 }, { code, down: false, delayMs: 20 }];
+    const d = Math.max(1, Math.min(65535, Math.round(bulkDelayMs) || 20));
+    events = [...events, { code, down: true, delayMs: d }, { code, down: false, delayMs: d }];
     dirty = true;
   }
 
   function addStep(code = 0x04) {
-    events = [...events, { code, down: true, delayMs: 20 }];
+    const d = Math.max(1, Math.min(65535, Math.round(bulkDelayMs) || 20));
+    events = [...events, { code, down: true, delayMs: d }];
+    dirty = true;
+  }
+
+  function insertText() {
+    if (!textInput) return;
+    const d = Math.max(1, Math.min(65535, Math.round(bulkDelayMs) || 20));
+    const added = textToMacroEvents(textInput, d);
+    if (!added.length) {
+      toast("Only printable ASCII characters, Tab, and Enter can be converted to HID macro events", "info");
+      return;
+    }
+    const next = [...events, ...added];
+    const limit = info?.maxBytes ?? MACRO_TOTAL_BYTES;
+    if (measureEpomakerMacroBytes(next) > limit) {
+      toast(`Adding that text would exceed the ${limit}-byte onboard macro limit`, "error");
+      return;
+    }
+    events = next;
+    textInput = "";
+    dirty = true;
+  }
+
+  function applyBulkDelay() {
+    if (!events.length) return;
+    const d = Math.max(0, Math.min(65535, Math.round(bulkDelayMs) || 0));
+    events = events.map((ev) => ({ ...ev, delayMs: d }));
     dirty = true;
   }
 
@@ -263,6 +297,33 @@
             <p class="note macro-rec">Recording live keystrokes… Type on your keyboard, then click <strong>Stop recording</strong>.</p>
           {/if}
 
+          <div class="row gap wrap">
+            <span class="muted small">Mouse click:</span>
+            {#each EPOMAKER_MACRO_MOUSE_BUTTONS as btn (btn.code)}
+              <button type="button" class="btn small ghost" title="Insert {btn.label} click"
+                onclick={() => addTap(btn.code)}>+ {btn.short}</button>
+            {/each}
+          </div>
+
+          <div class="row gap wrap">
+            <input class="input grow" type="text" placeholder="Type text to insert as keystrokes…"
+              aria-label="Text to insert as macro" bind:value={textInput}
+              onkeydown={(e) => { if (!recording && e.key === "Enter") { e.preventDefault(); insertText(); } }} />
+            <button type="button" class="btn small" disabled={!textInput} onclick={insertText}>Insert text</button>
+          </div>
+
+          <div class="row between wrap gap">
+            <div class="row gap small">
+              <span class="muted">Delay</span>
+              <input class="input macro-num" type="number" min="0" max="65535" bind:value={bulkDelayMs}
+                aria-label="Uniform delay in ms" />
+              <span class="muted">ms</span>
+              <button type="button" class="btn small ghost" disabled={!events.length} onclick={applyBulkDelay}>
+                Set all delays
+              </button>
+            </div>
+          </div>
+
           <div class="macro-meter">
             <div class="row between small">
               <span class="muted">Onboard memory</span>
@@ -279,7 +340,7 @@
                 <li class="macro-ev">
                   <span class="muted small macro-idx">{i + 1}</span>
                   <div class="macro-ev-key">
-                    <KeyPicker label="Event {i + 1} key" value={ev.code} onpick={(c) => updateEvent(i, { code: c & 0xff })} />
+                    <KeyPicker label="Event {i + 1} key" value={ev.code} filter={macroKeyFilter} onpick={(c) => updateEvent(i, { code: c & 0xff })} />
                   </div>
                   <button type="button" class="btn small" class:primary={ev.down} onclick={() => updateEvent(i, { down: !ev.down })}
                     title="Toggle press/release">{ev.down ? "Down" : "Up"}</button>

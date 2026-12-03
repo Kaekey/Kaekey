@@ -28,6 +28,7 @@ export interface ViberBackup {
   keys?: KeyMap<KeySettings>;
   lighting?: LightingSettings;
   keyColors?: KeyMap<Rgb>;
+  keyColorSlots?: KeyMap<Rgb>[];
   sideLighting?: SideLightingSettings;
   keymaps?: Record<number, KeyMap<number>>;
   advancedKeys?: AdvancedKey[];
@@ -65,8 +66,15 @@ export async function exportBackup(
 
   if (driver.has("rgb_effects")) {
     onProgress?.("Reading lighting & per-key colours…");
-    backup.lighting = (await driver.getLighting()).settings;
-    backup.keyColors = await driver.getKeyColors();
+    const lightInfo = await driver.getLighting();
+    backup.lighting = lightInfo.settings;
+    const slotCount = Math.max(1, lightInfo.customSlots ?? 1);
+    backup.keyColors = await driver.getKeyColors(0);
+    if (slotCount > 1) {
+      const slots: KeyMap<Rgb>[] = [backup.keyColors];
+      for (let s = 1; s < slotCount; s++) slots.push(await driver.getKeyColors(s));
+      backup.keyColorSlots = slots;
+    }
   }
 
   if (driver.has("rgb_side")) {
@@ -247,15 +255,27 @@ export async function importBackup(
 
   // 5. Lighting & per-key colours
   if (driver.has("rgb_effects")) {
-    if (backup.keyColors) {
-      onProgress?.("Restoring per-key colours…");
+    const filterRgbMap = (src: KeyMap<Rgb>) => {
       const filtered: KeyMap<Rgb> = {};
-      for (const [id, rgb] of Object.entries(backup.keyColors)) {
+      for (const [id, rgb] of Object.entries(src)) {
         if (validKeys.has(id) && Array.isArray(rgb) && rgb.length === 3) {
           filtered[id] = [rgb[0], rgb[1], rgb[2]];
         }
       }
-      if (Object.keys(filtered).length) await driver.setKeyColors(filtered);
+      return filtered;
+    };
+    if (Array.isArray(backup.keyColorSlots) && backup.keyColorSlots.length > 0) {
+      onProgress?.("Restoring per-key colour slots…");
+      const maxSlots = Math.max(1, (await driver.getLighting()).customSlots ?? 1);
+      const count = Math.min(maxSlots, backup.keyColorSlots.length);
+      for (let s = 0; s < count; s++) {
+        const filtered = filterRgbMap(backup.keyColorSlots[s] ?? {});
+        if (Object.keys(filtered).length) await driver.setKeyColors(filtered, s);
+      }
+    } else if (backup.keyColors) {
+      onProgress?.("Restoring per-key colours…");
+      const filtered = filterRgbMap(backup.keyColors);
+      if (Object.keys(filtered).length) await driver.setKeyColors(filtered, 0);
     }
     if (backup.lighting) {
       onProgress?.("Restoring lighting…");
