@@ -185,19 +185,32 @@
     for (const id of ids) app.selection.add(id);
   }
 
+  let applyingId = $state<string | null>(null);
+
   async function applyToSelected(sw: CatalogSwitch) {
+    if (applyingId) return;
     if (!selected.length) {
       toast("Select one or more keys on the keyboard first, or click “All keys”", "info");
       return;
     }
-    await app.assignCatalogSwitch(selected, sw);
-    fitPeak = 0;
+    applyingId = sw.id;
+    try {
+      await app.assignCatalogSwitch(selected, sw);
+      fitPeak = 0;
+    } finally {
+      applyingId = null;
+    }
   }
 
   async function applyToAll(sw: CatalogSwitch) {
-    if (!allKeyIds.length) return;
-    await app.assignCatalogSwitch(allKeyIds, sw);
-    fitPeak = 0;
+    if (applyingId || !allKeyIds.length) return;
+    applyingId = sw.id;
+    try {
+      await app.assignCatalogSwitch(allKeyIds, sw);
+      fitPeak = 0;
+    } finally {
+      applyingId = null;
+    }
   }
 
   async function saveCustomSwitch(applyNow: boolean) {
@@ -225,8 +238,13 @@
     customForce = "";
     customNotes = "";
     if (applyNow && selected.length) {
-      await app.assignCatalogSwitch(selected, created);
-      fitPeak = 0;
+      applyingId = created.id;
+      try {
+        await app.assignCatalogSwitch(selected, created);
+        fitPeak = 0;
+      } finally {
+        applyingId = null;
+      }
     }
   }
 
@@ -492,11 +510,15 @@
 
             <div class="row between gap sw-actions">
               <button type="button" class="btn small" class:primary={selected.length > 0}
-                disabled={!selected.length} onclick={() => applyToSelected(sw)}>
-                {selected.length ? `Apply to ${plural(selected.length, "key")}` : "Select keys"}
+                disabled={!selected.length || applyingId !== null} onclick={() => applyToSelected(sw)}>
+                {#if applyingId === sw.id}
+                  Applying…
+                {:else}
+                  {selected.length ? `Apply to ${plural(selected.length, "key")}` : "Select keys"}
+                {/if}
               </button>
-              <button type="button" class="btn small ghost" onclick={() => applyToAll(sw)}>
-                All keys
+              <button type="button" class="btn small ghost" disabled={applyingId !== null} onclick={() => applyToAll(sw)}>
+                {applyingId === sw.id ? "Applying…" : "All keys"}
               </button>
             </div>
           </div>

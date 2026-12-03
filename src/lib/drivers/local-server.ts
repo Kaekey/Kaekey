@@ -24,7 +24,7 @@ import type {
   SleepTimers,
   SwitchOption,
 } from "../types.ts";
-import { Driver, FEATURES, FeatureNotImplemented, type Feature, type RapidTriggerChange } from "./base.ts";
+import { Driver, FEATURES, FeatureNotImplemented, isAbortError, type Feature, type RapidTriggerChange } from "./base.ts";
 import { EPOMAKER_ADVANCED_KEY_TYPES, EPOMAKER_SWITCH_TYPES } from "./epomaker.ts";
 
 export interface ServerDevice {
@@ -44,15 +44,27 @@ interface ServerState {
 
 const isFeature = (f: string): f is Feature => f in FEATURES;
 
+interface ApiOptions {
+  signal?: AbortSignal;
+  probe?: boolean;
+}
+
 /** Calls the server's JSON API. `base` ends with "/" (e.g. "./api/"). */
-export async function api<T>(base: string, method: "GET" | "POST", path: string, body?: unknown): Promise<T> {
+export async function api<T>(base: string, method: "GET" | "POST", path: string, body?: unknown, opts: ApiOptions = {}): Promise<T> {
   let res: Response;
   try {
+    const headers: Record<string, string> = {};
+    if (method !== "GET") headers["Content-Type"] = "application/json";
+    if (opts.probe) headers["X-Viber-Probe"] = "1";
     // Every POST carries JSON (the server rejects anything else, which blocks cross-site form posts).
-    res = await fetch(base + path, method === "GET" ? undefined : {
-      method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body ?? {}),
+    res = await fetch(base + path, {
+      method,
+      headers: Object.keys(headers).length ? headers : undefined,
+      body: method === "GET" ? undefined : JSON.stringify(body ?? {}),
+      signal: opts.signal,
     });
-  } catch {
+  } catch (e) {
+    if (isAbortError(e)) throw e;
     throw new Error("the local server isn't running (start it with: npm run server)");
   }
   const data = await res.json().catch(() => ({}));
@@ -62,8 +74,8 @@ export async function api<T>(base: string, method: "GET" | "POST", path: string,
 }
 
 /** Real keyboards the server can see (its demo entries are skipped; the UI has its own). */
-export async function serverDevices(base: string): Promise<ServerDevice[]> {
-  return (await api<ServerDevice[]>(base, "GET", "devices")).filter((d) => !d.demo);
+export async function serverDevices(base: string, opts: { probe?: boolean } = {}): Promise<ServerDevice[]> {
+  return (await api<ServerDevice[]>(base, "GET", "devices", undefined, opts)).filter((d) => !d.demo);
 }
 
 // The server speaks snake_case; the UI uses camelCase.
@@ -122,7 +134,7 @@ export class LocalServerDriver extends Driver {
 
   info() { return this.facts; }
 
-  async getKeySettings(): Promise<KeyMap<KeySettings>> {
+  async getKeySettings(signal?: AbortSignal): Promise<KeyMap<KeySettings>> {
     type Raw = {
       actuation: number;
       release?: number;
@@ -133,7 +145,7 @@ export class LocalServerDriver extends Driver {
       bottom_deadzone?: number;
       switch_type?: number;
     };
-    const raw = await api<KeyMap<Raw>>(this.base, "GET", "keys");
+    const raw = await api<KeyMap<Raw>>(this.base, "GET", "keys", undefined, { signal });
     return Object.fromEntries(Object.entries(raw).map(([id, s]) => {
       const entry: KeySettings = {
         actuation: s.actuation, rt: s.rt, rtPress: s.rt_press, rtRelease: s.rt_release,
@@ -162,20 +174,20 @@ export class LocalServerDriver extends Driver {
     await api(this.base, "POST", "keys/switch-type", { keys: keyIds, switch_id: switchId });
   }
 
-  async telemetry(): Promise<KeyMap<number>> { return api(this.base, "GET", "telemetry"); }
+  async telemetry(signal?: AbortSignal): Promise<KeyMap<number>> { return api(this.base, "GET", "telemetry", undefined, { signal }); }
 
   async rgbLiveSet(colors: KeyMap<Rgb>) { await api(this.base, "POST", "rgb/live", { colors }); }
 
   async rgbLiveRelease() { await api(this.base, "POST", "rgb/release"); }
 
-  async getLighting(): Promise<LightingInfo> {
+  async getLighting(signal?: AbortSignal): Promise<LightingInfo> {
     const r = await api<{
       settings: Record<string, unknown>;
       effects: string[];
       sleep_options: number[];
       custom_slots?: number;
       effect_directions?: Record<number, EffectDirectionControl>;
-    }>(this.base, "GET", "lighting");
+    }>(this.base, "GET", "lighting", undefined, { signal });
     const custom = r.effects.findIndex((e) => /custom/i.test(e));
     const info: LightingInfo = {
       settings: mapKeys(r.settings, camel) as unknown as LightingSettings,
@@ -198,7 +210,7 @@ export class LocalServerDriver extends Driver {
     await api(this.base, "POST", "key-colors", slot > 0 ? { slot, colors } : colors);
   }
 
-  async getSideLighting(): Promise<SideLightingInfo> {
+  async getSideLighting(signal?: AbortSignal): Promise<SideLightingInfo> {
     const r = await api<{
       settings: Record<string, unknown>;
       effects: string[];
@@ -207,7 +219,7 @@ export class LocalServerDriver extends Driver {
       min_brightness?: number;
       max_brightness: number;
       max_speed: number;
-    }>(this.base, "GET", "side-lighting");
+    }>(this.base, "GET", "side-lighting", undefined, { signal });
     const info: SideLightingInfo = {
       settings: mapKeys(r.settings, camel) as unknown as SideLightingSettings,
       effects: r.effects,
@@ -223,17 +235,17 @@ export class LocalServerDriver extends Driver {
     await api(this.base, "POST", "side-lighting", mapKeys(change, snake));
   }
 
-  async getProfiles(): Promise<ProfileInfo> { return api(this.base, "GET", "profiles"); }
+  async getProfiles(signal?: AbortSignal): Promise<ProfileInfo> { return api(this.base, "GET", "profiles", undefined, { signal }); }
   async setActiveProfile(index: number) { await api(this.base, "POST", "profiles/active", { index }); }
   async renameProfile(index: number, name: string) { await api(this.base, "POST", "profiles/name", { index, name }); }
 
-  async getKeymap(layer: number): Promise<KeyMap<number>> { return api(this.base, "GET", `keymap?layer=${layer}`); }
+  async getKeymap(layer: number, signal?: AbortSignal): Promise<KeyMap<number>> { return api(this.base, "GET", `keymap?layer=${layer}`, undefined, { signal }); }
   async setKeymap(layer: number, changes: KeyMap<number>) { await api(this.base, "POST", "keymap", { layer, keys: changes }); }
 
-  async getMacros(): Promise<MacroInfo> {
+  async getMacros(signal?: AbortSignal): Promise<MacroInfo> {
     type RawEvent = { code: number; down: boolean; delay_ms: number };
     type RawSlot = { slot: number; repeat: number; events: RawEvent[]; bytes_used?: number };
-    const r = await api<{ count: number; max_bytes: number; slots: RawSlot[] }>(this.base, "GET", "macros");
+    const r = await api<{ count: number; max_bytes: number; slots: RawSlot[] }>(this.base, "GET", "macros", undefined, { signal });
     return {
       count: r.count,
       maxBytes: r.max_bytes,
@@ -256,14 +268,14 @@ export class LocalServerDriver extends Driver {
     await api(this.base, "POST", "macros/clear", { slot });
   }
 
-  async getAdvancedKeys(): Promise<AdvancedKey[]> {
-    return (await api<Record<string, unknown>[]>(this.base, "GET", "advanced-keys")).map(advFromServer);
+  async getAdvancedKeys(signal?: AbortSignal): Promise<AdvancedKey[]> {
+    return (await api<Record<string, unknown>[]>(this.base, "GET", "advanced-keys", undefined, { signal })).map(advFromServer);
   }
   async setAdvancedKey(item: AdvancedKey) { await api(this.base, "POST", "advanced-keys", { item: advToServer(item) }); }
   async clearAdvancedKey(keyId: string) { await api(this.base, "POST", "advanced-keys/clear", { key: keyId }); }
 
-  async getDeviceSettings(): Promise<DeviceSettings> {
-    const raw = mapKeys(await api<object>(this.base, "GET", "device"), camel) as Record<string, unknown>;
+  async getDeviceSettings(signal?: AbortSignal): Promise<DeviceSettings> {
+    const raw = mapKeys(await api<object>(this.base, "GET", "device", undefined, { signal }), camel) as Record<string, unknown>;
     if (raw.sleepTimers && typeof raw.sleepTimers === "object") {
       raw.sleepTimers = mapKeys(raw.sleepTimers as object, camel) as unknown as SleepTimers;
     }

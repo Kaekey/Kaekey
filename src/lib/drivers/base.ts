@@ -50,6 +50,16 @@ export class FeatureNotImplemented extends Error {
   }
 }
 
+export function makeAbortError(): Error {
+  const err = new Error("Aborted");
+  err.name = "AbortError";
+  return err;
+}
+
+export function isAbortError(err: unknown): boolean {
+  return !!err && typeof err === "object" && (err as { name?: string }).name === "AbortError";
+}
+
 export interface RapidTriggerChange {
   enabled: boolean;
   press?: number;    // mm
@@ -84,7 +94,7 @@ export abstract class Driver {
   info(): Record<string, string> { return {}; }
 
   // ---- performance ---------------------------------------------------------
-  async getKeySettings(): Promise<KeyMap<KeySettings>> { throw new FeatureNotImplemented("actuation"); }
+  async getKeySettings(_signal?: AbortSignal): Promise<KeyMap<KeySettings>> { throw new FeatureNotImplemented("actuation"); }
   async setActuation(_keyIds: string[], _mm: number): Promise<void> { throw new FeatureNotImplemented("actuation"); }
   async setRapidTrigger(_keyIds: string[], _change: RapidTriggerChange): Promise<void> {
     throw new FeatureNotImplemented("rapid_trigger");
@@ -98,7 +108,7 @@ export abstract class Driver {
 
   // ---- live data -----------------------------------------------------------
   /** Key id -> current travel in mm. */
-  async telemetry(): Promise<KeyMap<number>> { throw new FeatureNotImplemented("telemetry"); }
+  async telemetry(_signal?: AbortSignal): Promise<KeyMap<number>> { throw new FeatureNotImplemented("telemetry"); }
 
   // ---- lighting ------------------------------------------------------------
   /** Show colours now; not saved on the keyboard. */
@@ -106,7 +116,7 @@ export abstract class Driver {
   async rgbLiveRelease(): Promise<void> { throw new FeatureNotImplemented("rgb_live"); }
 
   // ---- saved lighting (rgb_effects) -------------------------------------------
-  async getLighting(): Promise<LightingInfo> { throw new FeatureNotImplemented("rgb_effects"); }
+  async getLighting(_signal?: AbortSignal): Promise<LightingInfo> { throw new FeatureNotImplemented("rgb_effects"); }
   /** Saved on the keyboard. superResponse needs low_latency. */
   async setLighting(_change: Partial<LightingSettings>): Promise<void> { throw new FeatureNotImplemented("rgb_effects"); }
   /** Saved per-key colours (the custom effect; optional slot 0..N-1 for multi-slot boards). */
@@ -114,13 +124,13 @@ export abstract class Driver {
   async setKeyColors(_colors: KeyMap<Rgb>, _slot = 0): Promise<void> { throw new FeatureNotImplemented("rgb_effects"); }
 
   // ---- light bar / side lighting (rgb_side) -----------------------------------
-  async getSideLighting(): Promise<SideLightingInfo> { throw new FeatureNotImplemented("rgb_side"); }
+  async getSideLighting(_signal?: AbortSignal): Promise<SideLightingInfo> { throw new FeatureNotImplemented("rgb_side"); }
   async setSideLighting(_change: Partial<SideLightingSettings>): Promise<void> { throw new FeatureNotImplemented("rgb_side"); }
 
   // ---- profiles -------------------------------------------------------------
   /** False when the keyboard stores numbered profiles without text names. */
   readonly canRenameProfiles: boolean = true;
-  async getProfiles(): Promise<ProfileInfo> { throw new FeatureNotImplemented("profiles"); }
+  async getProfiles(_signal?: AbortSignal): Promise<ProfileInfo> { throw new FeatureNotImplemented("profiles"); }
   /** Every setting changes with the profile; callers reload what they show. */
   async setActiveProfile(_index: number): Promise<void> { throw new FeatureNotImplemented("profiles"); }
   async renameProfile(_index: number, _name: string): Promise<void> { throw new FeatureNotImplemented("profiles"); }
@@ -131,25 +141,25 @@ export abstract class Driver {
   /** Name of the action-keycode catalogue: public/keycodes/<name>.json. */
   readonly keycodeSet: string | null = null;
   /** Key id -> action keycode. */
-  async getKeymap(_layer: number): Promise<KeyMap<number>> { throw new FeatureNotImplemented("remap"); }
+  async getKeymap(_layer: number, _signal?: AbortSignal): Promise<KeyMap<number>> { throw new FeatureNotImplemented("remap"); }
   async setKeymap(_layer: number, _changes: KeyMap<number>): Promise<void> { throw new FeatureNotImplemented("remap"); }
 
   // ---- onboard macros (macros) ----------------------------------------------
-  async getMacros(): Promise<MacroInfo> { throw new FeatureNotImplemented("macros"); }
+  async getMacros(_signal?: AbortSignal): Promise<MacroInfo> { throw new FeatureNotImplemented("macros"); }
   async setMacro(_slot: number, _events: MacroEvent[], _repeat = 1): Promise<void> { throw new FeatureNotImplemented("macros"); }
   async clearMacro(_slot: number): Promise<void> { throw new FeatureNotImplemented("macros"); }
 
   // ---- advanced keys --------------------------------------------------------
   /** Subset of editable advanced-key types supported by this driver (null = all). */
   readonly advancedKeyTypes: ReadonlySet<import("../types.ts").AdvancedKeyType> | null = null;
-  async getAdvancedKeys(): Promise<AdvancedKey[]> { throw new FeatureNotImplemented("advanced_keys"); }
+  async getAdvancedKeys(_signal?: AbortSignal): Promise<AdvancedKey[]> { throw new FeatureNotImplemented("advanced_keys"); }
   /** Replaces whatever the key (and `other`, for pairs) had. */
   async setAdvancedKey(_item: AdvancedKey): Promise<void> { throw new FeatureNotImplemented("advanced_keys"); }
   /** Back to a normal key (a pair's partner too). */
   async clearAdvancedKey(_keyId: string): Promise<void> { throw new FeatureNotImplemented("advanced_keys"); }
 
   // ---- device settings (polling_rate, os_mode) ------------------------------
-  async getDeviceSettings(): Promise<DeviceSettings> { throw new FeatureNotImplemented("polling_rate"); }
+  async getDeviceSettings(_signal?: AbortSignal): Promise<DeviceSettings> { throw new FeatureNotImplemented("polling_rate"); }
   /** A polling-rate change makes the keyboard re-enumerate on USB (WebHID: it disconnects
    *  and comes back); `reconnects` tells the UI to expect that. */
   async setDeviceSettings(_change: DeviceSettings): Promise<{ reconnects?: boolean } | void> {

@@ -4,6 +4,7 @@
   import Icon from "./components/Icon.svelte";
   import Keyboard from "./components/Keyboard.svelte";
   import Toasts from "./components/Toasts.svelte";
+  import { isAbortError } from "./lib/drivers/base";
   import { DRIVERS } from "./lib/drivers/registry";
   import { route } from "./lib/router.svelte";
   import { app } from "./lib/state.svelte";
@@ -26,24 +27,37 @@
   // Selection only makes sense on "select" pages.
   $effect(() => { if (page.keyboard !== "select") app.selection.clear(); });
 
-  // Live telemetry while a live page is open (~30 updates per second).
+  // Live telemetry while a live page is open (~30 Hz max, strictly non-overlapping so
+  // slower HID/2.4G transports never build a backlog in the driver's command queue).
   $effect(() => {
     const driver = app.driver;
-    if (!driver || !page.live || !driver.has("telemetry")) return;
-    let stopped = false;
-    let timer: ReturnType<typeof setTimeout>;
+    if (!driver || app.connecting || !page.live || !driver.has("telemetry")) return;
+    const ac = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let consecutiveErrors = 0;
     const tick = async () => {
-      if (stopped) return;
-      timer = setTimeout(tick, 33);
+      if (ac.signal.aborted) return;
       try {
-        app.telemetry = await driver.telemetry();
+        const frame = await driver.telemetry(ac.signal);
+        if (ac.signal.aborted) return;
+        app.telemetry = frame;
+        consecutiveErrors = 0;
+        timer = setTimeout(tick, 33);
       } catch (e) {
-        stopped = true;
-        toast(`Live data stopped: ${(e as Error).message}`, "error");
+        if (ac.signal.aborted || isAbortError(e)) return;
+        consecutiveErrors += 1;
+        if (consecutiveErrors >= 3) {
+          toast(`Live data stopped: ${(e as Error).message}`, "error");
+          return;
+        }
+        timer = setTimeout(tick, 250);
       }
     };
     tick();
-    return () => { stopped = true; clearTimeout(timer); };
+    return () => {
+      ac.abort();
+      if (timer !== undefined) clearTimeout(timer);
+    };
   });
 
   const batteryRaw = $derived(app.deviceInfo.Battery ?? null);

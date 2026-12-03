@@ -3,6 +3,7 @@
   import FeatureGate from "../components/FeatureGate.svelte";
   import KeyPicker from "../components/KeyPicker.svelte";
   import Slider from "../components/Slider.svelte";
+  import { isAbortError } from "../lib/drivers/base";
   import { app } from "../lib/state.svelte";
   import type { AdvancedKey, AdvancedKeyType } from "../lib/types";
 
@@ -47,10 +48,22 @@
 
   $effect(() => {
     void app.revision;
-    if (app.driver?.has("advanced_keys")) load();
+    void app.driver;
+    if (!app.driver?.has("advanced_keys")) return;
+    const ac = new AbortController();
+    void load(ac.signal);
+    return () => ac.abort();
   });
-  async function load() {
-    try { app.advanced = await app.driver!.getAdvancedKeys(); } catch { app.advanced = []; }
+  async function load(signal?: AbortSignal) {
+    const drv = app.driver;
+    if (!drv) return;
+    try {
+      const list = await drv.getAdvancedKeys(signal);
+      if (!signal?.aborted) app.advanced = list;
+    } catch (e) {
+      if (signal?.aborted || isAbortError(e)) return;
+      app.advanced = [];
+    }
   }
 
   function describe(a: AdvancedKey): string {

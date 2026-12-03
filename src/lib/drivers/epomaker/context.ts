@@ -3,6 +3,7 @@
 import { EpomakerCore, TOTAL_MATRIX_SLOTS } from "../../core/epomaker-core.ts";
 import type { FeatureReportTransport } from "../../transport/types.ts";
 import type { KeyboardDefinition } from "../../types.ts";
+import { makeAbortError } from "../base.ts";
 import { sleep } from "./constants.ts";
 
 export interface EpomakerTiming {
@@ -65,8 +66,17 @@ export class EpomakerContext {
     }
   }
 
-  serialize<T>(fn: () => Promise<T>): Promise<T> {
-    const p = this.queue.then(fn, fn);
+  private checkAborted(signal?: AbortSignal) {
+    if (signal?.aborted) throw makeAbortError();
+  }
+
+  serialize<T>(fn: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+    if (signal?.aborted) return Promise.reject(makeAbortError());
+    const run = () => {
+      this.checkAborted(signal);
+      return fn();
+    };
+    const p = this.queue.then(run, run);
     this.queue = p.catch(() => undefined);
     return p;
   }
@@ -76,35 +86,37 @@ export class EpomakerContext {
     await this.transport.sendFeature(packet);
   }
 
-  async queryRaw(packet: Uint8Array): Promise<Uint8Array> {
+  async queryRaw(packet: Uint8Array, signal?: AbortSignal): Promise<Uint8Array> {
+    // Check abort only before starting a send+receive pair so we never leave an orphan reply in flight.
+    this.checkAborted(signal);
     await this.sendRaw(packet);
     if (this.readDelayMs > 0) await sleep(this.readDelayMs);
     return this.transport.receiveFeature();
   }
 
-  async readMagneticBulkRaw(subOp: number): Promise<Uint8Array> {
+  async readMagneticBulkRaw(subOp: number, signal?: AbortSignal): Promise<Uint8Array> {
     const pages = this.core.bulkPages(subOp);
     const out = new Uint8Array(pages * 64);
     for (let p = 0; p < pages; p++) {
-      const reply = await this.queryRaw(this.core.getMagneticBulk(subOp, p));
+      const reply = await this.queryRaw(this.core.getMagneticBulk(subOp, p), signal);
       out.set(reply.subarray(0, 64), p * 64);
     }
     return out;
   }
 
-  async readMatrixPagesRaw(profile: number, layer: number): Promise<Uint8Array> {
+  async readMatrixPagesRaw(profile: number, layer: number, signal?: AbortSignal): Promise<Uint8Array> {
     const flat = new Uint8Array(8 * 64);
     for (let p = 0; p < 8; p++) {
-      const reply = await this.queryRaw(this.core.getKeyMatrix(profile, layer, p));
+      const reply = await this.queryRaw(this.core.getKeyMatrix(profile, layer, p), signal);
       flat.set(reply.subarray(0, 64), p * 64);
     }
     return flat;
   }
 
-  async readFnPagesRaw(sysCode: number, fnLayer: number): Promise<Uint8Array> {
+  async readFnPagesRaw(sysCode: number, fnLayer: number, signal?: AbortSignal): Promise<Uint8Array> {
     const flat = new Uint8Array(8 * 64);
     for (let p = 0; p < 8; p++) {
-      const reply = await this.queryRaw(this.core.getFnMatrix(sysCode, fnLayer, p));
+      const reply = await this.queryRaw(this.core.getFnMatrix(sysCode, fnLayer, p), signal);
       flat.set(reply.subarray(0, 64), p * 64);
     }
     return flat;

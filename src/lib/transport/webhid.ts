@@ -34,6 +34,18 @@ export class WebHidTransport implements ReportTransport {
   }
 }
 
+const FEATURE_TIMEOUT_MS = 3000;
+
+function withTimeout<T>(promise: Promise<T>, ms: number, what: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`${what} timed out after ${ms} ms`)), ms);
+    promise.then(
+      (v) => { clearTimeout(timer); resolve(v); },
+      (e) => { clearTimeout(timer); reject(e); },
+    );
+  });
+}
+
 /** FeatureReportTransport over WebHID (sendFeatureReport / receiveFeatureReport with report id 0). */
 export class WebHidFeatureTransport implements FeatureReportTransport {
   private readonly device: HIDDevice;
@@ -47,11 +59,19 @@ export class WebHidFeatureTransport implements FeatureReportTransport {
   }
 
   async sendFeature(report: Uint8Array) {
-    await this.device.sendFeatureReport(0, report as Uint8Array<ArrayBuffer>);
+    await withTimeout(
+      this.device.sendFeatureReport(0, report as Uint8Array<ArrayBuffer>),
+      FEATURE_TIMEOUT_MS,
+      "HID feature write",
+    );
   }
 
   async receiveFeature(): Promise<Uint8Array> {
-    const dv = await this.device.receiveFeatureReport(0);
+    const dv = await withTimeout(
+      this.device.receiveFeatureReport(0),
+      FEATURE_TIMEOUT_MS,
+      "HID feature read",
+    );
     const raw = new Uint8Array(dv.buffer, dv.byteOffset, dv.byteLength).slice();
     // Strip leading 0x00 report-id byte if the platform includes it (65 -> 64 bytes).
     return raw.length === 65 && raw[0] === 0 ? raw.subarray(1).slice() : raw;

@@ -873,6 +873,70 @@ eq("TTC Flip King KOM (480 Gs) funnels to Preset #4 (TTC Uranus)", matchFirmware
 const shortCustom = matchFirmwarePreset({ travelMm: 3.2, initFluxGs: 120, bottomFluxGs: 700, polarity: "S-down" });
 eq("Short 3.2mm S-down custom switch emits deadzoneHint & polarityWarning", [Boolean(shortCustom.deadzoneHint), Boolean(shortCustom.polarityWarning)], [true, true]);
 
+// Cooperative AbortSignal cancellation during multi-page reads (tab-switch responsiveness)
+{
+  const ac = new AbortController();
+  const sentBefore = tr.sent.length;
+  let queriesSeen = 0;
+  const origSend = tr.sendFeature.bind(tr);
+  tr.sendFeature = async (pkt: Uint8Array) => {
+    queriesSeen += 1;
+    if (queriesSeen === 3) ac.abort(); // abort mid-way through 60-page getMacros()
+    return origSend(pkt);
+  };
+  let abortedName = "";
+  try {
+    await drv.getMacros(ac.signal);
+  } catch (e) {
+    abortedName = (e as Error).name;
+  } finally {
+    tr.sendFeature = origSend;
+  }
+  eq("aborted getMacros rejects with AbortError", abortedName, "AbortError");
+  eq("aborted getMacros stops immediately instead of sending all 60 pages", tr.sent.length - sentBefore, 3);
+  const lightingAfterAbort = await drv.getLighting();
+  eq("driver queue stays healthy for getLighting immediately after aborted getMacros", lightingAfterAbort.effects.length > 0, true);
+}
+
+// 2.4 GHz dongle stale-reply recovery when replyReady=1 blocks canSend=0
+{
+  let statusPolls = 0;
+  let releasedStale = 0;
+  let relayedCmd = 0;
+  let nextReply = new Uint8Array(64);
+  const staleInner: FeatureReportTransport & { open(): Promise<void> } = {
+    async open() {},
+    async close() {},
+    async sendFeature(pkt: Uint8Array) {
+      if (pkt[0] === 0xf7) {
+        statusPolls += 1;
+        const r = new Uint8Array(64);
+        r[3] = 0; // online
+        r[1] = 85; // 85% battery
+        if (statusPolls === 1) {
+          r[0] = 1; // stale replyReady=1
+          r[5] = 0; // canSend=0 (blocked by stale reply)
+        } else {
+          r[0] = 0;
+          r[5] = 1; // unblocked after drain
+        }
+        nextReply = r;
+      } else if (pkt[0] === 0xfc) {
+        releasedStale += 1;
+        nextReply = new Uint8Array(64);
+      } else if (pkt[0] !== 0xf6) {
+        relayedCmd = pkt[0];
+      }
+    },
+    async receiveFeature() {
+      return nextReply;
+    },
+  };
+  const dTr = new EpomakerDongleTransport(staleInner, { pollDelayMs: 0, stepDelayMs: 0, maxPolls: 5 });
+  await dTr.sendFeature(new Uint8Array([0x87, ...new Array(63).fill(0)]));
+  eq("dongle drains stale replyReady before sending next command", [releasedStale, relayedCmd], [1, 0x87]);
+}
+
 console.log(`epomaker driver: ${pass} passed, ${fails.length} failed`);
 for (const f of fails) console.log(`  FAIL ${f}`);
 process.exit(fails.length ? 1 : 0);

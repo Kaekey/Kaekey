@@ -3,7 +3,9 @@
   import FeatureGate from "../components/FeatureGate.svelte";
   import Slider from "../components/Slider.svelte";
   import Toggle from "../components/Toggle.svelte";
+  import { isAbortError } from "../lib/drivers/base";
   import { app, type Theme } from "../lib/state.svelte";
+  import { NATIVE_SWITCH_PRESETS } from "../lib/switch-catalog";
   import type { DeviceSettings, SleepTimers } from "../lib/types";
 
   const themes: Theme[] = ["system", "dark", "light"];
@@ -15,6 +17,7 @@
     base.includes(cur) ? base : [...base, cur].sort((a, b) => a - b);
 
   let device = $state<DeviceSettings | null>(null);
+  let deviceError = $state<string | null>(null);
   const switchTypes = $derived(app.driver?.switchTypes ?? []);
   const boardSwitchIds = $derived(
     new Set(Object.values(app.settings ?? {}).map((s) => s.switchType).filter((v): v is number => v != null)),
@@ -31,13 +34,30 @@
     ),
   );
 
+  async function loadDevice(signal?: AbortSignal) {
+    const drv = app.driver;
+    if (!drv?.has("polling_rate") && !drv?.has("os_mode")) {
+      device = null;
+      deviceError = null;
+      return;
+    }
+    deviceError = null;
+    try {
+      const d = await drv.getDeviceSettings(signal);
+      if (!signal?.aborted) device = d;
+    } catch (e) {
+      if (signal?.aborted || isAbortError(e)) return;
+      device = null;
+      deviceError = (e as Error).message;
+    }
+  }
+
   $effect(() => {
     void app.revision;
-    if (app.driver?.has("polling_rate") || app.driver?.has("os_mode")) {
-      app.driver.getDeviceSettings().then((d) => (device = d)).catch(() => (device = null));
-    } else {
-      device = null;
-    }
+    void app.driver;
+    const ac = new AbortController();
+    void loadDevice(ac.signal);
+    return () => ac.abort();
   });
 
   async function setPolling(rate: number) {
@@ -75,8 +95,13 @@
   function setAllSwitches(switchId: number) {
     const keys = app.driver?.keyIds ?? [];
     if (!keys.length) return;
+    const nativeSw = NATIVE_SWITCH_PRESETS.find((s) => s.nativePresetId === switchId);
+    if (nativeSw) {
+      void app.assignCatalogSwitch(keys, nativeSw);
+      return;
+    }
     const name = switchTypes.find((s) => s.id === switchId)?.name ?? `Switch ${switchId}`;
-    app.apply(`${name} on all keys`, (d) => d.setSwitchType(keys, switchId), { keys });
+    void app.apply(`${name} on all keys`, (d) => d.setSwitchType(keys, switchId), { keys });
   }
 </script>
 
@@ -107,6 +132,11 @@
             {/each}
           </div>
           <p class="note">Changing it makes the keyboard reconnect over USB for a second; Viber reconnects to it automatically.</p>
+        {:else if deviceError}
+          <div class="row between wrap gap">
+            <p class="note warn-text">Couldn't read device settings: {deviceError}</p>
+            <button type="button" class="btn small" onclick={() => loadDevice()}>Retry</button>
+          </div>
         {:else}
           <p class="muted">Reading…</p>
         {/if}
@@ -169,7 +199,7 @@
                 <option value={sw.id}>{sw.name}</option>
               {/each}
             </select>
-            <span class="note">To mix switches on specific keys, select them on the Actuation point page.</span>
+            <span class="note">To mix switches per key or auto-match third-party switches, use the <a href="#/switches">Switches</a> tab.</span>
           </label>
         {/if}
       </Card>

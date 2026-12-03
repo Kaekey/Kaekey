@@ -4,7 +4,7 @@
   import FeatureGate from "../components/FeatureGate.svelte";
   import Slider from "../components/Slider.svelte";
   import Toggle from "../components/Toggle.svelte";
-  import type { Driver } from "../lib/drivers/base";
+  import { isAbortError, type Driver } from "../lib/drivers/base";
   import { type AudioVisMode, renderAudioVisualizer, sampleScreenToKeys } from "../lib/live-fx";
   import { app } from "../lib/state.svelte";
   import { toast } from "../lib/toasts.svelte";
@@ -29,6 +29,7 @@
 
   // ---- saved lighting -------------------------------------------------------
   let info = $state<LightingInfo | null>(null);
+  let loadError = $state<string | null>(null);
   let customSlot = $state(0);
   const s = $derived(info?.settings);
   const customSlotCount = $derived(Math.max(1, info?.customSlots ?? 1));
@@ -50,25 +51,51 @@
 
   // ---- light bar & side strips (rgb_side) -----------------------------------
   let sideInfo = $state<SideLightingInfo | null>(null);
+  let sideError = $state<string | null>(null);
   const side = $derived(sideInfo?.settings);
   const sideIsStatic = $derived(side?.effect === sideInfo?.staticEffect);
   const sideAlwaysRainbow = $derived(!!(side && sideInfo?.alwaysRainbow?.includes(side.effect)));
 
+  async function loadLighting(signal?: AbortSignal) {
+    const drv = app.driver;
+    if (!drv?.has("rgb_effects")) { info = null; loadError = null; return; }
+    loadError = null;
+    try {
+      const l = await drv.getLighting(signal);
+      if (signal?.aborted) return;
+      info = l;
+      if (l.settings.effect === l.customEffect && l.settings.option != null) {
+        customSlot = Math.max(0, Math.min(Math.max(1, l.customSlots ?? 1) - 1, l.settings.option));
+      }
+    } catch (e) {
+      if (signal?.aborted || isAbortError(e)) return;
+      info = null;
+      loadError = (e as Error).message;
+    }
+  }
+
+  async function loadSideLighting(signal?: AbortSignal) {
+    const drv = app.driver;
+    if (!drv?.has("rgb_side")) { sideInfo = null; sideError = null; return; }
+    sideError = null;
+    try {
+      const l = await drv.getSideLighting(signal);
+      if (signal?.aborted) return;
+      sideInfo = l;
+    } catch (e) {
+      if (signal?.aborted || isAbortError(e)) return;
+      sideInfo = null;
+      sideError = (e as Error).message;
+    }
+  }
+
   $effect(() => {
     void app.revision; // reload after undo / profile switch
-    const drv = app.driver;
-    if (drv?.has("rgb_effects")) {
-      drv.getLighting().then((l) => {
-        info = l;
-        if (l.settings.effect === l.customEffect && l.settings.option != null) {
-          customSlot = Math.max(0, Math.min(Math.max(1, l.customSlots ?? 1) - 1, l.settings.option));
-        }
-      }).catch(() => (info = null));
-    } else {
-      info = null;
-    }
-    if (drv?.has("rgb_side")) drv.getSideLighting().then((l) => (sideInfo = l)).catch(() => (sideInfo = null));
-    else sideInfo = null;
+    void app.driver;
+    const ac = new AbortController();
+    void loadLighting(ac.signal);
+    void loadSideLighting(ac.signal);
+    return () => ac.abort();
   });
 
   async function set(change: Partial<LightingSettings>, label: string) {
@@ -644,6 +671,11 @@
                 {#each info.sleepOptions as m}<option value={m}>{m ? `${m} min idle` : "Never"}</option>{/each}
               </select></label>
           </div>
+        {:else if loadError}
+          <div class="row between wrap gap">
+            <p class="note warn-text">Couldn't read lighting: {loadError}</p>
+            <button type="button" class="btn small" onclick={() => loadLighting()}>Retry</button>
+          </div>
         {:else}
           <p class="muted">Reading lighting…</p>
         {/if}
@@ -731,6 +763,11 @@
           {:else}
             <p class="note">Neon automatically cycles through all colours.</p>
           {/if}
+        {:else if sideError}
+          <div class="row between wrap gap">
+            <p class="note warn-text">Couldn't read light bar: {sideError}</p>
+            <button type="button" class="btn small" onclick={() => loadSideLighting()}>Retry</button>
+          </div>
         {:else}
           <p class="muted">Reading light bar…</p>
         {/if}

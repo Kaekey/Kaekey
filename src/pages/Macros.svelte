@@ -16,6 +16,7 @@
     textToMacroEvents,
     validateSingleMacro,
   } from "../lib/epomaker-macro";
+  import { isAbortError } from "../lib/drivers/base";
   import { app } from "../lib/state.svelte";
   import { toast } from "../lib/toasts.svelte";
   import type { Keycode, KeyMap, MacroEvent, MacroInfo } from "../lib/types";
@@ -24,6 +25,7 @@
   const macroKeyFilter = (k: Keycode) => k.code > 0 && k.code <= 0xff;
 
   let info = $state<MacroInfo | null>(null);
+  let loadError = $state<string | null>(null);
   let baseKeymap = $state<KeyMap<number> | null>(null);
   let activeSlot = $state(0);
   let importInput = $state<HTMLInputElement | undefined>();
@@ -66,26 +68,49 @@
     dirty = false;
   }
 
-  async function refresh() {
-    if (!app.driver?.has("macros")) { info = null; baseKeymap = null; return; }
+  let activeLoad: AbortController | null = null;
+
+  async function refresh(signal?: AbortSignal) {
+    const drv = app.driver;
+    if (!drv?.has("macros")) { info = null; baseKeymap = null; loadError = null; return; }
+    let localAc: AbortController | null = null;
+    if (!signal) {
+      activeLoad?.abort();
+      localAc = new AbortController();
+      activeLoad = localAc;
+      signal = localAc.signal;
+    }
+    loadError = null;
     try {
-      const [m, km] = await Promise.all([
-        app.driver.getMacros(),
-        app.driver.has("remap") ? app.driver.getKeymap(0) : Promise.resolve(null),
-      ]);
+      const m = await drv.getMacros(signal);
+      if (signal.aborted) return;
+      const km = drv.has("remap") ? await drv.getKeymap(0, signal) : null;
+      if (signal.aborted) return;
       info = m;
       baseKeymap = km;
       if (activeSlot >= m.count) activeSlot = 0;
       loadDraft(activeSlot, m);
     } catch (e) {
+      if (signal.aborted || isAbortError(e)) return;
       info = null;
-      toast(`Couldn't read macros: ${(e as Error).message}`, "error");
+      loadError = (e as Error).message;
+      toast(`Couldn't read macros: ${loadError}`, "error");
+    } finally {
+      if (localAc && activeLoad === localAc) activeLoad = null;
     }
   }
 
   $effect(() => {
     void app.revision;
-    refresh();
+    void app.driver;
+    activeLoad?.abort();
+    const ac = new AbortController();
+    activeLoad = ac;
+    refresh(ac.signal);
+    return () => {
+      ac.abort();
+      if (activeLoad === ac) activeLoad = null;
+    };
   });
 
   function selectSlot(slotIdx: number) {
@@ -314,6 +339,11 @@
               </li>
             {/each}
           </ul>
+        {:else if loadError}
+          <div class="row between wrap gap">
+            <p class="note warn-text">Couldn't read macros: {loadError}</p>
+            <button type="button" class="btn small" onclick={() => refresh()}>Retry</button>
+          </div>
         {:else}
           <p class="muted">Reading onboard macros…</p>
         {/if}
@@ -455,6 +485,11 @@
               </button>
             </div>
           {/if}
+        {:else if loadError}
+          <div class="row between wrap gap">
+            <p class="note warn-text">Couldn't read macros: {loadError}</p>
+            <button type="button" class="btn small" onclick={() => refresh()}>Retry</button>
+          </div>
         {:else}
           <p class="muted">Reading…</p>
         {/if}

@@ -12,6 +12,7 @@
     MACRO_MODES,
     MAX_MACRO_SLOTS,
   } from "../lib/epomaker-macro";
+  import { isAbortError } from "../lib/drivers/base";
   import { app } from "../lib/state.svelte";
   import type { DeviceSettings, KeyMap } from "../lib/types";
   import { plural } from "../lib/util";
@@ -32,6 +33,7 @@
   );
 
   let baseMap = $state<KeyMap<number> | null>(null);
+  let mapError = $state<string | null>(null);
   const fnKeys = $derived(
     baseMap ? Object.entries(baseMap).filter(([, code]) => code === FN_KEY_CODE).map(([id]) => id) : [],
   );
@@ -46,17 +48,33 @@
     }
   });
 
-  $effect(() => {
-    void app.revision;
-    const layer = app.remap.layer;
-    if (!app.driver?.has("remap")) return;
-    app.driver.getKeymap(layer).then((m) => {
+  async function loadKeymap(layer: number, signal?: AbortSignal) {
+    const drv = app.driver;
+    if (!drv?.has("remap")) return;
+    mapError = null;
+    try {
+      const m = await drv.getKeymap(layer, signal);
+      if (signal?.aborted) return;
       if (app.remap.layer === layer) app.remap.map = m;
       if (layer === 0) baseMap = m;
-    }).catch(() => (app.remap.map = null));
-    if (layer !== 0 && isEpomaker) {
-      app.driver.getKeymap(0).then((m) => (baseMap = m)).catch(() => (baseMap = null));
+      if (layer !== 0 && isEpomaker) {
+        const bm = await drv.getKeymap(0, signal);
+        if (!signal?.aborted) baseMap = bm;
+      }
+    } catch (e) {
+      if (signal?.aborted || isAbortError(e)) return;
+      app.remap.map = null;
+      mapError = (e as Error).message;
     }
+  }
+
+  $effect(() => {
+    void app.revision;
+    void app.driver;
+    const layer = app.remap.layer;
+    const ac = new AbortController();
+    void loadKeymap(layer, ac.signal);
+    return () => ac.abort();
   });
 
   async function assign(ids: string[], code: (id: string) => number | null, label: string) {
@@ -111,9 +129,28 @@
 
   // ---- Win / Mac, Win-lock, Fn layer index
   let device = $state<DeviceSettings | null>(null);
+  let deviceError = $state<string | null>(null);
+
+  async function loadDevice(signal?: AbortSignal) {
+    const drv = app.driver;
+    if (!drv?.has("os_mode")) { device = null; deviceError = null; return; }
+    deviceError = null;
+    try {
+      const d = await drv.getDeviceSettings(signal);
+      if (!signal?.aborted) device = d;
+    } catch (e) {
+      if (signal?.aborted || isAbortError(e)) return;
+      device = null;
+      deviceError = (e as Error).message;
+    }
+  }
+
   $effect(() => {
     void app.revision;
-    if (app.driver?.has("os_mode")) app.driver.getDeviceSettings().then((d) => (device = d)).catch(() => (device = null));
+    void app.driver;
+    const ac = new AbortController();
+    void loadDevice(ac.signal);
+    return () => ac.abort();
   });
   async function setDevice(change: DeviceSettings, label: string) {
     const prev = Object.fromEntries(Object.keys(change).map((k) => [k, device?.[k as keyof DeviceSettings]])) as DeviceSettings;
@@ -139,7 +176,14 @@
         <p class="note">{app.remap.layer === 0 ? "What each key sends normally."
           : `What keys send while Fn${app.remap.layer} is held. “Fn / transparent” falls through to the base layer.`}</p>
         {#if !map}
-          <p class="muted">Reading keymap…</p>
+          {#if mapError}
+            <div class="row between wrap gap">
+              <p class="note warn-text">Couldn't read keymap: {mapError}</p>
+              <button type="button" class="btn small" onclick={() => loadKeymap(app.remap.layer)}>Retry</button>
+            </div>
+          {:else}
+            <p class="muted">Reading keymap…</p>
+          {/if}
         {:else if !selected.length}
           <p class="muted">Select one or more keys above.</p>
         {:else}
@@ -213,6 +257,11 @@
               <label class="row gap"><Toggle label="Lock Windows key" checked={!!device.winLock}
                 onchange={(on) => setDevice({ winLock: on }, on ? "Windows key locked" : "Windows key unlocked")} /><span>Lock the Windows key</span></label>
             {/if}
+          {:else if deviceError}
+            <div class="row between wrap gap">
+              <p class="note warn-text">Couldn't read OS mode: {deviceError}</p>
+              <button type="button" class="btn small" onclick={() => loadDevice()}>Retry</button>
+            </div>
           {:else}
             <p class="muted">Reading…</p>
           {/if}

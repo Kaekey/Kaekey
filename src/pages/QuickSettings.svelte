@@ -11,7 +11,13 @@
   let superResponse = $state<boolean | null>(null);
   $effect(() => {
     void app.revision;
-    if (app.driver?.has("low_latency")) app.driver.getLighting().then((l) => (superResponse = l.settings.superResponse)).catch(() => {});
+    const drv = app.driver;
+    if (!drv?.has("low_latency")) return;
+    const ac = new AbortController();
+    drv.getLighting(ac.signal).then((l) => {
+      if (!ac.signal.aborted) superResponse = l.settings.superResponse;
+    }).catch(() => {});
+    return () => ac.abort();
   });
   async function setLowLatency(on: boolean) {
     if (await app.apply(on ? "Low-latency mode on" : "Low-latency mode off", (d) => d.setLighting({ superResponse: on }),

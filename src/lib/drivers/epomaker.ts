@@ -132,45 +132,45 @@ export class EpomakerDriver extends Driver {
 
   // ---- per-key performance & live travel -----------------------------------
 
-  getKeySettings(): Promise<KeyMap<KeySettings>> { return magnetic.getKeySettings(this.ctx); }
+  getKeySettings(signal?: AbortSignal): Promise<KeyMap<KeySettings>> { return magnetic.getKeySettings(this.ctx, signal); }
   setActuation(keyIds: string[], mm: number) { return magnetic.setActuation(this.ctx, keyIds, mm); }
   setDeadzones(keyIds: string[], change: DeadzoneChange) { return magnetic.setDeadzones(this.ctx, keyIds, change); }
   setSwitchType(keyIds: string[], switchId: number) { return magnetic.setSwitchType(this.ctx, keyIds, switchId); }
   setRapidTrigger(keyIds: string[], change: RapidTriggerChange) { return magnetic.setRapidTrigger(this.ctx, keyIds, change); }
-  telemetry(): Promise<KeyMap<number>> { return magnetic.telemetry(this.ctx); }
+  telemetry(signal?: AbortSignal): Promise<KeyMap<number>> { return magnetic.telemetry(this.ctx, signal); }
 
   // ---- lighting (live, saved, side bar, per-key slots) ---------------------
 
   rgbLiveSet(colors: KeyMap<Rgb>) { return this.lighting.rgbLiveSet(colors); }
   rgbLiveRelease() { return this.lighting.rgbLiveRelease(); }
-  getLighting(): Promise<LightingInfo> { return this.lighting.getLighting(); }
+  getLighting(signal?: AbortSignal): Promise<LightingInfo> { return this.lighting.getLighting(signal); }
   setLighting(change: Partial<LightingSettings>) { return this.lighting.setLighting(change); }
-  getSideLighting(): Promise<SideLightingInfo> { return this.lighting.getSideLighting(); }
+  getSideLighting(signal?: AbortSignal): Promise<SideLightingInfo> { return this.lighting.getSideLighting(signal); }
   setSideLighting(change: Partial<SideLightingSettings>) { return this.lighting.setSideLighting(change); }
   getKeyColors(slot?: number): Promise<KeyMap<Rgb>> { return this.lighting.getKeyColors(slot); }
   setKeyColors(colors: KeyMap<Rgb>, slot?: number) { return this.lighting.setKeyColors(colors, slot); }
 
   // ---- profiles, keymaps & onboard macros ----------------------------------
 
-  getProfiles(): Promise<ProfileInfo> { return settings.getProfiles(this.ctx); }
+  getProfiles(signal?: AbortSignal): Promise<ProfileInfo> { return settings.getProfiles(this.ctx, signal); }
   setActiveProfile(index: number) { return settings.setActiveProfile(this.ctx, index); }
   async renameProfile(_index: number, _name: string) {
     throw new Error("Epomaker G84 HE does not store onboard profile names");
   }
-  getKeymap(layer: number): Promise<KeyMap<number>> { return settings.getKeymap(this.ctx, layer, this.layers); }
+  getKeymap(layer: number, signal?: AbortSignal): Promise<KeyMap<number>> { return settings.getKeymap(this.ctx, layer, this.layers, signal); }
   setKeymap(layer: number, changes: KeyMap<number>) { return settings.setKeymap(this.ctx, layer, this.layers, changes); }
-  getMacros(): Promise<MacroInfo> { return settings.getMacros(this.ctx); }
+  getMacros(signal?: AbortSignal): Promise<MacroInfo> { return settings.getMacros(this.ctx, signal); }
   setMacro(slot: number, events: MacroEvent[], repeat = 1) { return settings.setMacro(this.ctx, slot, events, repeat); }
   clearMacro(slot: number) { return settings.clearMacro(this.ctx, slot); }
 
   // ---- advanced keys -------------------------------------------------------
 
-  getAdvancedKeys(): Promise<AdvancedKey[]> { return magnetic.getAdvancedKeys(this.ctx); }
+  getAdvancedKeys(signal?: AbortSignal): Promise<AdvancedKey[]> { return magnetic.getAdvancedKeys(this.ctx, signal); }
   clearAdvancedKey(keyId: string) { return magnetic.clearAdvancedKey(this.ctx, keyId); }
   setAdvancedKey(item: AdvancedKey) { return magnetic.setAdvancedKey(this.ctx, item); }
 
   // ---- device settings -----------------------------------------------------
 
-  getDeviceSettings(): Promise<DeviceSettings> { return settings.getDeviceSettings(this.ctx); }
+  getDeviceSettings(signal?: AbortSignal): Promise<DeviceSettings> { return settings.getDeviceSettings(this.ctx, signal); }
   setDeviceSettings(change: DeviceSettings) { return settings.setDeviceSettings(this.ctx, change); }
 }

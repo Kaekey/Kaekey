@@ -83,7 +83,7 @@ export const DRIVERS: DriverEntry[] = [
       return connectServer(first, defs);
     },
     paired: async (defs) => {
-      const devices = await serverDevices(SERVER_API).catch(() => []); // server not running: nothing to list
+      const devices = await serverDevices(SERVER_API, { probe: true }).catch(() => []); // server not running: nothing to list
       return devices.filter((d) => defs.some((x) => x.id === d.keyboard)).map((d) => ({
         label: `${d.name} · ${d.target ?? "server"}`,
         def: defs.find((x) => x.id === d.keyboard)!,

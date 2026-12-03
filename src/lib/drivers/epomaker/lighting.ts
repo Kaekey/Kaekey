@@ -148,10 +148,10 @@ export class EpomakerLightingController {
     };
   }
 
-  async getLighting(): Promise<LightingInfo> {
+  async getLighting(signal?: AbortSignal): Promise<LightingInfo> {
     return this.ctx.serialize(async () => {
-      const current = this.savedLighting ?? this.ctx.core.decodeKeyLight(await this.ctx.queryRaw(this.ctx.core.getKeyLight()));
-      const slp = this.ctx.core.decodeSleepTime(await this.ctx.queryRaw(this.ctx.core.getSleepTime()));
+      const current = this.savedLighting ?? this.ctx.core.decodeKeyLight(await this.ctx.queryRaw(this.ctx.core.getKeyLight(), signal));
+      const slp = this.ctx.core.decodeSleepTime(await this.ctx.queryRaw(this.ctx.core.getSleepTime(), signal));
       const sleepMin = Math.round(slp.rf24SleepS / 60);
       const sleepOptions = EPOMAKER_SLEEP_OPTIONS.includes(sleepMin)
         ? [...EPOMAKER_SLEEP_OPTIONS]
@@ -167,7 +167,7 @@ export class EpomakerLightingController {
         sleepOptions,
         effectDirections: EPOMAKER_EFFECT_DIRECTIONS,
       };
-    });
+    }, signal);
   }
 
   async setLighting(change: Partial<LightingSettings>) {
@@ -284,9 +284,9 @@ export class EpomakerLightingController {
     };
   }
 
-  async getSideLighting(): Promise<SideLightingInfo> {
+  async getSideLighting(signal?: AbortSignal): Promise<SideLightingInfo> {
     return this.ctx.serialize(async () => {
-      const cur = this.ctx.core.decodeSideLight(await this.ctx.queryRaw(this.ctx.core.getSideLight()));
+      const cur = this.ctx.core.decodeSideLight(await this.ctx.queryRaw(this.ctx.core.getSideLight(), signal));
       return {
         settings: this.encodeSideLighting(cur),
         effects: EPOMAKER_SIDE_EFFECTS,
@@ -296,7 +296,7 @@ export class EpomakerLightingController {
         maxBrightness: 4,
         maxSpeed: 3,
       };
-    });
+    }, signal);
   }
 
   async setSideLighting(change: Partial<SideLightingSettings>) {

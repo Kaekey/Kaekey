@@ -117,11 +117,35 @@ export class EpomakerDongleTransport implements FeatureReportTransport {
     await this.inner.close();
   }
 
-  async sendFeature(report: Uint8Array): Promise<void> {
-    await this.waitFor((s) => s.canSend, "dongle send readiness");
-    await this.inner.sendFeature(PKT_SELECT_KB);
+  private async drainStaleReply(): Promise<void> {
+    await this.inner.sendFeature(PKT_RELEASE_REPLY);
     if (this.stepDelayMs > 0) await sleep(this.stepDelayMs);
-    await this.inner.sendFeature(report);
+    await this.inner.receiveFeature().catch(() => undefined);
+  }
+
+  async sendFeature(report: Uint8Array): Promise<void> {
+    let drained = 0;
+    for (let attempt = 0; attempt < this.maxPolls; attempt++) {
+      const s = await this.pollStatus();
+      if (!s.online) {
+        throw new Error("2.4 GHz keyboard is asleep or out of range — press a key to wake it and try again");
+      }
+      if (s.canSend) {
+        await this.inner.sendFeature(PKT_SELECT_KB);
+        if (this.stepDelayMs > 0) await sleep(this.stepDelayMs);
+        await this.inner.sendFeature(report);
+        return;
+      }
+      // If a previous command left an unread reply in the dongle buffer, drain it so canSend unblocks.
+      if (s.replyReady && drained < 2) {
+        drained += 1;
+        await this.drainStaleReply();
+        if (this.pollDelayMs > 0) await sleep(this.pollDelayMs);
+        continue;
+      }
+      if (this.pollDelayMs > 0) await sleep(this.pollDelayMs);
+    }
+    throw new Error("2.4 GHz dongle timed out waiting for dongle send readiness");
   }
 
   async receiveFeature(): Promise<Uint8Array> {

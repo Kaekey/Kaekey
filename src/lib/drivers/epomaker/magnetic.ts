@@ -24,16 +24,16 @@ import type { EpomakerContext } from "./context.ts";
 
 // ---- per-key performance ---------------------------------------------------
 
-export async function getKeySettings(ctx: EpomakerContext): Promise<KeyMap<KeySettings>> {
+export async function getKeySettings(ctx: EpomakerContext, signal?: AbortSignal): Promise<KeyMap<KeySettings>> {
   return ctx.serialize(async () => {
-    const act = await ctx.readMagneticBulkRaw(SUBOP.actuation);
-    const rel = await ctx.readMagneticBulkRaw(SUBOP.release);
-    const mode = await ctx.readMagneticBulkRaw(SUBOP.keyMode);
-    const rtp = await ctx.readMagneticBulkRaw(SUBOP.rtPress);
-    const rtr = await ctx.readMagneticBulkRaw(SUBOP.rtRelease);
-    const top = await ctx.readMagneticBulkRaw(SUBOP.topDeadzone);
-    const bot = await ctx.readMagneticBulkRaw(SUBOP.bottomDeadzone);
-    const sw = await ctx.readMagneticBulkRaw(SUBOP.switchType);
+    const act = await ctx.readMagneticBulkRaw(SUBOP.actuation, signal);
+    const rel = await ctx.readMagneticBulkRaw(SUBOP.release, signal);
+    const mode = await ctx.readMagneticBulkRaw(SUBOP.keyMode, signal);
+    const rtp = await ctx.readMagneticBulkRaw(SUBOP.rtPress, signal);
+    const rtr = await ctx.readMagneticBulkRaw(SUBOP.rtRelease, signal);
+    const top = await ctx.readMagneticBulkRaw(SUBOP.topDeadzone, signal);
+    const bot = await ctx.readMagneticBulkRaw(SUBOP.bottomDeadzone, signal);
+    const sw = await ctx.readMagneticBulkRaw(SUBOP.switchType, signal);
     const out: KeyMap<KeySettings> = {};
     for (const [id, s] of ctx.slot) {
       const actRaw = u16le(act, s * 2);
@@ -57,7 +57,7 @@ export async function getKeySettings(ctx: EpomakerContext): Promise<KeyMap<KeySe
       };
     }
     return out;
-  });
+  }, signal);
 }
 
 export async function setActuation(ctx: EpomakerContext, keyIds: string[], mm: number) {
@@ -164,31 +164,31 @@ export async function setRapidTrigger(ctx: EpomakerContext, keyIds: string[], { 
 
 // ---- live travel telemetry -------------------------------------------------
 
-export async function telemetry(ctx: EpomakerContext): Promise<KeyMap<number>> {
+export async function telemetry(ctx: EpomakerContext, signal?: AbortSignal): Promise<KeyMap<number>> {
   return ctx.serialize(async () => {
     const flat = new Uint8Array(4 * 64);
     for (let p = 0; p < 4; p++) {
-      const reply = await ctx.queryRaw(ctx.core.getMagneticBulk(SUBOP.liveTravel, p));
+      const reply = await ctx.queryRaw(ctx.core.getMagneticBulk(SUBOP.liveTravel, p), signal);
       flat.set(ctx.core.decodeLiveTravelPage(reply, p), p * 64);
     }
     const out: KeyMap<number> = {};
     for (const [id, s] of ctx.slot) out[id] = round2(u16le(flat, s * 2) / STROKE_SCALE);
     return out;
-  });
+  }, signal);
 }
 
 // ---- advanced keys ---------------------------------------------------------
 
-export async function getAdvancedKeys(ctx: EpomakerContext): Promise<AdvancedKey[]> {
+export async function getAdvancedKeys(ctx: EpomakerContext, signal?: AbortSignal): Promise<AdvancedKey[]> {
   return ctx.serialize(async () => {
-    const profile = ctx.core.decodeProfile(await ctx.queryRaw(ctx.core.getProfile()));
+    const profile = ctx.core.decodeProfile(await ctx.queryRaw(ctx.core.getProfile(), signal));
     const layers: Uint8Array[] = [];
-    for (let l = 0; l < 4; l++) layers.push(await ctx.readMatrixPagesRaw(profile, l));
-    const modeRaw = await ctx.readMagneticBulkRaw(SUBOP.keyMode);
-    const dksTravel = await ctx.readMagneticBulkRaw(SUBOP.dksStartTravel);
-    const dksStates = await ctx.readMagneticBulkRaw(SUBOP.dksBulkModes);
-    const mtTime = await ctx.readMagneticBulkRaw(SUBOP.mtHoldTime);
-    const socdRaw = await ctx.readMagneticBulkRaw(SUBOP.socdPartner);
+    for (let l = 0; l < 4; l++) layers.push(await ctx.readMatrixPagesRaw(profile, l, signal));
+    const modeRaw = await ctx.readMagneticBulkRaw(SUBOP.keyMode, signal);
+    const dksTravel = await ctx.readMagneticBulkRaw(SUBOP.dksStartTravel, signal);
+    const dksStates = await ctx.readMagneticBulkRaw(SUBOP.dksBulkModes, signal);
+    const mtTime = await ctx.readMagneticBulkRaw(SUBOP.mtHoldTime, signal);
+    const socdRaw = await ctx.readMagneticBulkRaw(SUBOP.socdPartner, signal);
 
     const layerHid = (l: number, s: number) => {
       const off = s * 4;
@@ -249,7 +249,7 @@ export async function getAdvancedKeys(ctx: EpomakerContext): Promise<AdvancedKey
       }
     }
     return out;
-  });
+  }, signal);
 }
 
 async function clearAdvancedKeyRaw(ctx: EpomakerContext, keyId: string) {

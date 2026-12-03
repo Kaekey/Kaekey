@@ -351,6 +351,8 @@ class AppState {
       if (sw.nativePresetId != null) delete nextLabels[id];
       else nextLabels[id] = sw.id;
     }
+    // Capture the pre-change hardware settings before apply() overwrites them.
+    const restore = this.restoreKeys(keyIds);
     const label = sw.nativePresetId != null
       ? `${sw.name} on ${plural(keyIds.length, "key")}`
       : `${sw.name} → Preset #${match.presetId} on ${plural(keyIds.length, "key")}`;
@@ -360,7 +362,7 @@ class AppState {
       {
         keys: keyIds,
         undo: async (d) => {
-          await this.restoreKeys(keyIds)(d);
+          await restore(d);
           this.saveSwitchLabels(prevLabels);
         },
       },
@@ -369,13 +371,27 @@ class AppState {
     return ok;
   }
 
-  async loadSettings() {
+  async loadSettings({ keepOnError = false } = {}) {
     if (!this.driver) return;
+    const drv = this.driver;
     try {
-      this.settings = await this.driver.getKeySettings();
-    } catch (e) {
-      if (!(e instanceof FeatureNotImplemented)) toast(`Couldn't read settings: ${(e as Error).message}`, "error");
-      this.settings = null;
+      this.settings = await drv.getKeySettings();
+    } catch (firstErr) {
+      if (firstErr instanceof FeatureNotImplemented) { this.settings = null; return; }
+      // Retry once after a brief pause in case the keyboard was still finishing a flash commit.
+      if (this.driver === drv) {
+        await new Promise((r) => setTimeout(r, 150));
+        if (this.driver === drv) {
+          try {
+            this.settings = await drv.getKeySettings();
+            return;
+          } catch (retryErr) {
+            firstErr = retryErr;
+          }
+        }
+      }
+      toast(`Couldn't read settings: ${(firstErr as Error).message}`, "error");
+      if (!keepOnError) this.settings = null;
     }
   }
 
@@ -428,7 +444,7 @@ class AppState {
     const inverse = undo ?? (keys ? this.restoreKeys(keys) : undefined);
     try {
       await fn(this.driver);
-      if (reload) await this.loadSettings();
+      if (reload) await this.loadSettings({ keepOnError: true });
       this.refreshInfo();
       if (inverse) {
         this.past = [...this.past.slice(-HISTORY_LIMIT + 1), { label: label ?? "change", undo: inverse, redo: fn }];

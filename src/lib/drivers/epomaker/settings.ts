@@ -22,11 +22,11 @@ import type { EpomakerContext } from "./context.ts";
 
 // ---- profiles --------------------------------------------------------------
 
-export async function getProfiles(ctx: EpomakerContext): Promise<ProfileInfo> {
+export async function getProfiles(ctx: EpomakerContext, signal?: AbortSignal): Promise<ProfileInfo> {
   return ctx.serialize(async () => {
-    const active = ctx.core.decodeProfile(await ctx.queryRaw(ctx.core.getProfile()));
+    const active = ctx.core.decodeProfile(await ctx.queryRaw(ctx.core.getProfile(), signal));
     return { active, names: Array.from({ length: PROFILES }, () => "") };
-  });
+  }, signal);
 }
 
 export async function setActiveProfile(ctx: EpomakerContext, index: number) {
@@ -39,17 +39,17 @@ export async function setActiveProfile(ctx: EpomakerContext, index: number) {
 
 // ---- remapping (Base 0x0A/0x8A + Fn 0x10/0x90) -----------------------------
 
-export async function getKeymap(ctx: EpomakerContext, layer: number, maxLayers: number): Promise<KeyMap<number>> {
+export async function getKeymap(ctx: EpomakerContext, layer: number, maxLayers: number, signal?: AbortSignal): Promise<KeyMap<number>> {
   if (!(layer >= 0 && layer < maxLayers)) throw new Error(`layer must be 0-${maxLayers - 1}`);
   return ctx.serialize(async () => {
     let flat: Uint8Array;
     if (layer === 0) {
-      const profile = ctx.core.decodeProfile(await ctx.queryRaw(ctx.core.getProfile()));
-      flat = await ctx.readMatrixPagesRaw(profile, 0);
+      const profile = ctx.core.decodeProfile(await ctx.queryRaw(ctx.core.getProfile(), signal));
+      flat = await ctx.readMatrixPagesRaw(profile, 0, signal);
     } else {
-      const opts = ctx.core.decodeKbOptions(await ctx.queryRaw(ctx.core.getKbOptions()));
+      const opts = ctx.core.decodeKbOptions(await ctx.queryRaw(ctx.core.getKbOptions(), signal));
       const sysCode = opts.osMode === OS_MODE.mac ? OS_MODE.mac : OS_MODE.win;
-      flat = await ctx.readFnPagesRaw(sysCode, layer - 1);
+      flat = await ctx.readFnPagesRaw(sysCode, layer - 1, signal);
     }
     const out: KeyMap<number> = {};
     for (const [id, s] of ctx.slot) {
@@ -57,7 +57,7 @@ export async function getKeymap(ctx: EpomakerContext, layer: number, maxLayers: 
       out[id] = decodeEpomakerSlotBytes(flat[off], flat[off + 1], flat[off + 2], flat[off + 3]);
     }
     return out;
-  });
+  }, signal);
 }
 
 export async function setKeymap(ctx: EpomakerContext, layer: number, maxLayers: number, changes: KeyMap<number>) {
@@ -90,19 +90,19 @@ export async function setKeymap(ctx: EpomakerContext, layer: number, maxLayers: 
 
 // ---- onboard macros (0x0B / 0x8B paired-256) -------------------------------
 
-export async function getMacros(ctx: EpomakerContext): Promise<MacroInfo> {
+export async function getMacros(ctx: EpomakerContext, signal?: AbortSignal): Promise<MacroInfo> {
   return ctx.serialize(async () => {
     const slots: MacroSlot[] = [];
     for (let s = 0; s < MAX_MACRO_SLOTS; s++) {
       const raw = new Uint8Array(MACRO_TOTAL_BYTES);
       for (let p = 0; p < 4; p++) {
-        const reply = await ctx.queryRaw(ctx.core.getMacroPaired256(s, p));
+        const reply = await ctx.queryRaw(ctx.core.getMacroPaired256(s, p), signal);
         raw.set(reply.subarray(0, 64), p * 64);
       }
       slots.push(decodeEpomakerMacro(s, raw));
     }
     return { count: MAX_MACRO_SLOTS, maxBytes: MACRO_TOTAL_BYTES, slots };
-  });
+  }, signal);
 }
 
 export async function setMacro(ctx: EpomakerContext, slot: number, events: MacroEvent[], repeat = 1) {
@@ -128,14 +128,14 @@ export async function clearMacro(ctx: EpomakerContext, slot: number) {
 
 // ---- device settings -------------------------------------------------------
 
-export async function getDeviceSettings(ctx: EpomakerContext): Promise<DeviceSettings> {
+export async function getDeviceSettings(ctx: EpomakerContext, signal?: AbortSignal): Promise<DeviceSettings> {
   return ctx.serialize(async () => {
-    const opts = ctx.core.decodeKbOptions(await ctx.queryRaw(ctx.core.getKbOptions()));
-    const rate = ctx.core.decodePollingRate(await ctx.queryRaw(ctx.core.getPollingRate()));
-    const debounce = ctx.core.decodeDebounce(await ctx.queryRaw(ctx.core.getDebounce()));
-    const slp = ctx.core.decodeSleepTime(await ctx.queryRaw(ctx.core.getSleepTime()));
-    const autoOs = ctx.core.decodeAutoOs(await ctx.queryRaw(ctx.core.getAutoOs()));
-    const sw = await ctx.readMagneticBulkRaw(SUBOP.switchType);
+    const opts = ctx.core.decodeKbOptions(await ctx.queryRaw(ctx.core.getKbOptions(), signal));
+    const rate = ctx.core.decodePollingRate(await ctx.queryRaw(ctx.core.getPollingRate(), signal));
+    const debounce = ctx.core.decodeDebounce(await ctx.queryRaw(ctx.core.getDebounce(), signal));
+    const slp = ctx.core.decodeSleepTime(await ctx.queryRaw(ctx.core.getSleepTime(), signal));
+    const autoOs = ctx.core.decodeAutoOs(await ctx.queryRaw(ctx.core.getAutoOs(), signal));
+    const sw = await ctx.readMagneticBulkRaw(SUBOP.switchType, signal);
     const firstSlot = ctx.slot.values().next().value ?? 0;
     const switchType = clamp(sw[firstSlot] ?? 0, 0, 5);
     return {
@@ -156,7 +156,7 @@ export async function getDeviceSettings(ctx: EpomakerContext): Promise<DeviceSet
         rf24DeepSleepMin: Math.round(slp.rf24DeepSleepS / 60),
       },
     };
-  });
+  }, signal);
 }
 
 export async function setDeviceSettings(ctx: EpomakerContext, change: DeviceSettings) {
