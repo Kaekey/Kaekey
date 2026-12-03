@@ -59,6 +59,18 @@
   <div class="grid two">
     <FeatureGate feature="actuation">
       <Card title="Set actuation point" desc="Lower values register earlier (lighter touch); higher values need a deeper press.">
+        {#snippet actions()}
+          <div class="row gap">
+            <button class="btn small ghost" disabled={selected.length === 0}
+              title="Copy actuation, rapid trigger, deadzones, and switch type from the first selected key"
+              onclick={() => app.copySelectedKey()}>Copy key</button>
+            <button class="btn small" disabled={selected.length === 0 || !app.copiedKey}
+              title={app.copiedKey ? `Paste ${app.copiedKey.sourceLabel} settings to selected keys` : "Copy a key first"}
+              onclick={() => app.pasteToSelectedKeys()}>
+              {app.copiedKey ? `Paste (${app.copiedKey.sourceLabel})` : "Paste"}
+            </button>
+          </div>
+        {/snippet}
         <ActuationControl />
       </Card>
     </FeatureGate>
@@ -124,6 +136,21 @@
         </div>
       </Card>
     </FeatureGate>
+  {:else if app.driver?.has("actuation")}
+    <Card title="Travel & actuation diagram" desc="Visual overview of the selected key's actuation point, rapid trigger delta, and live press depth.">
+      <TravelDiagram
+        label={firstId ? app.keyName(firstId) : "Select a key"}
+        {max}
+        actuation={sel?.actuation ?? 2.0}
+        release={releasePt}
+        topDeadzone={0}
+        bottomDeadzone={0}
+        rt={!!sel?.rt}
+        rtPress={sel?.rtPress ?? 0.2}
+        rtRelease={sel?.rtRelease ?? 0.2}
+        travel={firstTravel}
+      />
+    </Card>
   {/if}
 
   {#if switchTypes.length > 0}

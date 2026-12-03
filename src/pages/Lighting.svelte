@@ -411,13 +411,34 @@
     };
   });
 
+  let rgbImportInput = $state<HTMLInputElement | undefined>();
+  let copyTargetSlot = $state(1);
+  $effect(() => {
+    if (customSlotCount > 1 && (copyTargetSlot === customSlot || copyTargetSlot >= customSlotCount)) {
+      copyTargetSlot = (customSlot + 1) % customSlotCount;
+    }
+  });
+
   // ---- live colours (paint keys) -------------------------------------------
   async function push(colors: KeyMap<Rgb>, label: string) {
     if (liveMode !== "none") await stopLive(false);
+    const prev = $state.snapshot(app.liveColors);
+    const next = { ...prev, ...colors };
     await app.apply(label, async (d) => {
-      await d.rgbLiveSet(colors);
-      Object.assign(app.liveColors, colors);
-    }, { reload: false });
+      await d.rgbLiveSet(next);
+      app.liveColors = next;
+    }, {
+      reload: false,
+      undo: async (d) => {
+        if (Object.keys(prev).length) {
+          await d.rgbLiveSet(prev);
+          app.liveColors = prev;
+        } else {
+          await d.rgbLiveRelease();
+          app.liveColors = {};
+        }
+      },
+    });
   }
   const paint = (ids: string[]) => Object.fromEntries(ids.map((id) => [id, hexToRgb(app.ui.color)]));
 
@@ -457,6 +478,76 @@
     if (ok) {
       app.liveColors = {};
       app.revision++;
+    }
+  }
+
+  async function duplicateCustomSlot() {
+    if (!app.driver?.has("rgb_effects") || customSlotCount <= 1) return;
+    const src = customSlot;
+    const dst = copyTargetSlot === src ? (src + 1) % customSlotCount : copyTargetSlot;
+    let prevDst: KeyMap<Rgb> | null = null;
+    let srcColors: KeyMap<Rgb> | null = null;
+    await app.apply(`Copied Slot ${src + 1} → Slot ${dst + 1}`, async (d) => {
+      srcColors ??= Object.keys(app.liveColors).length ? $state.snapshot(app.liveColors) : await d.getKeyColors(src);
+      prevDst ??= await d.getKeyColors(dst);
+      await d.setKeyColors(srcColors, dst);
+    }, {
+      reload: false,
+      undo: async (d) => { if (prevDst) await d.setKeyColors(prevDst, dst); },
+    });
+  }
+
+  async function exportRgbSlot() {
+    if (!app.driver) return;
+    try {
+      const colors = Object.keys(app.liveColors).length
+        ? $state.snapshot(app.liveColors)
+        : (app.driver.has("rgb_effects") ? await app.driver.getKeyColors(customSlot) : {});
+      const payload = {
+        format: "viber-rgb",
+        version: 1,
+        keyboardId: app.def?.id,
+        slot: customSlot,
+        exportedAt: new Date().toISOString(),
+        colors,
+      };
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `viber-rgb-slot-${customSlot + 1}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      toast(`Exported per-key RGB (Slot ${customSlot + 1})`, "ok", 1800);
+    } catch (e) {
+      toast(`Export failed: ${(e as Error).message}`, "error");
+    }
+  }
+
+  async function onRgbFileSelected(e: Event) {
+    const input = e.currentTarget as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = "";
+    if (!file) return;
+    try {
+      const raw = JSON.parse(await file.text()) as { format?: string; colors?: Record<string, unknown> };
+      if (!raw || raw.format !== "viber-rgb" || !raw.colors || typeof raw.colors !== "object") {
+        throw new Error('Expected a "viber-rgb" JSON file');
+      }
+      const validIds = new Set(allKeys.map((k) => k.id));
+      const imported: KeyMap<Rgb> = {};
+      for (const [id, col] of Object.entries(raw.colors)) {
+        if (!validIds.has(id) || !Array.isArray(col) || col.length < 3) continue;
+        imported[id] = [
+          Math.max(0, Math.min(255, Math.round(Number(col[0]) || 0))),
+          Math.max(0, Math.min(255, Math.round(Number(col[1]) || 0))),
+          Math.max(0, Math.min(255, Math.round(Number(col[2]) || 0))),
+        ];
+      }
+      if (!Object.keys(imported).length) throw new Error("No matching key colours found for this keyboard");
+      await push(imported, `Loaded ${plural(Object.keys(imported).length, "key colour")} from file`);
+    } catch (err) {
+      toast(`Import failed: ${(err as Error).message}`, "error");
     }
   }
 
@@ -734,6 +825,24 @@
               {customSlotCount > 1 ? `Load Slot ${customSlot + 1}` : "Load saved colours"}
             </button>
           </div>
+          {#if customSlotCount > 1}
+            <div class="row gap wrap small">
+              <span class="muted">Copy Slot {customSlot + 1} to</span>
+              <select class="input" aria-label="Destination RGB slot" bind:value={copyTargetSlot}>
+                {#each { length: customSlotCount } as _, idx}
+                  {#if idx !== customSlot}
+                    <option value={idx}>Slot {idx + 1}</option>
+                  {/if}
+                {/each}
+              </select>
+              <button class="btn small ghost" onclick={duplicateCustomSlot}>Copy slot</button>
+            </div>
+          {/if}
+          <div class="row gap wrap">
+            <button class="btn small ghost" onclick={exportRgbSlot}>Export RGB JSON</button>
+            <button class="btn small ghost" onclick={() => rgbImportInput?.click()}>Import RGB JSON…</button>
+            <input bind:this={rgbImportInput} type="file" accept="application/json,.json" hidden onchange={onRgbFileSelected} />
+          </div>
           <p class="note">Saving switches the effect to “{info.effects[info.customEffect]}”, which shows the saved per-key colours.</p>
         {/if}
       </Card>
@@ -744,6 +853,7 @@
         desc="Mirror colours from your screen or a window directly onto your keyboard keys in real time.">
         {#snippet actions()}
           <div class="row gap">
+            <span class="badge exp">Experimental</span>
             {#if screenRunning}<span class="badge ok">Live</span>{/if}
             <button class="btn small" class:primary={!screenRunning}
               onclick={() => (screenRunning ? stopLive(true) : startScreenSync())}>
@@ -768,6 +878,7 @@
         desc="React to music or voice in real time using your microphone or a shared browser tab / system audio.">
         {#snippet actions()}
           <div class="row gap wrap">
+            <span class="badge exp">Experimental</span>
             {#if audioRunning}
               <span class="badge ok">Live</span>
               <button class="btn small" onclick={() => stopLive(true)}>Stop</button>

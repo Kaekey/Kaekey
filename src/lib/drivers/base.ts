@@ -34,7 +34,6 @@ export const FEATURES = {
   remap:         { label: "Key remapping", todo: false },
   macros:        { label: "Onboard macros", todo: false },
   advanced_keys: { label: "Advanced keys", todo: false },
-  gamepad:       { label: "Gamepad mode", todo: false },
   polling_rate:  { label: "Polling rate", todo: false },
   os_mode:       { label: "Win / Mac mode", todo: false },
   continuous_rt: { label: "Continuous rapid trigger", todo: false },

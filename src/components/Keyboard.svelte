@@ -59,7 +59,8 @@
         {@const o = overlay?.(k.id) ?? {}}
         {@const selected = app.selection.has(k.id)}
         <button type="button" class="key" data-id={k.id} class:selected class:lit={!!o.bg} class:has-dot={o.dot}
-          title={k.title} aria-pressed={selectable ? selected : undefined}
+          class:has-sw={o.sw}
+          title={o.tooltip ? `${k.title} — ${o.tooltip}` : k.title} aria-pressed={selectable ? selected : undefined}
           style:--x={k.x} style:--y={k.y} style:--w={k.w} style:--h={k.h} style:--fill={o.fill ?? 0}
           style:--key-bg={o.bg ? `rgb(${o.bg.join(",")})` : null} style:--key-ink={o.bg ? inkFor(o.bg) : null}
           onpointerdown={(e) => down(e, k.id)} onpointerenter={() => enter(k.id)} onkeydown={(e) => keydown(e, k.id)}>
@@ -67,6 +68,8 @@
           <span class="key-label">{k.label}</span>
           <span class="sub">{o.sub ?? ""}</span>
           <span class="dot"></span>
+          {#if o.adv}<span class="key-adv">{o.adv}</span>{/if}
+          {#if o.sw}<span class="key-sw"></span>{/if}
         </button>
       {/each}
     </div>

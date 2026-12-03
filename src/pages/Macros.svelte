@@ -37,6 +37,7 @@
 
   // Live recorder state
   let recording = $state(false);
+  let recordFixedDelay = $state(false);
   let lastRecordTs = 0;
 
   // Bind-to-key controls
@@ -103,21 +104,15 @@
     lastRecordTs = 0;
   }
 
-  function onWindowKey(e: KeyboardEvent, down: boolean) {
-    if (!recording) return;
-    if (down && e.repeat) return;
-    const hid = DOM_CODE_TO_HID[e.code];
-    if (!hid) return;
-    e.preventDefault();
-    e.stopPropagation();
-
+  function pushRecordedEvent(code: number, down: boolean) {
+    const fixed = Math.max(0, Math.min(65535, Math.round(bulkDelayMs) || 20));
     const now = performance.now();
-    if (lastRecordTs > 0 && events.length > 0) {
+    if (!recordFixedDelay && lastRecordTs > 0 && events.length > 0) {
       const delta = Math.max(1, Math.min(65535, Math.round(now - lastRecordTs)));
       events[events.length - 1] = { ...events[events.length - 1], delayMs: delta };
     }
     lastRecordTs = now;
-    const next: MacroEvent[] = [...events, { code: hid, down, delayMs: 20 }];
+    const next: MacroEvent[] = [...events, { code, down, delayMs: recordFixedDelay ? fixed : 20 }];
     if (measureEpomakerMacroBytes(next) > (info?.maxBytes ?? MACRO_TOTAL_BYTES)) {
       stopRecording();
       toast("Macro reached the 256-byte onboard limit", "info");
@@ -125,6 +120,26 @@
     }
     events = next;
     dirty = true;
+  }
+
+  function onWindowKey(e: KeyboardEvent, down: boolean) {
+    if (!recording) return;
+    if (down && e.repeat) return;
+    const hid = DOM_CODE_TO_HID[e.code];
+    if (!hid) return;
+    e.preventDefault();
+    e.stopPropagation();
+    pushRecordedEvent(hid, down);
+  }
+
+  const MOUSE_BUTTON_TO_MACRO: Record<number, number> = { 0: 0xf0, 2: 0xf1, 1: 0xf2, 3: 0xf3, 4: 0xf4 };
+  function onRecordMouse(e: MouseEvent, down: boolean) {
+    if (!recording) return;
+    const code = MOUSE_BUTTON_TO_MACRO[e.button];
+    if (code == null) return;
+    e.preventDefault();
+    e.stopPropagation();
+    pushRecordedEvent(code, down);
   }
 
   function addTap(code = 0x04) {
@@ -327,7 +342,22 @@
           </div>
 
           {#if recording}
-            <p class="note macro-rec">Recording live keystrokes… Type on your keyboard, then click <strong>Stop recording</strong>.</p>
+            <div class="macro-rec stack">
+              <p class="note">Recording live keystrokes… Type on your keyboard, then click <strong>Stop recording</strong>.</p>
+              <div class="row between wrap gap">
+                <label class="row gap small">
+                  <input type="checkbox" bind:checked={recordFixedDelay} />
+                  <span>Use fixed delay ({bulkDelayMs} ms) instead of real timing</span>
+                </label>
+                <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+                <div class="macro-mouse-pad" role="region" aria-label="Click here to record mouse buttons"
+                  onmousedown={(e) => onRecordMouse(e, true)}
+                  onmouseup={(e) => onRecordMouse(e, false)}
+                  oncontextmenu={(e) => e.preventDefault()}>
+                  Click here to capture mouse buttons
+                </div>
+              </div>
+            </div>
           {/if}
 
           <div class="row gap wrap">

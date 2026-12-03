@@ -8,7 +8,6 @@ import { app } from "../lib/state.svelte";
 import { fmt } from "../lib/util";
 import Actuation from "./Actuation.svelte";
 import AdvancedKeys from "./AdvancedKeys.svelte";
-import Gamepad from "./Gamepad.svelte";
 import Help from "./Help.svelte";
 import KeyTester from "./KeyTester.svelte";
 import Lighting from "./Lighting.svelte";
@@ -39,40 +38,67 @@ const ADV_SHORT: Record<string, string> = {
   mod_tap: "MT", toggle: "TGL", release: "REL", dks: "DKS", multi_point: "MPT", socd: "SOCD", depth_duel: "DUEL", combo_burst: "CMB", macro: "MAC",
 };
 
+function keyMeta(id: string) {
+  const s = app.settings?.[id];
+  const a = app.advanced.find((x) => x.key === id || ("other" in x && x.other === id));
+  const adv = a ? (ADV_SHORT[a.type] ?? "ADV") : undefined;
+  const sw = !!(s?.switchType && app.driver?.switchTypes.length);
+  const parts: string[] = [];
+  if (s) {
+    parts.push(`Actuation ${fmt(s.actuation)} mm`);
+    if (s.rt) parts.push(`RT ${fmt(s.rtPress)}/${fmt(s.rtRelease)} mm`);
+    if (s.switchType && app.driver?.switchTypes.length) {
+      const swName = app.driver.switchTypes.find((x) => x.id === s.switchType)?.name;
+      if (swName) parts.push(swName);
+    }
+  }
+  if (adv) parts.push(`Advanced: ${adv}`);
+  return { s, adv, sw, tooltip: parts.length ? parts.join(" · ") : undefined };
+}
+
 export const PAGES: PageDef[] = [
   { id: "quick", title: "Quick settings", icon: "bolt", group: "Profile", keyboard: "select", component: QuickSettings,
-    overlay: (id) => { const s = app.settings?.[id]; return s ? { sub: fmt(s.actuation), dot: s.rt } : {}; } },
+    overlay: (id) => {
+      const { s, adv, sw, tooltip } = keyMeta(id);
+      return s ? { sub: fmt(s.actuation), dot: s.rt, adv, sw, tooltip } : { adv, tooltip };
+    } },
   { id: "profiles", title: "Profiles", icon: "profiles", group: "Profile", keyboard: "hidden", component: Profiles },
   { id: "actuation", title: "Actuation point", icon: "actuation", group: "Configure", keyboard: "select", live: true,
     component: Actuation,
     overlay: (id) => {
-      const s = app.settings?.[id];
-      return s ? { sub: fmt(s.actuation), fill: (app.telemetry[id] ?? 0) / travel() } : {};
+      const { s, adv, sw, tooltip } = keyMeta(id);
+      return s
+        ? { sub: fmt(s.actuation), fill: (app.telemetry[id] ?? 0) / travel(), dot: s.rt, adv, sw, tooltip }
+        : { adv, tooltip };
     } },
   { id: "rapid", title: "Rapid trigger", icon: "rapid", group: "Configure", keyboard: "select", component: RapidTrigger,
     overlay: (id) => {
-      const s = app.settings?.[id];
-      if (!s) return {};
+      const { s, adv, sw, tooltip } = keyMeta(id);
+      if (!s) return { adv, tooltip };
       const sub = !s.rt ? "" : s.rtPress === s.rtRelease ? fmt(s.rtPress) : `${fmt(s.rtPress)}/${fmt(s.rtRelease)}`;
-      return { sub, dot: s.rt };
+      return { sub, dot: s.rt, adv, sw, tooltip };
     } },
   { id: "lighting", title: "Lighting", icon: "light", group: "Configure", keyboard: "select", component: Lighting,
     overlay: (id) => { const c = app.liveColors[id]; return c ? { bg: c } : {}; } },
   { id: "remap", title: "Remap", icon: "remap", group: "Configure", keyboard: "select", component: Remap,
     overlay: (id) => {
+      const { adv, tooltip } = keyMeta(id);
       const code = app.remap.map?.[id];
-      if (code == null || code === app.defaultKeycode(id, app.remap.layer)) return {};
-      return { sub: shortName(app.keycodeName(code)), dot: true };
+      if (code == null || code === app.defaultKeycode(id, app.remap.layer)) return { adv, tooltip };
+      return { sub: shortName(app.keycodeName(code)), dot: true, adv, tooltip };
     } },
   { id: "advanced", title: "Advanced keys", icon: "advanced", group: "Configure", keyboard: "select", component: AdvancedKeys,
     overlay: (id) => {
-      const a = app.advanced.find((x) => x.key === id || ("other" in x && x.other === id));
-      return a ? { sub: ADV_SHORT[a.type] ?? "ADV", dot: true } : {};
+      const { s, adv, sw, tooltip } = keyMeta(id);
+      return adv ? { sub: adv, dot: true, sw, tooltip } : (s ? { dot: s.rt, sw, tooltip } : {});
     } },
   { id: "macros", title: "Macros", icon: "macros", group: "Configure", keyboard: "select", component: Macros },
   { id: "tester", title: "Key tester", icon: "tester", group: "Configure", keyboard: "view", live: true, component: KeyTester,
-    overlay: (id) => { const v = app.telemetry[id] ?? 0; return { fill: v / travel(), sub: v > 0.005 ? fmt(v) : "" }; } },
-  { id: "gamepad", title: "Gamepad", icon: "gamepad", group: "Configure", keyboard: "view", component: Gamepad },
+    overlay: (id) => {
+      const { s, adv, sw, tooltip } = keyMeta(id);
+      const v = app.telemetry[id] ?? 0;
+      return { fill: v / travel(), sub: v > 0.005 ? fmt(v) : "", dot: s?.rt, adv, sw, tooltip };
+    } },
   { id: "settings", title: "Settings", icon: "settings", keyboard: "hidden", component: Settings },
   { id: "help", title: "Help", icon: "help", keyboard: "hidden", component: Help },
 ];

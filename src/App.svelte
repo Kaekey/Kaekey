@@ -46,6 +46,20 @@
     return () => { stopped = true; clearTimeout(timer); };
   });
 
+  const batteryRaw = $derived(app.deviceInfo.Battery ?? null);
+  const batteryPct = $derived.by(() => {
+    if (!batteryRaw) return null;
+    const m = batteryRaw.match(/(\d+)/);
+    return m ? Number(m[1]) : null;
+  });
+  const batteryCharging = $derived(!!batteryRaw && /charg/i.test(batteryRaw));
+  const connectionInfo = $derived(app.deviceInfo.Connection ?? null);
+  const connectionBadge = $derived(connectionInfo ? (/dongle|2\.4/i.test(connectionInfo) ? "2.4G" : "USB") : null);
+  const batteryTone = $derived(
+    batteryPct == null ? "" : (batteryPct <= 15 ? "low" : (batteryPct <= 35 ? "mid" : "good")),
+  );
+  const lastUndoLabel = $derived(app.past.at(-1)?.label ?? null);
+
   function shortcuts(e: KeyboardEvent) {
     if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
     const t = e.target as HTMLElement;
@@ -109,8 +123,23 @@
         <span class="profile muted"><span class="profile-dot" aria-hidden="true"></span>{app.connected ? "Single profile" : "—"}</span>
       {/if}
       <div class="topbar-actions">
-        <button class="icon-btn" aria-label="Undo" disabled={!app.past.length} onclick={() => app.undo()}
-          title={app.past.length ? `Undo: ${app.past.at(-1)!.label} (Ctrl+Z)` : "Nothing to undo"}><Icon name="undo" /></button>
+        {#if app.connected && (batteryPct != null || connectionBadge)}
+          <a class="status-pill {batteryTone}" href="#/settings"
+            title={[connectionInfo, batteryRaw ? `Battery ${batteryRaw}` : null].filter(Boolean).join(" · ")}>
+            {#if batteryPct != null}
+              <Icon name="battery" />
+              <span>{batteryPct}%{batteryCharging ? " ⚡" : ""}</span>
+            {/if}
+            {#if connectionBadge}
+              <span class="status-conn">{connectionBadge}</span>
+            {/if}
+          </a>
+        {/if}
+        <button class="btn small ghost undo-btn" aria-label="Undo" disabled={!app.past.length} onclick={() => app.undo()}
+          title={lastUndoLabel ? `Undo: ${lastUndoLabel} (Ctrl+Z)` : "Nothing to undo"}>
+          <Icon name="undo" />
+          {#if app.past.length}<span>Undo ({app.past.length})</span>{/if}
+        </button>
         <button class="icon-btn" aria-label="Redo" disabled={!app.future.length} onclick={() => app.redo()}
           title={app.future.length ? `Redo: ${app.future.at(-1)!.label} (Ctrl+Shift+Z)` : "Nothing to redo"}><Icon name="redo" /></button>
         {#if app.connected}<button class="btn ghost" onclick={() => app.disconnect()}>Disconnect</button>{/if}

@@ -6,6 +6,7 @@ import type { Connection, DriverEntry, PairedDevice } from "./drivers/registry";
 import { formatEpomakerKeycode } from "./epomaker-macro";
 import { toast } from "./toasts.svelte";
 import type { AdvancedKey, Keycode, KeyboardDefinition, KeyMap, KeySettings, ProfileInfo, Rgb } from "./types";
+import { plural } from "./util";
 
 /** One undoable change. Both directions run against the current driver. */
 interface HistoryEntry {
@@ -59,6 +60,8 @@ class AppState {
   /** Remap page: shown layer and its keymap (also drawn on the keyboard). */
   remap = $state<{ layer: number; map: KeyMap<number> | null }>({ layer: 0, map: null });
   advanced = $state.raw<AdvancedKey[]>([]);
+  copiedKey = $state<{ sourceLabel: string; settings: KeySettings } | null>(null);
+  deviceInfo = $state<Record<string, string>>({});
   past = $state.raw<HistoryEntry[]>([]);
   future = $state.raw<HistoryEntry[]>([]);
   /** Bumped whenever keyboard state may have changed (undo, profile switch...); pages reload on it. */
@@ -72,6 +75,10 @@ class AppState {
   get firstSelected(): KeySettings | null {
     const [id] = this.selection;
     return id ? this.settings?.[id] ?? null : null;
+  }
+
+  refreshInfo() {
+    this.deviceInfo = this.driver ? { ...this.driver.info() } : {};
   }
 
   async loadDefinitions() {
@@ -131,8 +138,10 @@ class AppState {
       this.stopWatching = c.watchLost?.(() => this.lost(entry, c.def)) ?? null;
       this.past = [];
       this.future = [];
+      this.refreshInfo();
       await this.loadSettings();
-      await Promise.all([this.loadProfiles(), this.loadKeycodes()]);
+      await Promise.all([this.loadProfiles(), this.loadKeycodes(), this.loadAdvanced()]);
+      this.refreshInfo();
       store.set("device", `${entry.id}:${c.def.id}`);
       if (!quiet) toast(`Connected: ${c.def.name} (${entry.label})`, "ok");
     } catch (e) {
@@ -229,7 +238,8 @@ class AppState {
       this.past = [];
       this.future = [];
       await this.loadSettings();
-      await this.loadProfiles();
+      await Promise.all([this.loadProfiles(), this.loadAdvanced()]);
+      this.refreshInfo();
       this.revision++;
       toast(`Switched to ${this.profileName(index)}`, "ok", 1600);
     } catch (e) {
@@ -258,6 +268,7 @@ class AppState {
     this.profiles = null;
     this.remap.map = null;
     this.advanced = [];
+    this.deviceInfo = {};
     this.past = [];
     this.future = [];
     this.selection.clear();
@@ -275,6 +286,49 @@ class AppState {
     }
   }
 
+  async loadAdvanced() {
+    if (!this.driver?.has("advanced_keys")) { this.advanced = []; return; }
+    try {
+      this.advanced = await this.driver.getAdvancedKeys();
+    } catch {
+      this.advanced = [];
+    }
+  }
+
+  copySelectedKey() {
+    const [id] = this.selection;
+    if (!id) return;
+    const s = this.settings?.[id];
+    if (!s) return;
+    const label = this.keyName(id);
+    this.copiedKey = { sourceLabel: label, settings: { ...s } };
+    toast(`Copied settings from ${label}`, "ok", 1600);
+  }
+
+  async pasteToSelectedKeys() {
+    if (!this.copiedKey || !this.driver) return;
+    const keys = [...this.selection];
+    if (!keys.length) return;
+    const s = { ...this.copiedKey.settings };
+    const src = this.copiedKey.sourceLabel;
+    await this.apply(
+      `Pasted ${src} settings to ${plural(keys.length, "key")}`,
+      async (d) => {
+        if (d.has("actuation")) await d.setActuation(keys, s.actuation);
+        if (d.has("deadzones") && (s.topDeadzone != null || s.bottomDeadzone != null || s.release != null)) {
+          await d.setDeadzones(keys, { top: s.topDeadzone, bottom: s.bottomDeadzone, release: s.release });
+        }
+        if (d.switchTypes.length > 0 && s.switchType != null) {
+          await d.setSwitchType(keys, s.switchType);
+        }
+        if (d.has("rapid_trigger")) {
+          await d.setRapidTrigger(keys, s.rt ? { enabled: true, press: s.rtPress, release: s.rtRelease } : { enabled: false });
+        }
+      },
+      { keys },
+    );
+  }
+
   /** Run a driver change, then refresh settings. Shows a toast either way. Returns success. */
   async apply(label: string | null, fn: (driver: Driver) => Promise<unknown>, { reload = true, undo, keys }: ApplyOptions = {}) {
     if (!this.driver) return false;
@@ -282,6 +336,7 @@ class AppState {
     try {
       await fn(this.driver);
       if (reload) await this.loadSettings();
+      this.refreshInfo();
       if (inverse) {
         this.past = [...this.past.slice(-HISTORY_LIMIT + 1), { label: label ?? "change", undo: inverse, redo: fn }];
         this.future = [];
@@ -331,7 +386,8 @@ class AppState {
       await entry[dir](this.driver);
       if (dir === "undo") { this.past = this.past.slice(0, -1); this.future = [...this.future, entry]; }
       else { this.future = this.future.slice(0, -1); this.past = [...this.past, entry]; }
-      await this.loadSettings();
+      await Promise.all([this.loadSettings(), this.loadAdvanced()]);
+      this.refreshInfo();
       this.revision++;
       toast(`${dir === "undo" ? "Undid" : "Redid"}: ${entry.label}`, "ok", 1600);
     } catch (e) {

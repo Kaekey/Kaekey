@@ -119,7 +119,16 @@ export class EpomakerDriver extends Driver {
     }
   }
 
-  info() { return this.facts; }
+  info() {
+    const t = this.ctx.transport as { status?: { battery: number | null; charging: boolean; online: boolean } };
+    if (!t.status) return this.facts;
+    const out = { ...this.facts };
+    if (t.status.battery != null) {
+      out.Battery = t.status.charging ? `${t.status.battery}% (charging)` : `${t.status.battery}%`;
+    }
+    if (!t.status.online) out.Connection = `${this.ctx.connectionLabel ?? "2.4 GHz dongle"} (sleeping)`;
+    return out;
+  }
 
   // ---- per-key performance & live travel -----------------------------------
 
