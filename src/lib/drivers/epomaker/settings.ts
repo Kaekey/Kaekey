@@ -1,6 +1,6 @@
 // Epomaker RY5088 profiles, Base/Fn keymaps, onboard macros (0x0B/0x8B), and device settings.
 
-import { OS_MODE, POLLING_HZ, PROFILES, SUBOP } from "../../core/epomaker-core.ts";
+import { MAG_MODE, OS_MODE, POLLING_HZ, PROFILES, SUBOP } from "../../core/epomaker-core.ts";
 import {
   decodeEpomakerMacro,
   decodeEpomakerSlotBytes,
@@ -17,7 +17,7 @@ import type {
   MacroSlot,
   ProfileInfo,
 } from "../../types.ts";
-import { clamp, sleep } from "./constants.ts";
+import { clamp, requireFinite, sleep } from "./constants.ts";
 import type { EpomakerContext } from "./context.ts";
 
 // ---- profiles --------------------------------------------------------------
@@ -30,7 +30,8 @@ export async function getProfiles(ctx: EpomakerContext, signal?: AbortSignal): P
 }
 
 export async function setActiveProfile(ctx: EpomakerContext, index: number) {
-  if (!(index >= 0 && index < PROFILES)) throw new Error(`profile must be 0-${PROFILES - 1}`);
+  requireFinite(index, "profile");
+  if (!Number.isInteger(index) || index < 0 || index >= PROFILES) throw new Error(`profile must be 0-${PROFILES - 1}`);
   await ctx.serialize(async () => {
     await ctx.sendRaw(ctx.core.setProfile(index));
     await sleep(ctx.vendorSleepMs > 0 ? Math.max(200, ctx.vendorSleepMs) : 0);
@@ -40,7 +41,7 @@ export async function setActiveProfile(ctx: EpomakerContext, index: number) {
 // ---- remapping (Base 0x0A/0x8A + Fn 0x10/0x90) -----------------------------
 
 export async function getKeymap(ctx: EpomakerContext, layer: number, maxLayers: number, signal?: AbortSignal): Promise<KeyMap<number>> {
-  if (!(layer >= 0 && layer < maxLayers)) throw new Error(`layer must be 0-${maxLayers - 1}`);
+  if (!Number.isInteger(layer) || layer < 0 || layer >= maxLayers) throw new Error(`layer must be 0-${maxLayers - 1}`);
   return ctx.serialize(async () => {
     let flat: Uint8Array;
     if (layer === 0) {
@@ -61,27 +62,47 @@ export async function getKeymap(ctx: EpomakerContext, layer: number, maxLayers: 
 }
 
 export async function setKeymap(ctx: EpomakerContext, layer: number, maxLayers: number, changes: KeyMap<number>) {
-  if (!(layer >= 0 && layer < maxLayers)) throw new Error(`layer must be 0-${maxLayers - 1}`);
+  if (!Number.isInteger(layer) || layer < 0 || layer >= maxLayers) throw new Error(`layer must be 0-${maxLayers - 1}`);
   const entries = Object.entries(changes);
   if (!entries.length) return;
+  // Validate all key IDs & codes up front so an invalid entry never causes a partial HID write.
+  const resolved = entries.map(([id, code]) => {
+    requireFinite(code, `keycode for ${id}`);
+    return [ctx.slotOf(id), Math.trunc(code)] as const;
+  });
+
   await ctx.serialize(async () => {
     if (layer === 0) {
       const profile = ctx.core.decodeProfile(await ctx.queryRaw(ctx.core.getProfile()));
-      for (let i = 0; i < entries.length; i++) {
-        const [id, code] = entries[i];
-        const s = ctx.slotOf(id);
-        ctx.markComboBurst(profile, s, false);
-        const isLast = i === entries.length - 1;
+      const modeRaw = await ctx.readMagneticBulkRaw(SUBOP.keyMode);
+      const staleAdvSlots: { slot: number; rt: boolean }[] = [];
+      for (let i = 0; i < resolved.length; i++) {
+        const [s, code] = resolved[i];
+        const isLast = i === resolved.length - 1;
         const [b0, b1, b2, b3] = encodeEpomakerSlotBytes(code);
         await ctx.sendRaw(ctx.core.setKeyMatrix(profile, s, 0, isLast, b0, b1, b2, b3, 0));
+        ctx.markComboBurst(profile, s, false);
+        const curMode = modeRaw[s] ?? 0;
+        const adv = ctx.core.modeAdv(curMode);
+        if (adv === MAG_MODE.mt || adv === MAG_MODE.tglHold || adv === MAG_MODE.tglTap || adv === MAG_MODE.dks) {
+          staleAdvSlots.push({ slot: s, rt: ctx.core.modeRt(curMode) });
+        }
       }
       await sleep(ctx.vendorSleepMs);
+      // Clear stale MT/TGL/DKS keyMode on remapped keys so firmware doesn't misinterpret the new layer-0 bytes.
+      if (staleAdvSlots.length) {
+        for (let i = 0; i < staleAdvSlots.length; i++) {
+          const { slot: s, rt } = staleAdvSlots[i];
+          await ctx.sendRaw(ctx.core.setMagneticU8(SUBOP.keyMode, s, ctx.core.withRt(MAG_MODE.normal, rt), i === staleAdvSlots.length - 1));
+        }
+        await sleep(ctx.flashCommitMs);
+      }
     } else {
       const opts = ctx.core.decodeKbOptions(await ctx.queryRaw(ctx.core.getKbOptions()));
       const sysCode = opts.osMode === OS_MODE.mac ? OS_MODE.mac : OS_MODE.win;
-      for (const [id, code] of entries) {
+      for (const [s, code] of resolved) {
         const [b0, b1, b2, b3] = encodeEpomakerSlotBytes(code);
-        await ctx.sendRaw(ctx.core.setFnKeyRaw(sysCode, layer - 1, ctx.slotOf(id), b0, b1, b2, b3));
+        await ctx.sendRaw(ctx.core.setFnKeyRaw(sysCode, layer - 1, s, b0, b1, b2, b3));
       }
       await sleep(ctx.vendorSleepMs);
     }
@@ -106,7 +127,7 @@ export async function getMacros(ctx: EpomakerContext, signal?: AbortSignal): Pro
 }
 
 export async function setMacro(ctx: EpomakerContext, slot: number, events: MacroEvent[], repeat = 1) {
-  if (!(slot >= 0 && slot < MAX_MACRO_SLOTS)) throw new Error(`macro slot must be 0-${MAX_MACRO_SLOTS - 1}`);
+  if (!Number.isInteger(slot) || slot < 0 || slot >= MAX_MACRO_SLOTS) throw new Error(`macro slot must be 0-${MAX_MACRO_SLOTS - 1}`);
   const { raw } = encodeEpomakerMacro(events, repeat);
   await ctx.serialize(async () => {
     for (const pkt of ctx.core.setMacroPackets(slot, raw)) {
@@ -117,7 +138,7 @@ export async function setMacro(ctx: EpomakerContext, slot: number, events: Macro
 }
 
 export async function clearMacro(ctx: EpomakerContext, slot: number) {
-  if (!(slot >= 0 && slot < MAX_MACRO_SLOTS)) throw new Error(`macro slot must be 0-${MAX_MACRO_SLOTS - 1}`);
+  if (!Number.isInteger(slot) || slot < 0 || slot >= MAX_MACRO_SLOTS) throw new Error(`macro slot must be 0-${MAX_MACRO_SLOTS - 1}`);
   await ctx.serialize(async () => {
     for (const pkt of ctx.core.setMacroPackets(slot, new Uint8Array(MACRO_TOTAL_BYTES))) {
       await ctx.sendRaw(pkt);
@@ -160,6 +181,25 @@ export async function getDeviceSettings(ctx: EpomakerContext, signal?: AbortSign
 }
 
 export async function setDeviceSettings(ctx: EpomakerContext, change: DeviceSettings) {
+  // Validate all fields up front before writing anything to flash.
+  if (change.fnIndex != null) requireFinite(change.fnIndex, "fnIndex");
+  if (change.rtStability != null) requireFinite(change.rtStability, "rtStability");
+  if (change.debounce != null) requireFinite(change.debounce, "debounce");
+  if (change.switchType != null) requireFinite(change.switchType, "switchType");
+  if (change.sleepTimers != null) {
+    const t = change.sleepTimers;
+    if (t.btSleepMin != null) requireFinite(t.btSleepMin, "btSleepMin");
+    if (t.rf24SleepMin != null) requireFinite(t.rf24SleepMin, "rf24SleepMin");
+    if (t.btDeepSleepMin != null) requireFinite(t.btDeepSleepMin, "btDeepSleepMin");
+    if (t.rf24DeepSleepMin != null) requireFinite(t.rf24DeepSleepMin, "rf24DeepSleepMin");
+  }
+  let pollingCode: number | null = null;
+  if (change.pollingRate != null) {
+    requireFinite(change.pollingRate, "pollingRate");
+    pollingCode = POLLING_HZ.indexOf(change.pollingRate as (typeof POLLING_HZ)[number]);
+    if (pollingCode < 0) throw new Error(`polling rate must be one of ${POLLING_HZ.join(", ")} Hz`);
+  }
+
   let reconnects = false;
   await ctx.serialize(async () => {
     if (change.osMode != null || change.fnIndex != null || change.antiGhosting != null || change.rtStability != null || change.wasdSwap != null) {
@@ -204,10 +244,8 @@ export async function setDeviceSettings(ctx: EpomakerContext, change: DeviceSett
       }
       await sleep(ctx.flashCommitMs);
     }
-    if (change.pollingRate != null) {
-      const code = POLLING_HZ.indexOf(change.pollingRate as (typeof POLLING_HZ)[number]);
-      if (code < 0) throw new Error(`polling rate must be one of ${POLLING_HZ.join(", ")} Hz`);
-      await ctx.sendRaw(ctx.core.setPollingRate(code));
+    if (pollingCode != null) {
+      await ctx.sendRaw(ctx.core.setPollingRate(pollingCode));
       await sleep(ctx.vendorSleepMs);
       reconnects = true;
     }

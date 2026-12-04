@@ -143,16 +143,25 @@ export function textToMacroEvents(text: string, delayMs = 20): MacroEvent[] {
  */
 export function encodeEpomakerMacro(events: MacroEvent[], repeat = 1): { raw: Uint8Array; bytesUsed: number } {
   const raw = new Uint8Array(MACRO_TOTAL_BYTES);
-  const valid = events.filter((e) => (e.code & 0xff) !== 0);
-  if (!valid.length) return { raw, bytesUsed: 0 };
+  if (!Number.isFinite(repeat)) throw new Error("Macro repeat count must be a finite number");
+  for (let i = 0; i < events.length; i++) {
+    const c = events[i].code;
+    if (!Number.isInteger(c) || c < 1 || c > 0xff) {
+      throw new Error(`Macro event ${i + 1}: only 8-bit HID keycodes and mouse buttons (1..255) are supported in onboard macros`);
+    }
+    if (!Number.isFinite(events[i].delayMs)) {
+      throw new Error(`Macro event ${i + 1}: delay must be a finite number`);
+    }
+  }
+  if (!events.length) return { raw, bytesUsed: 0 };
 
   const rep = Math.max(0, Math.min(0xffff, Math.round(repeat)));
   raw[0] = rep & 0xff;
   raw[1] = (rep >> 8) & 0xff;
 
   let pos = 2;
-  for (const ev of valid) {
-    const hid = ev.code & 0xff;
+  for (const ev of events) {
+    const hid = ev.code;
     const delay = Math.max(0, Math.min(0xffff, Math.round(ev.delayMs)));
     const flag = ev.down ? 0x80 : 0x00;
     const isShort = delay >= 1 && delay <= 127;
@@ -176,11 +185,11 @@ export function encodeEpomakerMacro(events: MacroEvent[], repeat = 1): { raw: Ui
 
 /** Measure how many bytes `events` will occupy in an onboard slot (including 2B header + 2B terminator). */
 export function measureEpomakerMacroBytes(events: MacroEvent[]): number {
-  const valid = events.filter((e) => (e.code & 0xff) !== 0);
+  const valid = events.filter((e) => Number.isInteger(e.code) && e.code >= 1 && e.code <= 0xff);
   if (!valid.length) return 0;
   let bytes = 4; // 2B repeat header + 2B zero terminator
   for (const ev of valid) {
-    const delay = Math.max(0, Math.min(0xffff, Math.round(ev.delayMs)));
+    const delay = Number.isFinite(ev.delayMs) ? Math.max(0, Math.min(0xffff, Math.round(ev.delayMs))) : 0;
     bytes += delay >= 1 && delay <= 127 ? 2 : 4;
   }
   return bytes;
@@ -293,16 +302,21 @@ export function validateSingleMacro(raw: unknown): { repeat: number; events: Mac
     if (!item || typeof item !== "object" || typeof item.code !== "number" || typeof item.down !== "boolean") {
       throw new Error(`Invalid macro event at index ${i}`);
     }
-    const code = Math.round(item.code) & 0xff;
-    if (code === 0) throw new Error(`Invalid zero keycode at event ${i}`);
-    const delayMs = typeof item.delayMs === "number" ? Math.max(0, Math.min(0xffff, Math.round(item.delayMs))) : 20;
-    events.push({ code, down: item.down, delayMs });
+    if (!Number.isInteger(item.code) || item.code < 1 || item.code > 0xff) {
+      throw new Error(`Invalid keycode ${item.code} at event ${i} (expected 1..255)`);
+    }
+    const delayMs = typeof item.delayMs === "number" && Number.isFinite(item.delayMs)
+      ? Math.max(0, Math.min(0xffff, Math.round(item.delayMs)))
+      : 20;
+    events.push({ code: item.code, down: item.down, delayMs });
   }
   const bytes = measureEpomakerMacroBytes(events);
   if (bytes > MACRO_TOTAL_BYTES) {
     throw new Error(`Imported macro is ${bytes} bytes (exceeds ${MACRO_TOTAL_BYTES}-byte onboard limit)`);
   }
-  const repeat = typeof obj.repeat === "number" ? Math.max(1, Math.min(0xffff, Math.round(obj.repeat))) : 1;
+  const repeat = typeof obj.repeat === "number" && Number.isFinite(obj.repeat)
+    ? Math.max(1, Math.min(0xffff, Math.round(obj.repeat)))
+    : 1;
   const name = typeof obj.name === "string" && obj.name.trim() ? obj.name.trim() : undefined;
   return { repeat, events, name };
 }

@@ -103,6 +103,7 @@ export class LocalServerDriver extends Driver {
   static readonly label = "Local server";
   capabilities: ReadonlySet<Feature> = new Set<Feature>();
   layers = 0;
+  override profileLayers: number | null = null;
   keycodeSet: string | null = null;
   override canRenameProfiles = true;
   override advancedKeyTypes: ReadonlySet<AdvancedKeyType> | null = null;
@@ -119,6 +120,7 @@ export class LocalServerDriver extends Driver {
     this.base = base;
     if (definition.driver === "epomaker") {
       this.canRenameProfiles = false;
+      this.profileLayers = 1;
       this.advancedKeyTypes = EPOMAKER_ADVANCED_KEY_TYPES;
       this.advancedKeyCode = (code) => code > 0 && code <= 0xff; // same limit as the WebHID driver
       this.switchTypes = EPOMAKER_SWITCH_TYPES;

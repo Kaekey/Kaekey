@@ -506,12 +506,14 @@ export function dec_rf_version(): i32 {
 }
 
 export function dec_battery(): i32 {
+  if (rx(0) != CMD_GET_BATTERY) return ERR_REPLY;
   const pct = rx(1);
   return pct <= 100 ? pct : ERR_REPLY;
 }
 
 /** OUT: [0] supported (0/1), [1] precisionCode (0/1/2), [2] supportsGamepad (0/1). */
 export function dec_feature_list(): i32 {
+  if (rx(0) != CMD_GET_FEATURE_LIST) return ERR_REPLY;
   if (rx(1) != 0xaa) {
     out(0, 0); out(1, 0); out(2, 0);
     return 3;
@@ -524,6 +526,7 @@ export function dec_feature_list(): i32 {
 
 /** OUT: [0] mode, [1] brightness, [2] speed, [3] r, [4] g, [5] b, [6] dazzle, [7] option. */
 export function dec_key_light(): i32 {
+  if (rx(0) != CMD_GET_LEDPARAM && rx(0) != CMD_SET_LEDPARAM) return ERR_REPLY;
   const mode = rx(1);
   if (mode > 25) return ERR_REPLY;
   const speed = MAX_KEY_SPEED - rx(2);
@@ -552,6 +555,7 @@ export function dec_key_light(): i32 {
 
 /** OUT: [0] mode, [1] brightness, [2] speed, [3] r, [4] g, [5] b, [6] dazzle, [7] option. */
 export function dec_side_light(): i32 {
+  if (rx(0) != CMD_GET_SLEDPARAM && rx(0) != CMD_SET_SLEDPARAM) return ERR_REPLY;
   const mode = rx(1);
   if (mode > 5) return ERR_REPLY;
   const speed = rx(2);
@@ -574,21 +578,25 @@ export function dec_side_light(): i32 {
 }
 
 export function dec_polling_rate(): i32 {
+  if (rx(0) != CMD_GET_REPORT_RATE) return ERR_REPLY;
   const code = rx(2);
   return code <= 6 ? code : ERR_REPLY;
 }
 
 export function dec_profile(): i32 {
+  if (rx(0) != CMD_GET_PROFILE) return ERR_REPLY;
   const p = rx(1);
   return p <= 3 ? p : ERR_REPLY;
 }
 
 export function dec_debounce(): i32 {
+  if (rx(0) != CMD_GET_DEBOUNCE) return ERR_REPLY;
   return rx(1);
 }
 
 /** OUT: [0] osMode, [1] fnIndex, [2] antiGhosting, [3] rtStability, [4] wasdSwap. */
 export function dec_kb_options(): i32 {
+  if (rx(0) != CMD_GET_KB_OPTION) return ERR_REPLY;
   const os = rx(1);
   out(0, os <= 3 ? os : 0);
   out(1, rx(2));
@@ -600,6 +608,7 @@ export function dec_kb_options(): i32 {
 
 /** OUT: [0..7] = 4 x u16le seconds (btSleep, rf24Sleep, btDeep, rf24Deep). */
 export function dec_sleep_time(): i32 {
+  if (rx(0) != CMD_GET_SLEEP_TIME) return ERR_REPLY;
   for (let i = 0; i < 8; i++) out(i, rx(8 + i));
   return 8;
 }

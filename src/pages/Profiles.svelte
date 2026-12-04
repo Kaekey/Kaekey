@@ -44,6 +44,7 @@
     try {
       const result = await cloneProfile(app.driver, src, dst, (s) => (cloneStatus = s));
       warnings = result.warnings;
+      app.liveColors = {};
       app.past = [];
       app.future = [];
       await Promise.all([app.loadSettings(), app.loadProfiles(), app.loadAdvanced()]);

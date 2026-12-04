@@ -143,6 +143,8 @@ export abstract class Driver {
   // ---- remapping ------------------------------------------------------------
   /** Keymap layers (0 = base). */
   readonly layers: number = 0;
+  /** Number of keymap layers stored per onboard profile (null = all `layers` are per-profile). */
+  readonly profileLayers: number | null = null;
   /** Name of the action-keycode catalogue: public/keycodes/<name>.json. */
   readonly keycodeSet: string | null = null;
   /** Which action keycodes advanced keys accept (null = every code in the catalogue). */

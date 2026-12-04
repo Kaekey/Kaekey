@@ -8,7 +8,7 @@
 // also used by saved 0x0C USERPIC per-key RGB) and an optional `sync` index or index list
 // (0..125 row-major 6x21 LED grid index used by live 0x0F SYNC_COLOR frames).
 
-import type { EpomakerCore } from "../core/epomaker-core.ts";
+import { PROFILES, type EpomakerCore } from "../core/epomaker-core.ts";
 import type { FeatureReportTransport } from "../transport/types.ts";
 import type {
   AdvancedKey,
@@ -27,7 +27,7 @@ import type {
   SideLightingSettings,
 } from "../types.ts";
 import { Driver, type Feature, type RapidTriggerChange } from "./base.ts";
-import { EPOMAKER_ADVANCED_KEY_TYPES, EPOMAKER_SWITCH_TYPES } from "./epomaker/constants.ts";
+import { EPOMAKER_ADVANCED_KEY_TYPES, EPOMAKER_SWITCH_TYPES, requireFinite } from "./epomaker/constants.ts";
 import { EpomakerContext, type EpomakerTiming } from "./epomaker/context.ts";
 import { EpomakerLightingController } from "./epomaker/lighting.ts";
 import * as magnetic from "./epomaker/magnetic.ts";
@@ -50,6 +50,8 @@ export class EpomakerDriver extends Driver {
   static readonly label = "Epomaker";
   readonly capabilities: ReadonlySet<Feature>;
   readonly layers = 4;
+  /** Only layer 0 (base) is stored per profile; Fn1..Fn3 are global per-OS layers. */
+  override readonly profileLayers = 1;
   readonly keycodeSet = "epomaker";
   readonly canRenameProfiles = false;
   readonly advancedKeyTypes = EPOMAKER_ADVANCED_KEY_TYPES;
@@ -180,7 +182,15 @@ export class EpomakerDriver extends Driver {
   // ---- profiles, keymaps & onboard macros ----------------------------------
 
   getProfiles(signal?: AbortSignal): Promise<ProfileInfo> { return settings.getProfiles(this.ctx, signal); }
-  setActiveProfile(index: number) { return settings.setActiveProfile(this.ctx, index); }
+  async setActiveProfile(index: number) {
+    requireFinite(index, "profile");
+    if (!Number.isInteger(index) || index < 0 || index >= PROFILES) {
+      throw new Error(`profile must be 0-${PROFILES - 1}`);
+    }
+    // Restore the outgoing profile's lighting before switching so savedLighting never leaks across profiles.
+    if (this.lighting.hasLiveTakeover) await this.lighting.rgbLiveRelease();
+    await settings.setActiveProfile(this.ctx, index);
+  }
   async renameProfile(_index: number, _name: string) {
     throw new Error("Epomaker G84 HE does not store onboard profile names");
   }

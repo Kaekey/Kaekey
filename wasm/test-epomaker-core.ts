@@ -252,6 +252,24 @@ let threw = false;
 try { core.setProfile(4); } catch { threw = true; }
 eq("setProfile rejects >3", threw, true);
 
+// Decoder opcode-mismatch rejection (stale/delayed wireless replies must not be misdecoded)
+const stalePkt = mk([0x8f, 1, 2, 3, 4, 5, 6, 7, 10, 0, 20, 0, 30, 0, 40, 0]);
+eq("decodeBattery rejects wrong rx(0)", core.decodeBattery(stalePkt), null);
+eq("decodePollingRate rejects wrong rx(0)", core.decodePollingRate(stalePkt), null);
+for (const [name, fn] of [
+  ["decodeFeatureList", () => core.decodeFeatureList(stalePkt)],
+  ["decodeKeyLight", () => core.decodeKeyLight(stalePkt)],
+  ["decodeSideLight", () => core.decodeSideLight(stalePkt)],
+  ["decodeProfile", () => core.decodeProfile(stalePkt)],
+  ["decodeDebounce", () => core.decodeDebounce(stalePkt)],
+  ["decodeKbOptions", () => core.decodeKbOptions(stalePkt)],
+  ["decodeSleepTime", () => core.decodeSleepTime(stalePkt)],
+] as const) {
+  let rejected = false;
+  try { fn(); } catch { rejected = true; }
+  eq(`${name} rejects wrong rx(0)`, rejected, true);
+}
+
 console.log(`epomaker core: ${wasmPath}`);
 console.log(`${pass} passed, ${fails.length} failed`);
 for (const f of fails) console.log(`  FAIL ${f}`);

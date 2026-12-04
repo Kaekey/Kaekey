@@ -86,7 +86,10 @@
     const ok = await app.apply(label, (d) => d.setKeymap(layer, changes), { reload: false, undo: (d) => d.setKeymap(layer, prev) });
     if (ok && app.remap.layer === layer) {
       app.remap.map = { ...app.remap.map, ...changes };
-      if (layer === 0) baseMap = app.remap.map;
+      if (layer === 0) {
+        baseMap = app.remap.map;
+        void app.loadAdvanced();
+      }
     }
   }
 
@@ -106,6 +109,7 @@
     if (ok) {
       baseMap = { ...baseMap, ...changes };
       if (app.remap.layer === 0 && app.remap.map) app.remap.map = { ...app.remap.map, ...changes };
+      void app.loadAdvanced();
     }
   }
 

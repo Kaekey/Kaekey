@@ -253,6 +253,7 @@ class AppState {
     if (!this.driver || this.profiles?.active === index) return;
     try {
       await this.driver.setActiveProfile(index);
+      this.liveColors = {};
       this.past = [];
       this.future = [];
       await this.loadSettings();

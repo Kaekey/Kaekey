@@ -15,6 +15,7 @@ import {
   MIN_DKS_MM,
   MIN_RT_MM,
   clamp,
+  requireFinite,
   round2,
   sleep,
   u16le,
@@ -61,6 +62,7 @@ export async function getKeySettings(ctx: EpomakerContext, signal?: AbortSignal)
 
 export async function setActuation(ctx: EpomakerContext, keyIds: string[], mm: number) {
   if (!keyIds.length) return;
+  requireFinite(mm, "actuation");
   const slots = keyIds.map((id) => ctx.slotOf(id));
   const raw = Math.round(clamp(mm, MIN_ACTUATION_MM, MAX_ACTUATION_MM) * STROKE_SCALE);
   await ctx.serialize(async () => {
@@ -84,12 +86,15 @@ export async function setDeadzones(ctx: EpomakerContext, keyIds: string[], { top
   if (!keyIds.length) return;
   const ops: { subOp: number; u16: boolean; raw: number }[] = [];
   if (top != null) {
+    requireFinite(top, "top deadzone");
     ops.push({ subOp: SUBOP.topDeadzone, u16: false, raw: Math.round(clamp(top, MIN_DEADZONE_MM, MAX_DEADZONE_MM) * STROKE_SCALE) });
   }
   if (bottom != null) {
+    requireFinite(bottom, "bottom deadzone");
     ops.push({ subOp: SUBOP.bottomDeadzone, u16: true, raw: Math.round(clamp(bottom, MIN_DEADZONE_MM, MAX_DEADZONE_MM) * STROKE_SCALE) });
   }
   if (release != null) {
+    requireFinite(release, "release point");
     ops.push({ subOp: SUBOP.release, u16: true, raw: Math.round(clamp(release, MIN_ACTUATION_MM, MAX_ACTUATION_MM) * STROKE_SCALE) });
   }
   if (!ops.length) return;
@@ -113,6 +118,7 @@ export async function setDeadzones(ctx: EpomakerContext, keyIds: string[], { top
 
 export async function setSwitchType(ctx: EpomakerContext, keyIds: string[], switchId: number) {
   if (!keyIds.length) return;
+  requireFinite(switchId, "switch type");
   const val = clamp(Math.round(switchId), 0, EPOMAKER_SWITCH_TYPES.length - 1);
   const slots = keyIds.map((id) => ctx.slotOf(id));
   await ctx.serialize(async () => {
@@ -125,6 +131,8 @@ export async function setSwitchType(ctx: EpomakerContext, keyIds: string[], swit
 
 export async function setRapidTrigger(ctx: EpomakerContext, keyIds: string[], { enabled, press, release }: RapidTriggerChange) {
   if (!keyIds.length) return;
+  if (press != null) requireFinite(press, "rapid trigger press");
+  if (release != null) requireFinite(release, "rapid trigger release");
   const slots = keyIds.map((id) => ctx.slotOf(id));
   await ctx.serialize(async () => {
     // Preserve each key's existing actuation, release travel, RT distances (when omitted)
@@ -261,7 +269,7 @@ export async function getAdvancedKeys(ctx: EpomakerContext, signal?: AbortSignal
 async function clearAdvancedKeyRaw(ctx: EpomakerContext, keyId: string) {
   const s = ctx.slotOf(keyId);
   const profile = ctx.core.decodeProfile(await ctx.queryRaw(ctx.core.getProfile()));
-  const wasComboBurst = ctx.markComboBurst(profile, s, false);
+  const wasComboBurst = ctx.isComboBurst(profile, s);
   const modeRaw = await ctx.readMagneticBulkRaw(SUBOP.keyMode);
   const socdRaw = await ctx.readMagneticBulkRaw(SUBOP.socdPartner);
   const curMode = modeRaw[s] ?? 0;
@@ -274,6 +282,7 @@ async function clearAdvancedKeyRaw(ctx: EpomakerContext, keyId: string) {
       const partnerRt = ctx.core.modeRt(modeRaw[partner] ?? 0);
       await ctx.sendRaw(ctx.core.setMagneticU8(SUBOP.keyMode, s, ctx.core.withRt(MAG_MODE.normal, rt), false));
       await ctx.sendRaw(ctx.core.setMagneticU8(SUBOP.keyMode, partner, ctx.core.withRt(MAG_MODE.normal, partnerRt), true));
+      ctx.markComboBurst(profile, s, false);
       await sleep(ctx.flashCommitMs);
       return;
     }
@@ -286,6 +295,7 @@ async function clearAdvancedKeyRaw(ctx: EpomakerContext, keyId: string) {
     }
     await sleep(ctx.flashCommitMs);
     await ctx.sendRaw(ctx.core.setMagneticU8(SUBOP.keyMode, s, ctx.core.withRt(MAG_MODE.normal, rt), true));
+    ctx.markComboBurst(profile, s, false);
     await sleep(ctx.flashCommitMs);
     return;
   }
@@ -301,7 +311,10 @@ async function clearAdvancedKeyRaw(ctx: EpomakerContext, keyId: string) {
     }
     await sleep(ctx.flashCommitMs);
     await ctx.sendRaw(ctx.core.setMagneticU8(SUBOP.keyMode, s, ctx.core.withRt(MAG_MODE.normal, rt), true));
+    ctx.markComboBurst(profile, s, false);
     await sleep(ctx.flashCommitMs);
+  } else if (wasComboBurst) {
+    ctx.markComboBurst(profile, s, false);
   }
 }
 
@@ -321,11 +334,19 @@ function plainKey(code: number, what: string, allowEmpty = false): number {
 /** Check an advanced-key request completely before anything on the keyboard is cleared. */
 function validateAdvancedKey(item: AdvancedKey) {
   switch (item.type) {
-    case "mod_tap": plainKey(item.hold, "Mod-tap hold"); plainKey(item.tap, "Mod-tap tap"); return;
-    case "toggle": plainKey(item.code, "Toggle"); return;
+    case "mod_tap":
+      plainKey(item.hold, "Mod-tap hold");
+      plainKey(item.tap, "Mod-tap tap");
+      requireFinite(item.holdMs, "Mod-tap hold time");
+      return;
+    case "toggle":
+      plainKey(item.code, "Toggle");
+      requireFinite(item.holdMs, "Toggle hold time");
+      return;
     case "dks": {
       const codes = [0, 1, 2, 3].map((i) => plainKey(item.codes[i] ?? 0, `Dynamic keystroke action ${i + 1}`, true));
       if (!codes.some(Boolean)) throw new Error("Dynamic keystroke needs at least one action");
+      requireFinite(item.depth, "Dynamic keystroke depth");
       return;
     }
     case "socd": return;

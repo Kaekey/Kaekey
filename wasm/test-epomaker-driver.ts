@@ -1172,17 +1172,139 @@ eq("Short 3.2mm S-down custom switch emits deadzoneHint & polarityWarning", [Boo
   const profileSwitches = trClone.sent.filter((p) => p[0] === 0x04).map((p) => p[1]);
   eq("cloneProfile switches to source (0) then target (2)", profileSwitches, [0, 2]);
   const touchedMacros = trClone.sent.some((p) => p[0] === 0x0b || p[0] === 0x8b);
-  const wroteGlobalDevice = trClone.sent.some((p) => [0x03, 0x06, 0x09, 0x17].includes(p[0]));
+  const touchedFnLayers = trClone.sent.some((p) => p[0] === 0x10 || p[0] === 0x90);
+  const wroteGlobalDevice = trClone.sent.some((p) => [0x03, 0x06, 0x09, 0x11, 0x17].includes(p[0]));
   const wroteProfileRgb = trClone.sent.some((p) => p[0] === 0x0c) && trClone.sent.some((p) => p[0] === 0x07);
-  eq("cloneProfile skips global macros & polling/OS writes while copying profile lighting", [
-    touchedMacros, wroteGlobalDevice, wroteProfileRgb,
-  ], [false, false, true]);
+  eq("cloneProfile skips global macros, Fn layers & global device/sleep writes while copying profile lighting", [
+    touchedMacros, touchedFnLayers, wroteGlobalDevice, wroteProfileRgb,
+  ], [false, false, false, true]);
   eq("cloneProfile reports progress steps", steps.length >= 4, true);
 
   let sameProfileErr = false;
   try { await cloneProfile(drvClone, 1, 1); } catch { sameProfileErr = true; }
   eq("cloneProfile rejects cloning a profile onto itself", sameProfileErr, true);
   await drvClone.close();
+}
+
+// Review regression suite: live-RGB profile switch, stuck screenColor, release restore, btSleep preservation,
+// layer-0 remap clearing stale MT/DKS mode, upfront validation, deferred Combo Burst unmark, NaN & macro guards.
+{
+  const trRev = new MockG84Transport();
+  const drvRev = new EpomakerDriver(def, trRev, core, {
+    sendDelayMs: 0, readDelayMs: 0, vendorSleepMs: 0, flashCommitMs: 0, livePacketDelayMs: 0,
+  });
+  await drvRev.open();
+
+  // 1. Live RGB takeover releases outgoing profile before switching profiles, and recovers from stuck screenColor
+  await drvRev.setLighting({ effect: 3, brightness: 4, speed: 2 });
+  await drvRev.rgbLiveSet({ w: [255, 0, 0] });
+  trRev.sent = [];
+  await drvRev.setActiveProfile(2);
+  const idxRestore = trRev.sent.findIndex((p) => p[0] === 0x07 && p[1] === KEY_LIGHT_MODE.wave);
+  const idxSwitch = trRev.sent.findIndex((p) => p[0] === 0x04 && p[1] === 2);
+  eq("setActiveProfile releases live RGB on outgoing profile before switching", [idxRestore >= 0, idxSwitch > idxRestore], [true, true]);
+  trRev.sent = [];
+  await drvRev.setLighting({ effect: 1, brightness: 3 });
+  eq("setLighting on new profile writes 0x07 directly instead of updating stale savedLighting", trRev.sent.some((p) => p[0] === 0x07), true);
+
+  // Stuck screenColor (mode 21) recovery on reconnect/F5
+  trRev.keyLight[1] = KEY_LIGHT_MODE.screenColor;
+  await drvRev.rgbLiveSet({ a: [0, 255, 0] });
+  await drvRev.rgbLiveRelease();
+  eq("rgbLiveRelease recovers to a real effect when hardware started stuck in screenColor", trRev.keyLight[1] !== KEY_LIGHT_MODE.screenColor, true);
+
+  // 2. importBackup overwrites an existing custom release point even when backup has release === actuation
+  await drvRev.setActuation(["w"], 0.5); // actuation=0.5, release=0.5
+  const snapEqualRel = await exportBackup(drvRev, undefined, { includeMacros: false, includeDevice: false, perProfileOnly: true });
+  await drvRev.setActuation(["w"], 1.0);
+  await drvRev.setDeadzones(["w"], { release: 2.5 });
+  eq("target has custom release=2.5 before import", (await drvRev.getKeySettings()).w.release, 2.5);
+  await importBackup(drvRev, snapEqualRel);
+  const afterImp = (await drvRev.getKeySettings()).w;
+  eq("importBackup overwrites custom release=2.5 back to 0.5", [afterImp.actuation, afterImp.release], [0.5, 0.5]);
+
+  // 3. setLighting({ sleepMinutes }) preserves a distinct custom btSleepMin
+  await drvRev.setDeviceSettings({ sleepTimers: { btSleepMin: 2, rf24SleepMin: 10 } });
+  await drvRev.setLighting({ sleepMinutes: 5 });
+  const devSleep = (await drvRev.getDeviceSettings()).sleepTimers;
+  eq("setLighting sleepMinutes updates rf24SleepMin without clobbering distinct btSleepMin", [
+    devSleep?.btSleepMin, devSleep?.rf24SleepMin,
+  ], [2, 5]);
+
+  // 4. Upfront validation: invalid setKeymap key & invalid setDeviceSettings pollingRate send zero HID writes
+  trRev.sent = [];
+  let badKeymapCaught = false;
+  try { await drvRev.setKeymap(0, { w: 4, nonexistent_key: 5 }); } catch { badKeymapCaught = true; }
+  eq("setKeymap validates all keys before sending any HID packet", [badKeymapCaught, trRev.sent.length], [true, 0]);
+
+  trRev.sent = [];
+  let badPollCaught = false;
+  try { await drvRev.setDeviceSettings({ debounce: 7, pollingRate: 9999 }); } catch { badPollCaught = true; }
+  eq("setDeviceSettings validates pollingRate before writing debounce", [badPollCaught, trRev.sent.length], [true, 0]);
+
+  // 5. Deferred Combo Burst unmark: failed clearAdvancedKey must not lose localStorage Combo Burst marker
+  await drvRev.setAdvancedKey({ type: "combo_burst", key: "q", codes: [4, 5] });
+  const origSendRev = trRev.sendFeature.bind(trRev);
+  trRev.sendFeature = async (pkt: Uint8Array) => {
+    if (pkt[0] === 0x0a) throw new Error("simulated RF failure");
+    return origSendRev(pkt);
+  };
+  let clearFailed = false;
+  try { await drvRev.clearAdvancedKey("q"); } catch { clearFailed = true; }
+  trRev.sendFeature = origSendRev;
+  const advAfterFail = await drvRev.getAdvancedKeys();
+  eq("failed clearAdvancedKey preserves 2-key Combo Burst marker", [
+    clearFailed,
+    advAfterFail.some((a) => a.type === "combo_burst" && a.key === "q"),
+  ], [true, true]);
+
+  // 6. Remapping layer 0 over an existing Mod-Tap resets stale keyMode to normal (preserving RT)
+  await drvRev.setRapidTrigger(["e"], { enabled: true, press: 0.15, release: 0.15 });
+  await drvRev.setAdvancedKey({ type: "mod_tap", key: "e", hold: 0xe0, tap: 0x08, holdMs: 200 });
+  eq("mod_tap active on E before remap", (await drvRev.getAdvancedKeys()).some((a) => a.type === "mod_tap" && a.key === "e"), true);
+  await drvRev.setKeymap(0, { e: 0x0106 }); // Ctrl+C
+  const eSlot = def.layout.flat().find((k) => k.id === "e")!.slot as number;
+  eq("layer-0 remap clears stale MT keyMode while keeping RT enabled", [
+    core.modeAdv(trRev.keyMode[eSlot]),
+    core.modeRt(trRev.keyMode[eSlot]),
+    (await drvRev.getAdvancedKeys()).some((a) => a.key === "e"),
+  ], [MAG_MODE.normal, true, false]);
+
+  // 7. Non-finite (NaN) inputs are rejected before sending any HID writes
+  trRev.sent = [];
+  const nanChecks = await Promise.all([
+    drvRev.setActuation(["w"], Number.NaN).then(() => false, () => true),
+    drvRev.setDeadzones(["w"], { release: Number.NaN }).then(() => false, () => true),
+    drvRev.setSwitchType(["w"], Number.NaN).then(() => false, () => true),
+    drvRev.setRapidTrigger(["w"], { enabled: true, press: Number.NaN }).then(() => false, () => true),
+    drvRev.setLighting({ brightness: Number.NaN }).then(() => false, () => true),
+    drvRev.setSideLighting({ speed: Number.NaN }).then(() => false, () => true),
+    drvRev.setDeviceSettings({ debounce: Number.NaN }).then(() => false, () => true),
+  ]);
+  eq("all NaN driver calls throw without writing to hardware", [
+    nanChecks.every(Boolean),
+    trRev.sent.length,
+  ], [true, 0]);
+
+  // 8. Macro codec & validator reject >0xff keycodes instead of truncating (& 0xff)
+  let wideEncCaught = false;
+  try { encodeEpomakerMacro([{ code: 0x0300e9, down: true, delayMs: 20 }], 1); } catch { wideEncCaught = true; }
+  let wideComboEncCaught = false;
+  try { encodeEpomakerMacro([{ code: 0x0106, down: true, delayMs: 20 }], 1); } catch { wideComboEncCaught = true; }
+  let wideValCaught = false;
+  try {
+    validateSingleMacro({
+      format: "viber-macro",
+      version: 1,
+      repeat: 1,
+      events: [{ code: 0x0106, down: true, delayMs: 20 }],
+    });
+  } catch { wideValCaught = true; }
+  eq("macro encoder and validator reject wide (>0xff) keycodes", [
+    wideEncCaught, wideComboEncCaught, wideValCaught,
+  ], [true, true, true]);
+
+  await drvRev.close();
 }
 
 console.log(`epomaker driver: ${pass} passed, ${fails.length} failed`);

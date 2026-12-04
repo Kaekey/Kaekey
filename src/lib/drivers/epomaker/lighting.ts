@@ -28,6 +28,7 @@ import {
   SIDE_MODE_TO_IDX,
   SIDE_NEON_IDX,
   clamp,
+  requireFinite,
   sleep,
   validOptionForEffect,
 } from "./constants.ts";
@@ -66,6 +67,16 @@ export class EpomakerLightingController {
     await this.ctx.serialize(async () => {
       if (!this.savedLighting) {
         const current = this.ctx.core.decodeKeyLight(await this.ctx.queryRaw(this.ctx.core.getKeyLight()));
+        const restoreTarget: EpomakerLightSetting = current.mode === KEY_LIGHT_MODE.screenColor
+          ? {
+              mode: EPOMAKER_EFFECT_ENTRIES[this.lastEffectIdx][0],
+              brightness: Math.max(1, current.brightness || this.lastBrightness),
+              speed: this.lastSpeed,
+              rgb: [...this.palette[this.colorSlot]] as Rgb,
+              dazzle: this.lastDazzle,
+              option: this.lastOption,
+            }
+          : current;
         await this.ctx.sendRaw(this.ctx.core.setKeyLight({
           mode: KEY_LIGHT_MODE.screenColor,
           brightness: Math.max(1, current.brightness || this.lastBrightness),
@@ -75,7 +86,7 @@ export class EpomakerLightingController {
           option: 0,
         }));
         await sleep(this.ctx.vendorSleepMs);
-        this.savedLighting = current;
+        this.savedLighting = restoreTarget;
       }
       for (const [id, rgb] of Object.entries(colors)) {
         if (this.ctx.sync.has(id)) this.liveFrame.set(id, [rgb[0] & 0xff, rgb[1] & 0xff, rgb[2] & 0xff]);
@@ -171,15 +182,30 @@ export class EpomakerLightingController {
   }
 
   async setLighting(change: Partial<LightingSettings>) {
+    if (change.effect != null) requireFinite(change.effect, "effect");
+    if (change.brightness != null) requireFinite(change.brightness, "brightness");
+    if (change.speed != null) requireFinite(change.speed, "speed");
+    if (change.option != null) requireFinite(change.option, "option");
+    if (change.sleepMinutes != null) requireFinite(change.sleepMinutes, "sleepMinutes");
+    if (change.staticColor != null) requireFinite(change.staticColor, "staticColor");
+    if (change.effectColor != null) requireFinite(change.effectColor, "effectColor");
+    if (change.colors) {
+      for (const [r, g, b] of change.colors) {
+        requireFinite(r, "colour red");
+        requireFinite(g, "colour green");
+        requireFinite(b, "colour blue");
+      }
+    }
+
     await this.ctx.serialize(async () => {
       const current = this.savedLighting ?? this.ctx.core.decodeKeyLight(await this.ctx.queryRaw(this.ctx.core.getKeyLight()));
       const slp = this.ctx.core.decodeSleepTime(await this.ctx.queryRaw(this.ctx.core.getSleepTime()));
       const base = this.encodeViberLighting(current, Math.round(slp.rf24SleepS / 60));
       const s = { ...base, ...change };
 
-      if (s.effect < 0 || s.effect >= EPOMAKER_EFFECT_ENTRIES.length
-          || s.brightness < 0 || s.brightness > 4
-          || s.speed < 0 || s.speed > 4) {
+      if (!Number.isInteger(s.effect) || s.effect < 0 || s.effect >= EPOMAKER_EFFECT_ENTRIES.length
+          || !Number.isFinite(s.brightness) || s.brightness < 0 || s.brightness > 4
+          || !Number.isFinite(s.speed) || s.speed < 0 || s.speed > 4) {
         throw new Error("effect, brightness or speed out of range");
       }
 
@@ -253,9 +279,13 @@ export class EpomakerLightingController {
       }
 
       if (change.sleepMinutes != null) {
-        const secs = Math.max(0, Math.round(change.sleepMinutes)) * 60;
-        await this.ctx.sendRaw(this.ctx.core.setSleepTime({ ...slp, rf24SleepS: secs, btSleepS: secs }));
-        await sleep(this.ctx.vendorSleepMs);
+        const secs = clamp(Math.round(change.sleepMinutes), 0, 18 * 60) * 60;
+        if (secs !== slp.rf24SleepS) {
+          // Only keep btSleepS in sync if it previously matched rf24SleepS; preserve custom BT sleep timers.
+          const btSleepS = slp.btSleepS === slp.rf24SleepS ? secs : slp.btSleepS;
+          await this.ctx.sendRaw(this.ctx.core.setSleepTime({ ...slp, rf24SleepS: secs, btSleepS }));
+          await sleep(this.ctx.vendorSleepMs);
+        }
       }
     });
   }
@@ -300,14 +330,23 @@ export class EpomakerLightingController {
   }
 
   async setSideLighting(change: Partial<SideLightingSettings>) {
+    if (change.effect != null) requireFinite(change.effect, "side light effect");
+    if (change.brightness != null) requireFinite(change.brightness, "side light brightness");
+    if (change.speed != null) requireFinite(change.speed, "side light speed");
+    if (change.color != null) {
+      requireFinite(change.color[0], "side light red");
+      requireFinite(change.color[1], "side light green");
+      requireFinite(change.color[2], "side light blue");
+    }
+
     await this.ctx.serialize(async () => {
       const cur = this.ctx.core.decodeSideLight(await this.ctx.queryRaw(this.ctx.core.getSideLight()));
       const base = this.encodeSideLighting(cur);
       const s = { ...base, ...change };
 
-      if (s.effect < 0 || s.effect >= EPOMAKER_SIDE_EFFECT_ENTRIES.length
-          || s.brightness < 0 || s.brightness > 4
-          || s.speed < 0 || s.speed > 3) {
+      if (!Number.isInteger(s.effect) || s.effect < 0 || s.effect >= EPOMAKER_SIDE_EFFECT_ENTRIES.length
+          || !Number.isFinite(s.brightness) || s.brightness < 0 || s.brightness > 4
+          || !Number.isFinite(s.speed) || s.speed < 0 || s.speed > 3) {
         throw new Error("side light effect, brightness or speed out of range");
       }
 
@@ -352,6 +391,7 @@ export class EpomakerLightingController {
   }
 
   async getKeyColors(slot?: number): Promise<KeyMap<Rgb>> {
+    if (slot != null) requireFinite(slot, "RGB slot");
     const targetSlot = clamp(Math.round(slot ?? this.lastUserPicSlot), 0, 4);
     return this.ctx.serialize(async () => {
       const flat = await this.readUserPicRaw(targetSlot);
@@ -365,6 +405,13 @@ export class EpomakerLightingController {
   }
 
   async setKeyColors(colors: KeyMap<Rgb>, slot?: number) {
+    if (slot != null) requireFinite(slot, "RGB slot");
+    for (const [id, rgb] of Object.entries(colors)) {
+      if (!this.ctx.slot.has(id)) continue;
+      requireFinite(rgb[0], `${id} red`);
+      requireFinite(rgb[1], `${id} green`);
+      requireFinite(rgb[2], `${id} blue`);
+    }
     const targetSlot = clamp(Math.round(slot ?? this.lastUserPicSlot), 0, 4);
     await this.ctx.serialize(async () => {
       const existing = await this.readUserPicRaw(targetSlot);

@@ -118,7 +118,7 @@
     <Card title="Device" desc={app.connected ? `${app.def?.name} via ${app.driverEntry?.label}` : "No keyboard connected."}>
       {#if app.driver}
         <dl class="facts">
-          {#each Object.entries(app.driver.info()) as [k, v]}<dt>{k}</dt><dd>{v}</dd>{/each}
+          {#each Object.entries(app.deviceInfo) as [k, v]}<dt>{k}</dt><dd>{v}</dd>{/each}
         </dl>
       {/if}
     </Card>

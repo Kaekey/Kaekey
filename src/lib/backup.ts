@@ -26,7 +26,7 @@ export interface ViberBackup {
   driver: string;
   profile?: number;
   keys?: KeyMap<KeySettings>;
-  lighting?: LightingSettings;
+  lighting?: Partial<LightingSettings>;
   keyColors?: KeyMap<Rgb>;
   keyColorSlots?: KeyMap<Rgb>[];
   sideLighting?: SideLightingSettings;
@@ -44,6 +44,7 @@ export interface ImportResult {
 export interface ExportOptions {
   includeMacros?: boolean;
   includeDevice?: boolean;
+  perProfileOnly?: boolean;
 }
 
 export async function exportBackup(
@@ -51,7 +52,7 @@ export async function exportBackup(
   onProgress?: (step: string) => void,
   options: ExportOptions = {},
 ): Promise<ViberBackup> {
-  const { includeMacros = true, includeDevice = true } = options;
+  const { includeMacros = true, includeDevice = true, perProfileOnly = false } = options;
   const backup: ViberBackup = {
     format: BACKUP_FORMAT,
     version: BACKUP_VERSION,
@@ -74,7 +75,13 @@ export async function exportBackup(
   if (driver.has("rgb_effects")) {
     onProgress?.("Reading lighting & per-key colours…");
     const lightInfo = await driver.getLighting();
-    backup.lighting = lightInfo.settings;
+    if (includeDevice) {
+      backup.lighting = lightInfo.settings;
+    } else {
+      // Sleep timer is global on keyboards like Epomaker; omit it when skipping global device settings.
+      const { sleepMinutes: _omitSleep, ...profileLight } = lightInfo.settings;
+      backup.lighting = profileLight;
+    }
     const slotCount = Math.max(1, lightInfo.customSlots ?? 1);
     backup.keyColors = await driver.getKeyColors(0);
     if (slotCount > 1) {
@@ -91,8 +98,9 @@ export async function exportBackup(
 
   if (driver.has("remap")) {
     onProgress?.("Reading keymaps…");
+    const layerCount = perProfileOnly ? (driver.profileLayers ?? driver.layers) : driver.layers;
     const keymaps: Record<number, KeyMap<number>> = {};
-    for (let layer = 0; layer < driver.layers; layer++) {
+    for (let layer = 0; layer < layerCount; layer++) {
       keymaps[layer] = await driver.getKeymap(layer);
     }
     backup.keymaps = keymaps;
@@ -119,7 +127,8 @@ export async function exportBackup(
 }
 
 /** Duplicate all per-profile settings (actuation, RT, deadzones, switches, keymaps, advanced keys,
- *  lighting) from `sourceProfile` into `targetProfile` without rewriting global macros or polling rate. */
+ *  lighting) from `sourceProfile` into `targetProfile` without rewriting global macros, Fn layers,
+ *  sleep timers, or polling rate. */
 export async function cloneProfile(
   driver: Driver,
   sourceProfile: number,
@@ -136,6 +145,7 @@ export async function cloneProfile(
   const snapshot = await exportBackup(driver, onProgress, {
     includeMacros: false,
     includeDevice: false,
+    perProfileOnly: true,
   });
   onProgress?.(`Switching to Profile ${targetProfile + 1}…`);
   await driver.setActiveProfile(targetProfile);
@@ -204,7 +214,8 @@ export async function importBackup(
       for (const [id, s] of entries) {
         const top = typeof s.topDeadzone === "number" ? s.topDeadzone : undefined;
         const bottom = typeof s.bottomDeadzone === "number" ? s.bottomDeadzone : undefined;
-        const release = typeof s.release === "number" && s.release !== s.actuation ? s.release : undefined;
+        // Always restore release when present so an old custom release point on the target is overwritten.
+        const release = typeof s.release === "number" ? s.release : undefined;
         if (top == null && bottom == null && release == null) continue;
         const k = `${top ?? ""}|${bottom ?? ""}|${release ?? ""}`;
         const g = byDz.get(k) ?? { ids: [], top, bottom, release };
