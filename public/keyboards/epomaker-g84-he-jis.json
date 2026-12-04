@@ -14,11 +14,18 @@
    "usage": 2
   },
   {
+   "vid": 12625,
+   "pid": 20536,
+   "usagePage": 65535,
+   "usage": 2,
+   "dongle": "spi"
+  },
+  {
    "vid": 14763,
    "pid": 36889,
    "usagePage": 65535,
    "usage": 2,
-   "dongle": true
+   "dongle": "relay"
   }
  ],
  "travel": {

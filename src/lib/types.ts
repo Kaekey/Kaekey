@@ -31,8 +31,9 @@ export interface UsbId {
   pid: number;
   usagePage?: number;
   usage?: number;
-  /** True for wireless 2.4 GHz receivers that relay packets (e.g. RY5088 0xF6/0xF7/0xFC). */
-  dongle?: boolean;
+  /** Wireless 2.4 GHz receiver mode: "spi" (direct forward + 0xF7/0xFC cache read, e.g. 0x3151:0x5038)
+   *  or true / "relay" (0xF7 + 0xF6 select + payload + 0xFC relay, e.g. 0x39AB:0x9019). */
+  dongle?: boolean | "spi" | "relay";
 }
 
 export interface KeyboardDefinition {

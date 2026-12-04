@@ -1018,6 +1018,71 @@ eq("Short 3.2mm S-down custom switch emits deadzoneHint & polarityWarning", [Boo
   eq("dongle drains stale replyReady before sending next command", [releasedStale, relayedCmd], [1, 0x87]);
 }
 
+// 0x3151:0x5038 SPI-forward 2.4 GHz dongle mode (no 0xF6 select, byte[3]=charging, 0xFC cached read)
+{
+  const spiEntry = def.usb?.find((u) => u.vid === 0x3151 && u.pid === 0x5038);
+  eq("G84 HE JIS definition includes 0x3151:0x5038 SPI 2.4G dongle", [spiEntry?.usagePage, spiEntry?.usage, spiEntry?.dongle], [0xffff, 2, "spi"]);
+
+  const kbSpi = new MockG84Transport();
+  let replyReady = false;
+  let pendingReply = new Uint8Array(64);
+  let nextRead = new Uint8Array(64);
+  let fcCalls = 0;
+  const spiCmds: number[] = [];
+  const spiWire: FeatureReportTransport & { open(): Promise<void> } = {
+    async open() {},
+    async close() { await kbSpi.close(); },
+    async sendFeature(pkt: Uint8Array) {
+      const cmd = pkt[0];
+      spiCmds.push(cmd);
+      if (cmd === 0xf6) throw new Error("SPI dongle must not send 0xF6 relay select");
+      if (cmd === 0xf7) {
+        let sum = 0;
+        for (let i = 0; i < 7; i++) sum += pkt[i];
+        if (pkt[7] !== ((255 - (sum & 0xff)) & 0xff)) throw new Error("bad 0xF7 Bit7 checksum");
+        const r = new Uint8Array(64);
+        r[0] = replyReady ? 1 : 0;
+        r[1] = 74; // battery 74%
+        r[3] = 1;  // kb_charging = 1 (must NOT be treated as offline!)
+        r[4] = 1;  // online/alive
+        r[5] = 1;  // rf_ready
+        r[6] = 1;  // dongle_alive
+        nextRead = r;
+        return;
+      }
+      if (cmd === 0xfc) {
+        fcCalls += 1;
+        if (fcCalls === 1) {
+          // Simulate cache-not-ready echo of 0xFC on first read; transport must retry.
+          nextRead = new Uint8Array([0xfc, ...new Array(63).fill(0)]);
+        } else {
+          nextRead = pendingReply.slice();
+          replyReady = false;
+        }
+        return;
+      }
+      await kbSpi.sendFeature(pkt);
+      pendingReply = await kbSpi.receiveFeature();
+      replyReady = true;
+    },
+    async receiveFeature() {
+      return nextRead.slice();
+    },
+  };
+  const spiTr = new EpomakerDongleTransport(spiWire, { mode: "spi", pollDelayMs: 0, stepDelayMs: 0, maxPolls: 10 });
+  const drvSpi = new EpomakerDriver(def, spiTr, core, {
+    sendDelayMs: 0, readDelayMs: 0, vendorSleepMs: 0, flashCommitMs: 0, livePacketDelayMs: 0,
+    connectionLabel: "2.4 GHz wireless dongle",
+  });
+  await spiTr.open();
+  await drvSpi.open();
+  eq("SPI 2.4G dongle opens cleanly when charging (reply[3]=1) and reads Device ID", [
+    drvSpi.info()["Device ID"], drvSpi.info().Battery, spiCmds.includes(0xf6),
+  ], ["3703", "74% (charging)", false]);
+  eq("SPI 2.4G dongle retries when 0xFC echo is returned before cached reply", fcCalls >= 2, true);
+  await drvSpi.close();
+}
+
 console.log(`epomaker driver: ${pass} passed, ${fails.length} failed`);
 for (const f of fails) console.log(`  FAIL ${f}`);
 process.exit(fails.length ? 1 : 0);

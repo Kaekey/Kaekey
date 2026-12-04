@@ -96,8 +96,21 @@ export class EpomakerDriver extends Driver {
     await this.ctx.serialize(async () => {
       const ident = this.ctx.core.decodeUsbVersion(await this.ctx.queryRaw(this.ctx.core.getUsbVersion()));
       const feat = this.ctx.core.decodeFeatureList(await this.ctx.queryRaw(this.ctx.core.getFeatureList()));
-      const rfVer = this.ctx.core.decodeRfVersion(await this.ctx.queryRaw(this.ctx.core.getRfVersion()));
-      const battery = this.ctx.core.decodeBattery(await this.ctx.queryRaw(this.ctx.core.getBattery()));
+      let rfVer: number | null = null;
+      try {
+        rfVer = this.ctx.core.decodeRfVersion(await this.ctx.queryRaw(this.ctx.core.getRfVersion()));
+      } catch {
+        // Optional over 2.4 GHz RF.
+      }
+      let battery: number | null = null;
+      const hasDongleStatus = "status" in this.ctx.transport;
+      if (!hasDongleStatus) {
+        try {
+          battery = this.ctx.core.decodeBattery(await this.ctx.queryRaw(this.ctx.core.getBattery()));
+        } catch {
+          // Optional if firmware doesn't echo 0x82.
+        }
+      }
 
       const facts: Record<string, string> = {
         Model: this.definition.name,

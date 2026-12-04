@@ -40,12 +40,13 @@ export async function connectDevice(device: HIDDevice, defs: KeyboardDefinition[
   if (!def) throw new Error(`no keyboard definition for ${device.productName || "this device"}`);
   const usb = def.usb?.find((u) => u.vid === device.vendorId && u.pid === device.productId);
   const isDongle = !!usb?.dongle;
+  const dongleMode = usb?.dongle === "spi" ? "spi" : "relay";
   const rawTransport = new WebHidFeatureTransport(device);
-  const transport = isDongle ? new EpomakerDongleTransport(rawTransport) : rawTransport;
+  const transport = isDongle ? new EpomakerDongleTransport(rawTransport, { mode: dongleMode }) : rawTransport;
   const timing: EpomakerTiming = isDongle
     ? {
-        sendDelayMs: 60,
-        readDelayMs: 20,
+        sendDelayMs: dongleMode === "spi" ? 35 : 60,
+        readDelayMs: dongleMode === "spi" ? 10 : 20,
         vendorSleepMs: 120,
         flashCommitMs: 300,
         livePacketDelayMs: 20,
