@@ -73,7 +73,12 @@ export const DRIVERS: DriverEntry[] = [
     request: async (defs) => { const c = await epomakerWebHid.requestDevice(defs); return c && fromEpomaker(c); },
     paired: async (defs) => (await epomakerWebHid.pairedDevices(defs)).map((device) => {
       const def = epomakerWebHid.definitionFor(device, defs)!;
-      return { label: device.productName || def.name, def, connect: async () => fromEpomaker(await epomakerWebHid.connectDevice(device, defs)) };
+      const mode = epomakerWebHid.isDongleDevice(device, defs) ? "2.4 GHz dongle" : "USB";
+      return {
+        label: `${device.productName || def.name} · ${mode}`,
+        def,
+        connect: async () => fromEpomaker(await epomakerWebHid.connectDevice(device, defs)),
+      };
     }) },
   { id: "local-server", label: "Local server (Python)", supported: () => true,
     description: "Use the Viber Python drivers through their local server (http://127.0.0.1:8765).",

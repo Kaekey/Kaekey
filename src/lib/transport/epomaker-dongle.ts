@@ -25,7 +25,7 @@ function bit7Packet(bytes: number[]): Uint8Array {
   for (let i = 0; i < Math.min(7, bytes.length); i++) pkt[i] = bytes[i] & 0xff;
   let sum = 0;
   for (let i = 0; i < 7; i++) sum += pkt[i];
-  pkt[7] = (0x55 - (sum & 0xff)) & 0xff;
+  pkt[7] = (0xff - (sum & 0xff)) & 0xff;
   return pkt;
 }
 
@@ -42,11 +42,11 @@ export interface DongleStatus {
 }
 
 export interface EpomakerDongleOptions {
-  /** Delay between 0xF7 status polls in ms (default 15). */
+  /** Delay between 0xF7 status polls in ms (default 20). */
   pollDelayMs?: number;
   /** Maximum 0xF7 poll attempts before timing out (default 60). */
   maxPolls?: number;
-  /** Delay after sending 0xF6 / 0xFC before the next USB transfer (default 5). */
+  /** Delay after sending 0xF6 / 0xFC before the next USB transfer (default 10). */
   stepDelayMs?: number;
 }
 
@@ -65,9 +65,9 @@ export class EpomakerDongleTransport implements FeatureReportTransport {
 
   constructor(inner: FeatureReportTransport & { open?: () => Promise<void> }, opts: EpomakerDongleOptions = {}) {
     this.inner = inner;
-    this.pollDelayMs = opts.pollDelayMs ?? 15;
+    this.pollDelayMs = opts.pollDelayMs ?? 20;
     this.maxPolls = opts.maxPolls ?? 60;
-    this.stepDelayMs = opts.stepDelayMs ?? 5;
+    this.stepDelayMs = opts.stepDelayMs ?? 10;
   }
 
   get status(): DongleStatus {

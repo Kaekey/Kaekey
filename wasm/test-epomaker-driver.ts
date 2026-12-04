@@ -245,6 +245,13 @@ class MockDongleWire implements FeatureReportTransport {
       this.replyReady = true;
       return;
     }
+    // Enforce RY5088 Bit7 checksum (255 - sum(0..6)) on all dongle control commands.
+    let sum = 0;
+    for (let i = 0; i < 7; i++) sum += report[i];
+    const expectedCsum = (255 - (sum & 0xff)) & 0xff;
+    if (report[7] !== expectedCsum) {
+      throw new Error(`invalid dongle Bit7 checksum for 0x${cmd.toString(16)}: got 0x${report[7].toString(16)}, want 0x${expectedCsum.toString(16)}`);
+    }
     if (cmd === 0xf7) {
       const r = new Uint8Array(64);
       r[0] = this.replyReady ? 1 : 0;
@@ -255,6 +262,7 @@ class MockDongleWire implements FeatureReportTransport {
       this.statusReply = r;
       this.releaseNext = false;
     } else if (cmd === 0xf6) {
+      if (report[1] !== 10) throw new Error(`unexpected dongle target ${report[1]}`);
       this.expectKbPayload = true;
     } else if (cmd === 0xfc) {
       this.releaseNext = true;

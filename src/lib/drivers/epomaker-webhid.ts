@@ -65,6 +65,11 @@ export async function connectDevice(device: HIDDevice, defs: KeyboardDefinition[
   return { driver, def, device };
 }
 
+export function isDongleDevice(device: HIDDevice, defs: KeyboardDefinition[]): boolean {
+  const def = definitionFor(device, defs);
+  return !!def?.usb?.find((u) => u.vid === device.vendorId && u.pid === device.productId)?.dongle;
+}
+
 /** Ask the user to pick a keyboard (needs a click). Returns null if they cancel. */
 export async function requestDevice(defs: KeyboardDefinition[]): Promise<Connected | null> {
   if (!navigator.hid) throw new Error("this browser has no WebHID");
@@ -74,7 +79,11 @@ export async function requestDevice(defs: KeyboardDefinition[]): Promise<Connect
     usagePage: u.usagePage ?? VENDOR_USAGE_PAGE,
     usage: u.usage ?? VENDOR_USAGE,
   })));
-  const [device] = await navigator.hid.requestDevice({ filters });
+  const devices = await navigator.hid.requestDevice({ filters });
+  const device = devices.find((d) => {
+    const def = definitionFor(d, defs);
+    return !!def && isConfigInterface(d, def);
+  }) ?? devices[0];
   return device ? connectDevice(device, defs) : null;
 }
 
