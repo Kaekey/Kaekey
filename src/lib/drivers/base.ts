@@ -86,12 +86,17 @@ export abstract class Driver {
   get label(): string { return (this.constructor as typeof Driver).label; }
   has(feature: Feature): boolean { return this.capabilities.has(feature); }
 
+  /** True when connected over a wireless link (e.g. 2.4 GHz dongle) with higher latency / battery. */
+  get wireless(): boolean { return false; }
+
   // ---- lifecycle -----------------------------------------------------------
   async open(): Promise<void> {}
   /** Must undo temporary state (e.g. a live-lighting takeover). */
   async close(): Promise<void> {}
   /** Free-form facts shown in the UI. */
   info(): Record<string, string> { return {}; }
+  /** Lightweight status refresh (e.g. dongle-local battery poll) without waking the keyboard. */
+  async refreshStatus(_signal?: AbortSignal): Promise<void> {}
 
   // ---- performance ---------------------------------------------------------
   async getKeySettings(_signal?: AbortSignal): Promise<KeyMap<KeySettings>> { throw new FeatureNotImplemented("actuation"); }

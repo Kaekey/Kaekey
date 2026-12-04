@@ -27,11 +27,12 @@
   // Selection only makes sense on "select" pages.
   $effect(() => { if (page.keyboard !== "select") app.selection.clear(); });
 
-  // Live telemetry while a live page is open (~30 Hz max, strictly non-overlapping so
-  // slower HID/2.4G transports never build a backlog in the driver's command queue).
+  // Live telemetry while a live page is open (~30 Hz wired, ~8 Hz on 2.4 GHz wireless,
+  // strictly non-overlapping so slower HID/2.4G transports never build a backlog).
   $effect(() => {
     const driver = app.driver;
     if (!driver || app.connecting || !page.live || !driver.has("telemetry")) return;
+    const pollMs = driver.wireless ? 120 : 33;
     const ac = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     let consecutiveErrors = 0;
@@ -42,7 +43,7 @@
         if (ac.signal.aborted) return;
         app.telemetry = frame;
         consecutiveErrors = 0;
-        timer = setTimeout(tick, 33);
+        timer = setTimeout(tick, pollMs);
       } catch (e) {
         if (ac.signal.aborted || isAbortError(e)) return;
         consecutiveErrors += 1;
@@ -57,6 +58,35 @@
     return () => {
       ac.abort();
       if (timer !== undefined) clearTimeout(timer);
+    };
+  });
+
+  // Gentle periodic battery/charging refresh for 2.4 GHz wireless receivers (dongle-local 0xF7,
+  // zero RF traffic to the keyboard) every 45 s and when returning to the browser tab.
+  $effect(() => {
+    const driver = app.driver;
+    if (!driver || app.connecting || !driver.wireless) return;
+    const ac = new AbortController();
+    let inFlight = false;
+    const pollBattery = async () => {
+      if (ac.signal.aborted || inFlight || document.visibilityState !== "visible") return;
+      inFlight = true;
+      try {
+        await driver.refreshStatus(ac.signal);
+        if (!ac.signal.aborted && app.driver === driver) app.refreshInfo();
+      } catch {
+        // Silent: transient HID busy or disconnect will be handled by active operations.
+      } finally {
+        inFlight = false;
+      }
+    };
+    const interval = setInterval(pollBattery, 45_000);
+    const onVis = () => { if (document.visibilityState === "visible") void pollBattery(); };
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      ac.abort();
+      clearInterval(interval);
+      document.removeEventListener("visibilitychange", onVis);
     };
   });
 

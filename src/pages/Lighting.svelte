@@ -220,7 +220,7 @@
     if (liveMode !== "none") await stopLive(false);
     liveMode = "wave";
     const myToken = ++liveToken;
-    const frameIntervalMs = 50; // ~20 fps; serialized per device so USB never backs up
+    const frameIntervalMs = drv.wireless ? 180 : 50; // ~20 fps wired, ~5.5 fps on 2.4 GHz wireless
     let phase = 0;
     let lastTs = performance.now();
 
@@ -309,6 +309,7 @@
     }, { once: true });
 
     toast("Screen sync started", "ok", 1600);
+    const screenIntervalMs = drv.wireless ? 180 : 50;
 
     liveLoop = (async () => {
       try {
@@ -325,7 +326,7 @@
             await drv.rgbLiveSet(frame);
           }
           const elapsed = performance.now() - now;
-          await new Promise<void>((r) => setTimeout(r, Math.max(15, 50 - elapsed)));
+          await new Promise<void>((r) => setTimeout(r, Math.max(15, screenIntervalMs - elapsed)));
         }
       } catch (e) {
         if (liveToken === myToken) void releaseAfterFailure(drv, "Screen sync", e);
@@ -391,6 +392,7 @@
     }, { once: true });
 
     toast(source === "mic" ? "Audio visualizer started (Mic)" : "Audio visualizer started (System audio)", "ok", 1600);
+    const audioIntervalMs = drv.wireless ? 180 : 42;
 
     let phase = 0;
     let lastTs = performance.now();
@@ -415,7 +417,7 @@
           await drv.rgbLiveSet(frame);
 
           const elapsed = performance.now() - now;
-          await new Promise<void>((r) => setTimeout(r, Math.max(12, 42 - elapsed)));
+          await new Promise<void>((r) => setTimeout(r, Math.max(12, audioIntervalMs - elapsed)));
         }
       } catch (e) {
         if (liveToken === myToken) void releaseAfterFailure(drv, "Audio visualizer", e);
@@ -828,7 +830,7 @@
             {/each}
           </div>
         {/if}
-        <p class="note">Hold Shift while dragging the dial for 15° steps. Stopping restores your saved keyboard effect.</p>
+        <p class="note">Hold Shift while dragging the dial for 15° steps. Stopping restores your saved keyboard effect.{#if app.driver?.wireless} In 2.4 GHz mode, live frame rate is paced for wireless stability — plug in USB for ~20 FPS.{/if}</p>
       </Card>
     </FeatureGate>
 
@@ -915,7 +917,7 @@
             <Slider min={0.5} max={2.0} step={0.1} value={screenSaturation} label="Screen sync saturation" unit="×"
               oninput={(v) => (screenSaturation = v)} onchange={(v) => (screenSaturation = v)} /></div>
         </div>
-        <p class="note">Processed locally in your browser — no video ever leaves your machine. Stopping restores your saved effect.</p>
+        <p class="note">Processed locally in your browser — no video ever leaves your machine. Stopping restores your saved effect.{#if app.driver?.wireless} In 2.4 GHz mode, live frame rate is paced for wireless stability — plug in USB for ~20 FPS.{/if}</p>
       </Card>
     </FeatureGate>
 
@@ -970,7 +972,7 @@
             {/each}
           </div>
         {/if}
-        <p class="note">For desktop/browser audio, pick a tab or screen and enable “Share audio”. Stopping restores your saved effect.</p>
+        <p class="note">For desktop/browser audio, pick a tab or screen and enable “Share audio”. Stopping restores your saved effect.{#if app.driver?.wireless} In 2.4 GHz mode, live frame rate is paced for wireless stability — plug in USB for ~24 FPS.{/if}</p>
       </Card>
     </FeatureGate>
   </div>

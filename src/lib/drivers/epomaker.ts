@@ -134,6 +134,18 @@ export class EpomakerDriver extends Driver {
     }
   }
 
+  override get wireless(): boolean {
+    return "refreshStatus" in this.ctx.transport || /2\.4|dongle/i.test(this.ctx.connectionLabel ?? "");
+  }
+
+  override async refreshStatus(signal?: AbortSignal): Promise<void> {
+    const t = this.ctx.transport as { refreshStatus?: () => Promise<unknown> };
+    if (!t.refreshStatus) return;
+    await this.ctx.serialize(async () => {
+      await t.refreshStatus!();
+    }, signal);
+  }
+
   info() {
     const t = this.ctx.transport as { status?: { battery: number | null; charging: boolean; online: boolean } };
     if (!t.status) return this.facts;

@@ -1029,6 +1029,8 @@ eq("Short 3.2mm S-down custom switch emits deadzoneHint & polarityWarning", [Boo
   let nextRead = new Uint8Array(64);
   let fcCalls = 0;
   const spiCmds: number[] = [];
+  let spiBattery = 74;
+  let spiCharging = 1;
   const spiWire: FeatureReportTransport & { open(): Promise<void> } = {
     async open() {},
     async close() { await kbSpi.close(); },
@@ -1042,8 +1044,8 @@ eq("Short 3.2mm S-down custom switch emits deadzoneHint & polarityWarning", [Boo
         if (pkt[7] !== ((255 - (sum & 0xff)) & 0xff)) throw new Error("bad 0xF7 Bit7 checksum");
         const r = new Uint8Array(64);
         r[0] = replyReady ? 1 : 0;
-        r[1] = 74; // battery 74%
-        r[3] = 1;  // kb_charging = 1 (must NOT be treated as offline!)
+        r[1] = spiBattery;
+        r[3] = spiCharging; // kb_charging (must NOT be treated as offline!)
         r[4] = 1;  // online/alive
         r[5] = 1;  // rf_ready
         r[6] = 1;  // dongle_alive
@@ -1076,10 +1078,15 @@ eq("Short 3.2mm S-down custom switch emits deadzoneHint & polarityWarning", [Boo
   });
   await spiTr.open();
   await drvSpi.open();
+  eq("wireless flag distinguishes wired vs 2.4 GHz dongle", [drv.wireless, drvSpi.wireless], [false, true]);
   eq("SPI 2.4G dongle opens cleanly when charging (reply[3]=1) and reads Device ID", [
     drvSpi.info()["Device ID"], drvSpi.info().Battery, spiCmds.includes(0xf6),
   ], ["3703", "74% (charging)", false]);
   eq("SPI 2.4G dongle retries when 0xFC echo is returned before cached reply", fcCalls >= 2, true);
+  spiBattery = 92;
+  spiCharging = 0;
+  await drvSpi.refreshStatus();
+  eq("refreshStatus() updates wireless battery/charging via dongle-local 0xF7", drvSpi.info().Battery, "92%");
   await drvSpi.close();
 }
 

@@ -87,6 +87,11 @@ export class EpomakerDongleTransport implements FeatureReportTransport {
     return { ...this.lastStatus };
   }
 
+  /** Poll dongle-local 0xF7 status (no RF traffic to keyboard) to refresh battery & charging state. */
+  async refreshStatus(): Promise<DongleStatus> {
+    return this.pollStatus();
+  }
+
   private async pollStatus(): Promise<DongleStatus> {
     await this.inner.sendFeature(PKT_STATUS);
     if (this.stepDelayMs > 0) await sleep(this.stepDelayMs);

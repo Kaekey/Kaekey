@@ -72,6 +72,9 @@
       desc="Real-time analog depth graph for the last pressed key (click any key below to lock it).">
       {#snippet actions()}
         <div class="row gap wrap">
+          {#if app.driver?.wireless}
+            <span class="badge off" title="Paced for 2.4 GHz wireless stability — plug in USB for ~30 Hz">2.4G · ~8 Hz</span>
+          {/if}
           {#if locked && watchedId}
             <button class="btn small ghost" onclick={() => (locked = false)}>Auto-follow</button>
           {/if}

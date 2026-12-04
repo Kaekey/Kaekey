@@ -134,6 +134,17 @@ export class LocalServerDriver extends Driver {
 
   async close() { await api(this.base, "POST", "disconnect"); }
 
+  override get wireless(): boolean {
+    return /2\.4|dongle/i.test(this.facts.connection ?? "");
+  }
+
+  override async refreshStatus(signal?: AbortSignal): Promise<void> {
+    const s = await api<ServerState>(this.base, "GET", "state", undefined, { signal });
+    if (s.info) {
+      this.facts = Object.fromEntries(Object.entries(s.info).map(([k, v]) => [k.replace(/_/g, " "), String(v)]));
+    }
+  }
+
   info() { return this.facts; }
 
   async getKeySettings(signal?: AbortSignal): Promise<KeyMap<KeySettings>> {
