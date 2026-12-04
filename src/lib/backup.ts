@@ -41,10 +41,17 @@ export interface ImportResult {
   reconnects: boolean;
 }
 
+export interface ExportOptions {
+  includeMacros?: boolean;
+  includeDevice?: boolean;
+}
+
 export async function exportBackup(
   driver: Driver,
   onProgress?: (step: string) => void,
+  options: ExportOptions = {},
 ): Promise<ViberBackup> {
+  const { includeMacros = true, includeDevice = true } = options;
   const backup: ViberBackup = {
     format: BACKUP_FORMAT,
     version: BACKUP_VERSION,
@@ -96,12 +103,12 @@ export async function exportBackup(
     backup.advancedKeys = await driver.getAdvancedKeys();
   }
 
-  if (driver.has("macros")) {
+  if (includeMacros && driver.has("macros")) {
     onProgress?.("Reading onboard macros…");
     backup.macros = (await driver.getMacros()).slots;
   }
 
-  if (driver.has("polling_rate") || driver.has("os_mode")) {
+  if (includeDevice && (driver.has("polling_rate") || driver.has("os_mode"))) {
     onProgress?.("Reading device settings…");
     const dev = await driver.getDeviceSettings();
     const { pollingRates: _omit, ...rest } = dev;
@@ -109,6 +116,30 @@ export async function exportBackup(
   }
 
   return backup;
+}
+
+/** Duplicate all per-profile settings (actuation, RT, deadzones, switches, keymaps, advanced keys,
+ *  lighting) from `sourceProfile` into `targetProfile` without rewriting global macros or polling rate. */
+export async function cloneProfile(
+  driver: Driver,
+  sourceProfile: number,
+  targetProfile: number,
+  onProgress?: (step: string) => void,
+): Promise<ImportResult> {
+  if (!driver.has("profiles")) throw new Error("This keyboard does not support multiple profiles");
+  if (sourceProfile === targetProfile) throw new Error("Choose two different profiles to clone");
+  const cur = (await driver.getProfiles()).active;
+  if (cur !== sourceProfile) {
+    onProgress?.(`Switching to Profile ${sourceProfile + 1}…`);
+    await driver.setActiveProfile(sourceProfile);
+  }
+  const snapshot = await exportBackup(driver, onProgress, {
+    includeMacros: false,
+    includeDevice: false,
+  });
+  onProgress?.(`Switching to Profile ${targetProfile + 1}…`);
+  await driver.setActiveProfile(targetProfile);
+  return importBackup(driver, snapshot, onProgress);
 }
 
 export function validateBackup(raw: unknown): ViberBackup {

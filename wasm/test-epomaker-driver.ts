@@ -5,7 +5,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { exportBackup, importBackup, validateBackup } from "../src/lib/backup.ts";
+import { cloneProfile, exportBackup, importBackup, validateBackup } from "../src/lib/backup.ts";
 import { EpomakerCore, KEY_LIGHT_MODE, MAG_MODE, OS_MODE, SIDE_LIGHT_MODE, SUBOP } from "../src/lib/core/epomaker-core.ts";
 import { EPOMAKER_SWITCH_TYPES, EpomakerDriver } from "../src/lib/drivers/epomaker.ts";
 import { LocalServerDriver } from "../src/lib/drivers/local-server.ts";
@@ -18,6 +18,7 @@ import {
   textToMacroEvents,
   validateSingleMacro,
 } from "../src/lib/epomaker-macro.ts";
+import { buildZoneTemplate, keyGroupsFor, matchingSettingKeys } from "../src/lib/key-groups.ts";
 import { renderAudioVisualizer, sampleScreenToKeys } from "../src/lib/live-fx.ts";
 import { BUILTIN_SWITCH_CATALOG, fluxTierOf, matchFirmwarePreset } from "../src/lib/switch-catalog.ts";
 import { EpomakerDongleTransport } from "../src/lib/transport/epomaker-dongle.ts";
@@ -1088,6 +1089,100 @@ eq("Short 3.2mm S-down custom switch emits deadzoneHint & polarityWarning", [Boo
   await drvSpi.refreshStatus();
   eq("refreshStatus() updates wireless battery/charging via dongle-local 0xF7", drvSpi.info().Battery, "92%");
   await drvSpi.close();
+}
+
+// Smart key selection groups, matchingSettingKeys & per-key RGB zone templates
+{
+  const groups = keyGroupsFor(def);
+  const byId = Object.fromEntries(groups.map((g) => [g.id, g.keys]));
+  eq("keyGroupsFor produces WASD (4), Arrows (4), Alphas (26), Numbers (10), F-row (12)", [
+    byId.wasd?.length,
+    byId.arrows?.length,
+    byId.alphas?.length,
+    byId.numbers?.length,
+    byId.frow?.length,
+  ], [4, 4, 26, 10, 12]);
+  eq("keyGroupsFor modifiers includes JIS keys (muhenkan/henkan/kana)", [
+    byId.modifiers?.includes("muhenkan"),
+    byId.modifiers?.includes("henkan"),
+    byId.modifiers?.includes("kana"),
+  ], [true, true, true]);
+
+  const sampleSettings = {
+    w: { actuation: 0.4, release: 0.4, rt: true, rtPress: 0.1, rtRelease: 0.1, topDeadzone: 0.1, bottomDeadzone: 0.1, switchType: 1 },
+    a: { actuation: 0.4, release: 0.4, rt: true, rtPress: 0.1, rtRelease: 0.1, topDeadzone: 0.1, bottomDeadzone: 0.1, switchType: 1 },
+    s: { actuation: 1.5, release: 1.5, rt: false, rtPress: 0.2, rtRelease: 0.2, topDeadzone: 0.1, bottomDeadzone: 0.1, switchType: 1 },
+    d: { actuation: 0.4, release: 0.4, rt: true, rtPress: 0.2, rtRelease: 0.2, topDeadzone: 0.1, bottomDeadzone: 0.1, switchType: 4 },
+  };
+  eq("matchingSettingKeys switch scope", matchingSettingKeys(sampleSettings, "w", "switch").sort(), ["a", "s", "w"]);
+  eq("matchingSettingKeys rt scope", matchingSettingKeys(sampleSettings, "w", "rt").sort(), ["a", "w"]);
+  eq("matchingSettingKeys actuation scope", matchingSettingKeys(sampleSettings, "w", "actuation").sort(), ["a", "d", "w"]);
+  eq("matchingSettingKeys all scope", matchingSettingKeys(sampleSettings, "w", "all").sort(), ["a", "w"]);
+
+  const totalKeys = def.layout.flat().length;
+  const accent: [number, number, number] = [124, 92, 255];
+  const tplWasd = buildZoneTemplate(def, "wasd", accent, sampleSettings);
+  const tplGaming = buildZoneTemplate(def, "gaming", accent, sampleSettings);
+  const tplMods = buildZoneTemplate(def, "modifiers", accent, sampleSettings);
+  const tplTwoTone = buildZoneTemplate(def, "two-tone", accent, sampleSettings);
+  const tplHeatmap = buildZoneTemplate(def, "heatmap", accent, sampleSettings);
+  const tplClear = buildZoneTemplate(def, "clear", accent, sampleSettings);
+
+  eq("all zone templates populate every key on the board", [
+    Object.keys(tplWasd).length,
+    Object.keys(tplGaming).length,
+    Object.keys(tplMods).length,
+    Object.keys(tplTwoTone).length,
+    Object.keys(tplHeatmap).length,
+    Object.keys(tplClear).length,
+  ], [totalKeys, totalKeys, totalKeys, totalKeys, totalKeys, totalKeys]);
+  eq("wasd template highlights WASD with exact accent and dims other keys", [
+    tplWasd.w, tplWasd.a, JSON.stringify(tplWasd.k) !== JSON.stringify(accent),
+  ], [accent, accent, true]);
+  eq("gaming template separates WASD, gaming abilities, and background", [
+    tplGaming.w,
+    JSON.stringify(tplGaming.q) !== JSON.stringify(tplGaming.w),
+    JSON.stringify(tplGaming.q) !== JSON.stringify(tplGaming.p),
+  ], [accent, true, true]);
+  eq("modifiers template highlights esc/f1 and dims alpha keys", [
+    tplMods.esc, tplMods.f1, JSON.stringify(tplMods.a) !== JSON.stringify(accent),
+  ], [accent, accent, true]);
+  eq("two-tone template transitions left-to-right across the board",
+    JSON.stringify(tplTwoTone.esc) !== JSON.stringify(tplTwoTone.bksp), true);
+  eq("heatmap template colours shallow key (w=0.4mm) warmer than deep key (s=1.5mm)",
+    tplHeatmap.w[0] > tplHeatmap.s[0], true);
+  eq("clear template sets all keys to [0, 0, 0]", [tplClear.w, tplClear.esc], [[0, 0, 0], [0, 0, 0]]);
+}
+
+// One-click cloneProfile (Profile 0 -> Profile 2 without macro/device writes or USB reconnect)
+{
+  const trClone = new MockG84Transport();
+  const drvClone = new EpomakerDriver(def, trClone, core, {
+    sendDelayMs: 0, readDelayMs: 0, vendorSleepMs: 0, flashCommitMs: 0, livePacketDelayMs: 0,
+  });
+  await drvClone.open();
+  await drvClone.setActiveProfile(1); // start on a different profile than source=0
+  trClone.sent = [];
+
+  const steps: string[] = [];
+  const res = await cloneProfile(drvClone, 0, 2, (s) => steps.push(s));
+  eq("cloneProfile returns no warnings and no reconnects", res, { warnings: [], reconnects: false });
+  eq("cloneProfile leaves target profile active", (await drvClone.getProfiles()).active, 2);
+
+  const profileSwitches = trClone.sent.filter((p) => p[0] === 0x04).map((p) => p[1]);
+  eq("cloneProfile switches to source (0) then target (2)", profileSwitches, [0, 2]);
+  const touchedMacros = trClone.sent.some((p) => p[0] === 0x0b || p[0] === 0x8b);
+  const wroteGlobalDevice = trClone.sent.some((p) => [0x03, 0x06, 0x09, 0x17].includes(p[0]));
+  const wroteProfileRgb = trClone.sent.some((p) => p[0] === 0x0c) && trClone.sent.some((p) => p[0] === 0x07);
+  eq("cloneProfile skips global macros & polling/OS writes while copying profile lighting", [
+    touchedMacros, wroteGlobalDevice, wroteProfileRgb,
+  ], [false, false, true]);
+  eq("cloneProfile reports progress steps", steps.length >= 4, true);
+
+  let sameProfileErr = false;
+  try { await cloneProfile(drvClone, 1, 1); } catch { sameProfileErr = true; }
+  eq("cloneProfile rejects cloning a profile onto itself", sameProfileErr, true);
+  await drvClone.close();
 }
 
 console.log(`epomaker driver: ${pass} passed, ${fails.length} failed`);

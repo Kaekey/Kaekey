@@ -1,14 +1,63 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import Card from "../components/Card.svelte";
   import FeatureGate from "../components/FeatureGate.svelte";
-  import { exportBackup, importBackup, validateBackup } from "../lib/backup";
+  import { cloneProfile, exportBackup, importBackup, validateBackup } from "../lib/backup";
   import { app } from "../lib/state.svelte";
   import { toast } from "../lib/toasts.svelte";
 
   let busy = $state(false);
   let status = $state("");
+  let cloneStatus = $state("");
   let warnings = $state<string[]>([]);
   let fileInput: HTMLInputElement | undefined;
+  let cloneSrc = $state(0);
+  let cloneDst = $state(1);
+
+  $effect(() => {
+    const p = app.profiles;
+    if (!p || p.names.length < 2) return;
+    const count = p.names.length;
+    const active = p.active;
+    untrack(() => {
+      if (cloneSrc >= count) cloneSrc = active;
+      if (cloneDst >= count || cloneDst === cloneSrc) cloneDst = (cloneSrc + 1) % count;
+    });
+  });
+
+  function onCloneSrcChange(nextSrc: number) {
+    cloneSrc = nextSrc;
+    const count = app.profiles?.names.length ?? 0;
+    if (count > 1 && cloneDst === nextSrc) {
+      cloneDst = (nextSrc + 1) % count;
+    }
+  }
+
+  async function doCloneProfile() {
+    if (!app.driver || !app.profiles || busy || cloneSrc === cloneDst) return;
+    const src = cloneSrc;
+    const dst = cloneDst;
+    const srcLabel = app.profileName(src);
+    const dstLabel = app.profileName(dst);
+    busy = true;
+    warnings = [];
+    try {
+      const result = await cloneProfile(app.driver, src, dst, (s) => (cloneStatus = s));
+      warnings = result.warnings;
+      app.past = [];
+      app.future = [];
+      await Promise.all([app.loadSettings(), app.loadProfiles(), app.loadAdvanced()]);
+      app.revision++;
+      app.refreshInfo();
+      cloneStatus = "";
+      toast(`Cloned ${srcLabel} → ${dstLabel}`, "ok", 2600);
+    } catch (e) {
+      cloneStatus = "";
+      toast(`Clone failed: ${(e as Error).message}`, "error");
+    } finally {
+      busy = false;
+    }
+  }
 
   async function rename(i: number, name: string) {
     const old = app.profiles?.names[i] ?? "";
@@ -96,10 +145,35 @@
                     onkeydown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }} />
                 </div>
                 {#if active}<span class="badge ok">Active</span>
-                {:else}<button class="btn" onclick={() => app.switchProfile(i)}>Switch</button>{/if}
+                {:else}<button class="btn" disabled={busy} onclick={() => app.switchProfile(i)}>Switch</button>{/if}
               </li>
             {/each}
           </ul>
+          {#if app.profiles.names.length > 1}
+            <hr class="sep" />
+            <div class="field">
+              <span>Clone profile</span>
+              <div class="row gap wrap">
+                <select class="input" aria-label="Source profile" value={cloneSrc} disabled={busy}
+                  onchange={(e) => onCloneSrcChange(+e.currentTarget.value)}>
+                  {#each app.profiles.names as _, i}<option value={i}>{app.profileName(i)}</option>{/each}
+                </select>
+                <span class="muted" aria-hidden="true">→</span>
+                <select class="input" aria-label="Destination profile" bind:value={cloneDst} disabled={busy}>
+                  {#each app.profiles.names as _, i}
+                    {#if i !== cloneSrc}<option value={i}>{app.profileName(i)}</option>{/if}
+                  {/each}
+                </select>
+                <button class="btn" disabled={busy || !app.driver || cloneSrc === cloneDst} onclick={doCloneProfile}>
+                  Clone profile
+                </button>
+              </div>
+              {#if cloneStatus}
+                <p class="note">{cloneStatus}</p>
+              {/if}
+              <p class="note">Copies actuation, deadzones, rapid trigger, switches, keymaps, advanced keys and lighting into the target profile without touching global macros or polling rate.</p>
+            </div>
+          {/if}
           <p class="note">{canRename
             ? "Names are stored on the keyboard. The keyboard can also switch profiles with its own key combo."
             : "This keyboard stores numbered profiles only, so custom names are saved locally in this browser. You can also switch profiles with the keyboard's own key combo."}</p>

@@ -5,6 +5,7 @@
   import Slider from "../components/Slider.svelte";
   import Toggle from "../components/Toggle.svelte";
   import { isAbortError, type Driver } from "../lib/drivers/base";
+  import { buildZoneTemplate, type ZoneTemplateId } from "../lib/key-groups";
   import { type AudioVisMode, renderAudioVisualizer, sampleScreenToKeys } from "../lib/live-fx";
   import { app } from "../lib/state.svelte";
   import { toast } from "../lib/toasts.svelte";
@@ -15,6 +16,14 @@
   import { keyCenters, renderAngledWave } from "../lib/wave";
 
   const swatches = ["#ff3b5c", "#ff9f1a", "#ffe14d", "#3ddc84", "#22d3ee", "#7c5cff", "#ff5cf0", "#ffffff"];
+  const ZONE_TEMPLATES: { id: ZoneTemplateId; label: string; title: string }[] = [
+    { id: "wasd", label: "WASD accent", title: "Highlight WASD in your chosen colour over a soft complementary base" },
+    { id: "gaming", label: "Gaming zones", title: "Highlight WASD, FPS/MOBA ability keys and arrows in two accent tones" },
+    { id: "modifiers", label: "Modifiers accent", title: "Accent modifiers, F-row and navigation keys against a subtle alpha base" },
+    { id: "two-tone", label: "Two-tone gradient", title: "Smooth horizontal gradient from your chosen colour across the board" },
+    { id: "heatmap", label: "Actuation heatmap", title: "Colour every key by its current actuation depth (fast = red/orange, deep = blue)" },
+    { id: "clear", label: "Clear all (off)", title: "Turn all keys black (off) so you can paint only specific zones" },
+  ];
   const allKeys = $derived(app.def!.layout.flat());
   const centers = $derived(keyCenters(app.def!.layout));
   const toHex = ([r, g, b]: Rgb) => "#" + [r, g, b].map((v) => v.toString(16).padStart(2, "0")).join("");
@@ -495,6 +504,12 @@
     push(colors, "Rainbow");
   }
 
+  function applyZoneTemplate(id: ZoneTemplateId, label: string) {
+    if (!app.def) return;
+    const colors = buildZoneTemplate(app.def, id, hexToRgb(app.ui.color), app.settings);
+    push(colors, `Applied “${label}” template`);
+  }
+
   /** Keep the painted colours: save them per key to the selected slot and switch to the custom effect. */
   async function savePainted() {
     if (!info || info.customEffect == null) return;
@@ -852,6 +867,15 @@
           <button class="btn" onclick={() => push(paint(allKeys.map((k) => k.id)), "Filled all keys")}>Fill all</button>
           <button class="btn" onclick={rainbow}>Rainbow</button>
           <button class="btn ghost" onclick={stopPainting}>Stop painting</button>
+        </div>
+        <div class="field">
+          <span>Zone templates <small class="muted">(uses picked colour above)</small></span>
+          <div class="row gap wrap">
+            {#each ZONE_TEMPLATES as tpl (tpl.id)}
+              <button type="button" class="btn small" title={tpl.title}
+                onclick={() => applyZoneTemplate(tpl.id, tpl.label)}>{tpl.label}</button>
+            {/each}
+          </div>
         </div>
         {#if app.driver?.has("rgb_effects") && info?.customEffect != null}
           {#if customSlotCount > 1}

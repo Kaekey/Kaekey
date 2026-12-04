@@ -6,6 +6,7 @@
   import Toasts from "./components/Toasts.svelte";
   import { isAbortError } from "./lib/drivers/base";
   import { DRIVERS } from "./lib/drivers/registry";
+  import { keyGroupsFor, matchingSettingKeys, type MatchScope } from "./lib/key-groups";
   import { route } from "./lib/router.svelte";
   import { app } from "./lib/state.svelte";
   import { toast } from "./lib/toasts.svelte";
@@ -14,6 +15,52 @@
   const page = $derived(PAGES.find((p) => p.id === route.id) ?? PAGES[0]);
   const showKeyboard = $derived(app.connected && page.keyboard !== "hidden");
   const rail = $derived(page.id === "settings" || page.id === "help" ? page.id : "keyboard");
+  const keyGroups = $derived(app.def ? keyGroupsFor(app.def) : []);
+  const matchScope = $derived<MatchScope>(
+    page.id === "switches" ? "switch"
+    : page.id === "rapid" ? "rt"
+    : page.id === "actuation" ? "actuation"
+    : "all",
+  );
+  const matchScopeTitle = $derived(
+    matchScope === "switch" ? "Select all keys using the same switch type as the selected key"
+    : matchScope === "rt" ? "Select all keys with the same Rapid Trigger settings"
+    : matchScope === "actuation" ? "Select all keys with the same actuation & deadzone settings"
+    : "Select all keys sharing actuation, Rapid Trigger & switch settings",
+  );
+
+  function isGroupActive(keys: string[]) {
+    return keys.length > 0 && keys.every((id) => app.selection.has(id));
+  }
+
+  function pickGroup(keys: string[], additive: boolean) {
+    const allIn = keys.every((id) => app.selection.has(id));
+    if (additive) {
+      if (allIn) for (const id of keys) app.selection.delete(id);
+      else for (const id of keys) app.selection.add(id);
+      return;
+    }
+    const exactOnly = allIn && app.selection.size === keys.length;
+    app.selection.clear();
+    if (!exactOnly) for (const id of keys) app.selection.add(id);
+  }
+
+  function invertSelection() {
+    if (!app.def) return;
+    const prev = new Set(app.selection);
+    app.selection.clear();
+    for (const k of app.def.layout.flat()) {
+      if (!prev.has(k.id)) app.selection.add(k.id);
+    }
+  }
+
+  function selectSameSettings() {
+    const ref = [...app.selection][0];
+    if (!ref || !app.settings) return;
+    const matches = matchingSettingKeys(app.settings, ref, matchScope);
+    app.selection.clear();
+    for (const id of matches) app.selection.add(id);
+  }
 
   // Boot: definitions, then the last demo device (if any).
   $effect(() => { app.loadDefinitions().then(() => app.restoreLastDevice(DRIVERS)); });
@@ -193,6 +240,20 @@
     {#if showKeyboard && app.def}
       <section class="kb-area" aria-label="Keyboard">
         <Keyboard def={app.def} overlay={page.overlay} mode={page.keyboard === "select" ? "select" : "view"} />
+        {#if page.keyboard === "select" && keyGroups.length}
+          <div class="select-bar" role="toolbar" aria-label="Quick key selection">
+            {#each keyGroups as grp (grp.id)}
+              <button type="button" class="sel-chip" class:active={isGroupActive(grp.keys)}
+                title="Select {grp.label} ({grp.keys.length} keys · Shift+click to add/remove)"
+                onclick={(e) => pickGroup(grp.keys, e.shiftKey)}>{grp.label}</button>
+            {/each}
+            <span class="select-sep" aria-hidden="true"></span>
+            <button type="button" class="sel-chip" disabled={!app.selection.size || !app.settings}
+              title={matchScopeTitle} onclick={selectSameSettings}>Same settings</button>
+            <button type="button" class="sel-chip" disabled={!app.selection.size}
+              title="Invert current selection" onclick={invertSelection}>Invert</button>
+          </div>
+        {/if}
       </section>
     {/if}
 
@@ -200,7 +261,11 @@
       <h2>{page.title}</h2>
       {#if showKeyboard && page.keyboard === "select"}
         <div class="row gap">
-          {#if app.selection.size}<span class="muted small">{app.selection.size} selected</span>{/if}
+          {#if app.selection.size}
+            <span class="muted small">{app.selection.size} selected</span>
+          {:else}
+            <span class="muted small">Click or drag box to select</span>
+          {/if}
           <button class="btn small" onclick={() => app.selectAll()}>Select all</button>
           <button class="btn small ghost" disabled={!app.selection.size} onclick={() => app.selection.clear()}>Clear</button>
         </div>

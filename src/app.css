@@ -259,6 +259,21 @@ input[type=color] { width: 44px; height: 32px; border: 1px solid var(--line); bo
 .board.compact .sub, .board.compact .dot, .board.compact .key-adv, .board.compact .key-sw { display: none; }
 .readonly .key { cursor: default; }
 .readonly .key:hover { box-shadow: none; }
+.kb:not(.readonly) .board-frame { cursor: crosshair; user-select: none; touch-action: none; }
+.marquee { position: absolute; z-index: 4; pointer-events: none; border-radius: 6px;
+  border: 1.5px solid var(--accent); background: color-mix(in oklab, var(--accent) 18%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--accent) 25%, transparent); }
+.marquee.removing { border-color: var(--err); background: color-mix(in oklab, var(--err) 16%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--err) 25%, transparent); }
+.select-bar { display: flex; align-items: center; justify-content: center; gap: 6px; flex-wrap: wrap; padding-top: 4px; }
+.select-sep { width: 1px; height: 16px; background: var(--line); margin: 0 2px; }
+.sel-chip { padding: 4px 9px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel);
+  color: var(--muted); font-size: 12px; font-weight: 550; cursor: pointer;
+  transition: border-color .15s, color .15s, background .15s; }
+.sel-chip:hover:not(:disabled) { border-color: var(--accent); color: var(--text); }
+.sel-chip.active { border-color: var(--accent); color: var(--text);
+  background: color-mix(in oklab, var(--accent) 18%, var(--panel)); }
+.sel-chip:disabled { opacity: .45; cursor: not-allowed; }
 
 /* ---- dialog & toasts ----------------------------------------------------- */
 dialog { width: min(520px, calc(100vw - 32px)); border: 1px solid var(--line); border-radius: 18px; padding: 0;
