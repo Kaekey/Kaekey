@@ -1,6 +1,6 @@
 // Hardware test: real AulaDriver + wasm core against a connected AULA keyboard.
 //   npm run test:hw
-// Every change is reversible and restored: an RT change on S, live colours, saved
+// Every change is reversible and restored: an RT change, dead zones and the switch type on S, live colours, saved
 // lighting, saved per-key colours, a profile name, Win-lock, Win/Mac mode, a profile
 // switch, a remap of Insert and each advanced-key type on Insert / Delete. The polling
 // rate isn't changed here (the keyboard re-enumerates); aula_device.py covers it.
@@ -48,6 +48,23 @@ try {
   await driver.setRapidTrigger(["s"], { enabled: s0.rt, press: s0.rtPress, release: s0.rtRelease });
   const s3 = (await driver.getKeySettings()).s;
   check("S restored", JSON.stringify(s3) === JSON.stringify(s0), JSON.stringify(s3));
+
+  // dead zones and switch type on S: change, check, restore
+  if (driver.has("deadzones")) {
+    const top = s0.topDeadzone === 0.3 ? 0.31 : 0.3, bottom = s0.bottomDeadzone === 0.4 ? 0.41 : 0.4;
+    await driver.setDeadzones(["s"], { top, bottom });
+    const d1 = (await driver.getKeySettings()).s;
+    check(`dead zones on S to ${top}/${bottom} mm`, close(d1.topDeadzone ?? -1, top) && close(d1.bottomDeadzone ?? -1, bottom));
+    await driver.setDeadzones(["s"], { top: s0.topDeadzone, bottom: s0.bottomDeadzone });
+  }
+  if (driver.switchTypes.length > 1 && s0.switchType != null) {
+    const sw = s0.switchType === 1 ? 0 : 1;
+    await driver.setSwitchType(["s"], sw);
+    check(`switch on S to ${driver.switchTypes[sw].name}`, (await driver.getKeySettings()).s.switchType === sw);
+    await driver.setSwitchType(["s"], s0.switchType);
+  }
+  check("S dead zones and switch restored", JSON.stringify((await driver.getKeySettings()).s) === JSON.stringify(s0));
+
   const after = await driver.getKeySettings();
   check("no other key changed", JSON.stringify(after) === JSON.stringify(before));
 
@@ -118,6 +135,7 @@ try {
     return out;
   };
   const fields0 = await readAll();
+  const adv0 = (await driver.getAdvancedKeys()).length; // advanced keys already on the keyboard stay
   try {
     const km0 = await driver.getKeymap(0);
     await driver.setKeymap(0, { ins: 104 });
@@ -139,10 +157,10 @@ try {
       check(`advanced key ${item.type}`, JSON.stringify(got) === JSON.stringify(item), JSON.stringify(got));
     }
     await driver.clearAdvancedKey("del");
-    check("advanced keys cleared (pair partner too)", (await driver.getAdvancedKeys()).length === 0);
+    check("advanced keys cleared (pair partner too)", (await driver.getAdvancedKeys()).length === adv0);
     await driver.setAdvancedKey(items[0]);
     await driver.setAdvancedKey(items[2]);
-    check("two advanced keys listed", (await driver.getAdvancedKeys()).length === 2);
+    check("two advanced keys listed", (await driver.getAdvancedKeys()).length === adv0 + 2);
     await driver.clearAdvancedKey("ins");
     await driver.clearAdvancedKey("del");
   } finally {

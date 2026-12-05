@@ -1,4 +1,4 @@
-// AULA protocol core, ABI v2 (see ../../ABI.md). AssemblyScript implementation.
+// AULA protocol core, ABI v3 (see ../../ABI.md). AssemblyScript implementation.
 //
 // Sans-I/O: builds request reports and parses replies. No imports, no allocator:
 // everything goes through four fixed buffers, so a Rust (or any) reimplementation can
@@ -34,6 +34,7 @@ const CMD_DUEL: i32 = 0x2d;
 
 const ORDER_PROFILE_NAME: i32 = 70;
 const PROFILE_NAME_LEN: i32 = 50;
+const ORDER_SWITCH_LIST: i32 = 118;
 
 const PRGB_COLORS: i32 = 5;      // 7 x (B, G, R, 0xFF)
 const PRGB_BITMAP: i32 = 37;     // bit0 on, bit1 direction, bit4 super response; other bits kept
@@ -79,7 +80,7 @@ function finish(): i32 {
 
 // ---- meta --------------------------------------------------------------------
 
-export function abi_version(): i32 { return 2; }
+export function abi_version(): i32 { return 3; }
 export function tx_ptr(): i32 { return <i32>TX; }
 export function rx_ptr(): i32 { return <i32>RX; }
 export function arg_ptr(): i32 { return <i32>ARG; }
@@ -386,6 +387,21 @@ export function dec_socd(): i32 {
   if (rx_match(CMD_SOCD, 0) == 0) return ERR_REPLY;
   for (let i = 0; i < 10; i++) out(i, pl(1 + i));
   return 10;
+}
+
+/** Switch list reply (order 118) -> OUT: switch ids as u16le, in the keyboard's order (per-key
+ *  field 25 stores a position in this list). The reply holds big-endian u16 ids from payload[2],
+ *  ended by 0 or 0xFFFF. Returns the count. */
+export function dec_switch_list(): i32 {
+  if (rx_match(CMD_GENERIC, ORDER_SWITCH_LIST) == 0) return ERR_REPLY;
+  let n = 0;
+  for (let at = 2; at + 1 < REPORT - 4; at += 2) {
+    const id = (pl(at) << 8) | pl(at + 1);
+    if (id == 0 || id == 0xffff) break;
+    out16(n * 2, id);
+    n++;
+  }
+  return n;
 }
 
 // ---- AULA rules --------------------------------------------------------------

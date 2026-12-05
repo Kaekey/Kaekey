@@ -36,6 +36,23 @@
     return [...counts.values()].sort((a, b) => b.count - a.count);
   });
 
+  const switchCatalog = $derived(!!app.driver?.switchCatalog);
+  const releasePoint = $derived(app.driver?.releasePoint ?? true);
+  // Plain switch list (no catalogue): the selected keys' switch, or -1 when they differ.
+  const selectedSwitch = $derived.by(() => {
+    const ids = new Set(selected.map((id) => app.settings?.[id]?.switchType));
+    if (ids.size !== 1) return -1;
+    const [v] = ids;
+    return v ?? -1;
+  });
+
+  function setSwitch(switchId: number) {
+    if (!selected.length || switchId < 0) return;
+    const keys = [...selected];
+    const name = switchTypes.find((s) => s.id === switchId)?.name ?? `Switch ${switchId}`;
+    app.apply(`${name} on ${plural(keys.length, "key")}`, (d) => d.setSwitchType(keys, switchId), { keys });
+  }
+
   function setDz(change: DeadzoneChange, label: string) {
     if (!selected.length) return;
     const keys = [...selected];
@@ -80,7 +97,10 @@
 
   {#if app.driver?.has("deadzones")}
     <FeatureGate feature="deadzones">
-      <Card title="Deadzones & release travel" desc="Ignore tiny sensor noise at the top or bottom of a keypress, or set an independent release point.">
+      <Card title={releasePoint ? "Deadzones & release travel" : "Deadzones"}
+        desc={releasePoint
+          ? "Ignore tiny sensor noise at the top or bottom of a keypress, or set an independent release point."
+          : "Ignore tiny sensor noise at the top or bottom of a keypress."}>
         <div class="grid two">
           <TravelDiagram
             label={firstId ? app.keyName(firstId) : "Select a key"}
@@ -107,6 +127,7 @@
                 ends={["0.00 mm (none)", "1.00 mm"]}
                 onchange={(v) => setDz({ bottom: v }, `Bottom deadzone ${fmt(v)} mm`)} />
             </div>
+            {#if releasePoint}
             <div class="field">
               <div class="row between">
                 <span>Release point</span>
@@ -121,6 +142,7 @@
                 ends={[`${t.min} mm`, `${t.max} mm`]}
                 onchange={(v) => setDz({ release: v }, `Release point ${fmt(v)} mm`)} />
             </div>
+            {/if}
           </div>
         </div>
       </Card>
@@ -142,7 +164,32 @@
     </Card>
   {/if}
 
-  {#if switchTypes.length > 0}
+  {#if switchTypes.length > 0 && !switchCatalog}
+    <Card title="Switch type" desc="Tell the keyboard which magnetic switch each key has, so it reads the travel correctly.">
+      <label class="field">
+        <span>Selected keys</span>
+        <select class="input" value={selectedSwitch} {disabled} onchange={(e) => setSwitch(+e.currentTarget.value)}>
+          {#if selectedSwitch === -1}
+            <option value={-1} disabled>{selected.length ? "Mixed" : "Select keys first"}</option>
+          {/if}
+          {#each switchTypes as sw (sw.id)}
+            <option value={sw.id}>{sw.name}{sw.travel ? ` (${sw.travel})` : ""}</option>
+          {/each}
+        </select>
+      </label>
+      {#if switchSummary.length > 0}
+        <div class="row wrap gap small" style="margin-top: 10px">
+          {#each switchSummary as s}
+            <span class="row" style="gap: 6px">
+              <span style="width: 9px; height: 9px; border-radius: 50%; display: inline-block; background: {s.color}"></span>
+              <strong>{s.name}</strong>
+              <span class="muted">({s.count})</span>
+            </span>
+          {/each}
+        </div>
+      {/if}
+    </Card>
+  {:else if switchTypes.length > 0}
     <Card title="Installed magnetic switches"
       desc="Assign native, third-party, or custom Hall-effect switch calibration profiles per key in the Switch Selector.">
       {#snippet actions()}

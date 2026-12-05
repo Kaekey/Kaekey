@@ -95,7 +95,7 @@
   function setAllSwitches(switchId: number) {
     const keys = app.driver?.keyIds ?? [];
     if (!keys.length) return;
-    const nativeSw = NATIVE_SWITCH_PRESETS.find((s) => s.nativePresetId === switchId);
+    const nativeSw = app.driver?.switchCatalog ? NATIVE_SWITCH_PRESETS.find((s) => s.nativePresetId === switchId) : undefined;
     if (nativeSw) {
       void app.assignCatalogSwitch(keys, nativeSw);
       return;
