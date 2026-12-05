@@ -10,7 +10,8 @@ import {
 } from "../core/aula-core.ts";
 import type { ReportTransport } from "../transport/types.ts";
 import type {
-  AdvancedKey, DeviceSettings, KeyboardDefinition, KeyMap, KeySettings, LightingInfo, LightingSettings, ProfileInfo, Rgb,
+  AdvancedKey, DeviceSettings, EffectDirectionControl, KeyboardDefinition, KeyMap, KeySettings, LightingInfo, LightingSettings,
+  ProfileInfo, Rgb,
 } from "../types.ts";
 import { Driver, type Feature, type RapidTriggerChange } from "./base.ts";
 
@@ -25,6 +26,16 @@ export const AULA_EFFECTS = [
   "Custom (per-key)",
 ];
 export const AULA_SLEEP_OPTIONS = [0, 1, 2, 3, 5, 10, 15, 20, 25, 30, 45, 60, 120];
+const AULA_ANGLE_2WAY: EffectDirectionControl = {
+  kind: "angle",
+  angles: [
+    { value: 0, angle: 0, label: "Left → Right" },
+    { value: 1, angle: 180, label: "Right → Left" },
+  ],
+};
+export const AULA_EFFECT_DIRECTIONS: Record<number, EffectDirectionControl> = Object.fromEntries(
+  Array.from({ length: 20 }, (_, i) => [i + 1, AULA_ANGLE_2WAY]),
+);
 
 const chunks = <T>(xs: T[], n: number) => Array.from({ length: Math.ceil(xs.length / n) }, (_, i) => xs.slice(i * n, i * n + n));
 
@@ -245,8 +256,9 @@ export class AulaDriver extends Driver {
   // ---- saved lighting ----------------------------------------------------------
 
   private toSettings(l: LightingStruct): LightingSettings {
+    const direction = !!(l.bitmap & LIGHT.direction);
     return {
-      on: !!(l.bitmap & LIGHT.on), direction: !!(l.bitmap & LIGHT.direction), superResponse: !!(l.bitmap & LIGHT.superResponse),
+      on: !!(l.bitmap & LIGHT.on), direction, option: direction ? 1 : 0, superResponse: !!(l.bitmap & LIGHT.superResponse),
       effect: l.effect, brightness: l.brightness, speed: l.speed, sleepMinutes: l.sleep, staticColor: l.staticColor,
       effectColor: l.effectColor, colors: l.colors,
     };
@@ -259,7 +271,7 @@ export class AulaDriver extends Driver {
       ? this.toSettings(this.core.decodeLighting(this.fakePrgbReply(this.savedLighting)))
       : this.toSettings(this.core.decodeLighting(reply));
     return { settings, effects: AULA_EFFECTS, customEffect: LIGHT.customEffect, staticEffect: 0, maxBrightness: 4, maxSpeed: 4,
-      sleepOptions: AULA_SLEEP_OPTIONS };
+      sleepOptions: AULA_SLEEP_OPTIONS, effectDirections: AULA_EFFECT_DIRECTIONS };
   }
 
   /** A lighting reply carrying `payload`, so saved payloads go through the same decoder. */
@@ -276,8 +288,9 @@ export class AulaDriver extends Driver {
     if (s.effect < 0 || s.effect >= AULA_EFFECTS.length || s.brightness < 0 || s.brightness > 4 || s.speed < 0 || s.speed > 4) {
       throw new Error("effect, brightness or speed out of range");
     }
+    const direction = change.option != null ? change.option !== 0 : s.direction;
     const payload = this.core.lightingMerge(current, {
-      bitmap: (s.on ? LIGHT.on : 0) | (s.direction ? LIGHT.direction : 0) | (s.superResponse ? LIGHT.superResponse : 0),
+      bitmap: (s.on ? LIGHT.on : 0) | (direction ? LIGHT.direction : 0) | (s.superResponse ? LIGHT.superResponse : 0),
       brightness: s.brightness, effect: s.effect, speed: s.speed, sleep: s.sleepMinutes, staticColor: s.staticColor,
       effectColor: s.effectColor, colors: s.colors,
     });

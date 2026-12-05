@@ -2,8 +2,10 @@
 <script lang="ts">
   import { app } from "../lib/state.svelte";
   import type { Keycode } from "../lib/types";
-  let { value, label, disabled = false, onpick }: {
-    value: number | null; label: string; disabled?: boolean; onpick: (code: number) => void;
+  let { value, label, disabled = false, filter, onpick }: {
+    value: number | null; label: string; disabled?: boolean;
+    filter?: (k: Keycode) => boolean;
+    onpick: (code: number) => void;
   } = $props();
 
   let open = $state(false);
@@ -13,6 +15,7 @@
     const needle = q.trim().toLowerCase();
     const out = new Map<string, Keycode[]>();
     for (const k of app.keycodes) {
+      if (filter && !filter(k)) continue;
       if (needle && !k.name.toLowerCase().includes(needle) && !k.group.toLowerCase().includes(needle)) continue;
       out.set(k.group, [...(out.get(k.group) ?? []), k]);
     }

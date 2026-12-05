@@ -13,6 +13,7 @@ keyboard protocol lives in a small **WebAssembly** core.
 | Keyboard | Status |
 |---|---|
 | AULA WIN 68 HE MAX | Full support |
+| Epomaker G84 HE JIS | Full support |
 
 More can be added with a JSON definition and a driver (see below). **Demo devices** let you try
 every page without hardware.
@@ -22,7 +23,7 @@ every page without hardware.
 - **Per-key performance:** actuation point and rapid trigger, with a live key-travel view.
 - **Lighting:** saved effect, brightness, speed, direction, sleep timer and colour slots; live
   painting; saving painted keys as per-key colours.
-- **Profiles:** switch and rename the onboard profiles.
+- **Profiles:** switch and (where supported) rename the onboard profiles.
 - **Remapping:** 4 layers (base + Fn1–3) with a searchable key picker; Win/Mac mode and Win-lock.
 - **Advanced keys:** mod-tap, toggle, release trigger, dynamic keystroke (experimental),
   multi-point, SOCD and depth duel (of two keys, the deeper-pressed one wins).
@@ -41,16 +42,16 @@ npm run check      # type-check (svelte-check)
 npm run build      # static site in dist/
 npm run preview    # serve the build at http://127.0.0.1:4173
 
-npm run test:core  # protocol core vs golden vectors (any .wasm: npm run test:core -- x.wasm)
+npm run test:core  # protocol cores vs golden vectors + Epomaker driver tests
 npm run test:hw    # real driver + core against a plugged-in keyboard (Linux hidraw)
 ```
 
-`dev`, `build` and the tests compile the AssemblyScript core first (`npm run build:wasm`).
+`dev`, `build` and the tests compile the AssemblyScript cores first (`npm run build:wasm`).
 `dist/` is plain static files with relative paths, so it can go on any static host. WebHID needs
 HTTPS or `localhost`.
 
-Open **Devices → AULA (WebHID)** and pick your keyboard. After the first time it appears under
-**Paired keyboards** and reconnects automatically on reload.
+Open **Devices → AULA (WebHID)** or **Devices → Epomaker (WebHID)** and pick your keyboard. After
+the first time it appears under **Paired keyboards** and reconnects automatically on reload.
 
 On Linux, Chromium needs read/write access to the keyboard's `/dev/hidraw*` node (usually a udev
 `uaccess` rule; it already works if the vendor's web driver works).
@@ -58,9 +59,9 @@ On Linux, Chromium needs read/write access to the keyboard's `/dev/hidraw*` node
 ## Architecture
 
 ```
-UI (Svelte)  →  Driver interface (base.ts)  →  AulaDriver (aula.ts)
-                                                 ├─ protocol core: public/wasm/aula_core.wasm (ABI: wasm/ABI.md)
-                                                 └─ ReportTransport: WebHID (browser) · hidraw (tests)
+UI (Svelte)  →  Driver interface (base.ts)  →  AulaDriver (aula.ts) · EpomakerDriver (epomaker.ts)
+                                                 ├─ protocol cores: public/wasm/{aula,epomaker}_core.wasm
+                                                 └─ Transport: WebHID (browser) · hidraw/mock (tests)
 ```
 
 - **Protocol core (WebAssembly):** builds and parses the keyboard's reports, plus rules such as

@@ -3,8 +3,9 @@
   import FeatureGate from "../components/FeatureGate.svelte";
   import KeyPicker from "../components/KeyPicker.svelte";
   import Slider from "../components/Slider.svelte";
+  import { isAbortError } from "../lib/drivers/base";
   import { app } from "../lib/state.svelte";
-  import type { AdvancedKey, AdvancedKeyType } from "../lib/types";
+  import type { AdvancedKey, AdvancedKeyType, Keycode } from "../lib/types";
 
   type Editable = Exclude<AdvancedKeyType, "macro" | "unknown">;
   const TYPES: { type: Editable; name: string; desc: string; pair?: boolean }[] = [
@@ -13,6 +14,7 @@
     { type: "release", name: "Release trigger", desc: "Fire an action when the key is released." },
     { type: "dks", name: "Dynamic keystroke", desc: "Up to 4 actions on press, bottom-out and release stages." },
     { type: "multi_point", name: "Multi-point", desc: "Different actions at up to 3 press depths." },
+    { type: "combo_burst", name: "Combo burst", desc: "Presses 2 or 3 keys simultaneously from a single keypress." },
     { type: "socd", name: "SOCD", desc: "Two keys that cancel each other (e.g. A / D strafing).", pair: true },
     { type: "depth_duel", name: "Depth duel", desc: "Two keys face off: whichever is pressed deeper wins.", pair: true },
   ];
@@ -22,9 +24,23 @@
   const STAGES = [["Press", 0x01], ["…", 0x02], ["Bottom out", 0x04], ["Held", 0x18], ["Leave bottom", 0x20], ["…", 0x40], ["Release", 0x80]] as const;
 
   const t = $derived(app.def!.travel);
+  const supported = $derived(app.driver?.advancedKeyTypes ?? null);
+  const availableTypes = $derived(supported ? TYPES.filter((x) => supported.has(x.type)) : TYPES);
+  const isEpomaker = $derived(app.def?.driver === "epomaker");
+  // Only offer keycodes this keyboard can store in an advanced key.
+  const keyFilter = $derived.by(() => {
+    const ok = app.driver?.advancedKeyCode;
+    return ok ? (k: Keycode) => ok(k.code) : undefined;
+  });
   const selected = $derived([...app.selection]);
   let type = $state<Editable>("mod_tap");
   const meta = $derived(TYPES.find((x) => x.type === type)!);
+
+  $effect(() => {
+    if (availableTypes.length && !availableTypes.some((x) => x.type === type)) {
+      type = availableTypes[0].type;
+    }
+  });
 
   // form values
   let tap = $state<number | null>(null), hold = $state<number | null>(null), holdMs = $state(200);
@@ -37,20 +53,35 @@
 
   $effect(() => {
     void app.revision;
-    if (app.driver?.has("advanced_keys")) load();
+    void app.driver;
+    if (!app.driver?.has("advanced_keys")) return;
+    const ac = new AbortController();
+    void load(ac.signal);
+    return () => ac.abort();
   });
-  async function load() {
-    try { app.advanced = await app.driver!.getAdvancedKeys(); } catch { app.advanced = []; }
+  async function load(signal?: AbortSignal) {
+    const drv = app.driver;
+    if (!drv) return;
+    try {
+      const list = await drv.getAdvancedKeys(signal);
+      if (!signal?.aborted) app.advanced = list;
+    } catch (e) {
+      if (signal?.aborted || isAbortError(e)) return;
+      app.advanced = [];
+    }
   }
 
   function describe(a: AdvancedKey): string {
     const n = (c: number) => app.keycodeName(c);
     switch (a.type) {
       case "mod_tap": return `Tap ${n(a.tap)} · hold ${n(a.hold)} (${a.holdMs} ms)`;
-      case "toggle": return `Toggles ${n(a.code)}`;
+      case "toggle": return isEpomaker
+        ? `Toggles ${n(a.code)} (${a.holdMs > 0 ? "long press" : "tap"})`
+        : `Toggles ${n(a.code)}`;
       case "release": return `On release: ${n(a.code)}`;
       case "dks": return `${a.codes.filter(Boolean).map(n).join(", ")} · ${a.depth.toFixed(2)} mm`;
       case "multi_point": return a.codes.map((c, i) => (c ? `${n(c)} @ ${a.depths[i].toFixed(2)} mm` : "")).filter(Boolean).join(", ");
+      case "combo_burst": return a.codes.filter(Boolean).map(n).join(" + ");
       case "socd": return `With ${app.keyName(a.other)} · ${SOCD_MODES[a.mode] ?? a.mode}`;
       case "depth_duel": return `With ${app.keyName(a.other)}`;
       default: return "Set up in another app";
@@ -67,6 +98,7 @@
     if (a.type === "release") code = a.code;
     if (a.type === "dks") { codes = a.codes.map((c) => c || null); masks = [...a.masks]; depth = a.depth; }
     if (a.type === "multi_point") { codes = [...a.codes.map((c) => c || null), null]; depths = [...a.depths]; }
+    if (a.type === "combo_burst") { codes = [a.codes[0] || null, a.codes[1] || null, a.codes[2] || null, null]; }
     if ("other" in a) { app.selection.add(a.other); if (a.type === "socd") socdMode = a.mode; }
   }
 
@@ -80,7 +112,11 @@
       case "release": return code ? { type, key, code } : null;
       case "dks": return codes.some(Boolean) ? { type, key, codes: codes.map(c), masks: [...masks], depth } : null;
       case "multi_point": return codes.slice(0, 3).some(Boolean) ? { type, key, codes: codes.slice(0, 3).map(c), depths: [...depths] } : null;
-      case "socd": return { type, key, other, mode: socdMode };
+      case "combo_burst": {
+        const list = codes.slice(0, 3).filter((v): v is number => !!v);
+        return list.length >= 2 ? { type, key, codes: list } : null;
+      }
+      case "socd": return { type, key, other, mode: isEpomaker ? 0 : socdMode };
       case "depth_duel": return { type, key, other };
     }
   });
@@ -112,7 +148,7 @@
     <FeatureGate feature="advanced_keys">
       <Card title="New advanced key" desc={meta.pair ? "Select exactly two keys on the keyboard." : "Select a key on the keyboard."}>
         <div class="choice-grid" role="radiogroup" aria-label="Type">
-          {#each TYPES as x}
+          {#each availableTypes as x}
             <button class="choice" class:active={type === x.type} role="radio" aria-checked={type === x.type} title={x.desc}
               onclick={() => (type = x.type)}>{x.name}</button>
           {/each}
@@ -121,18 +157,18 @@
 
         {#if type === "mod_tap"}
           <div class="fields">
-            <label class="field"><span>Tap</span><KeyPicker label="Tap action" value={tap} onpick={(c) => (tap = c)} /></label>
-            <label class="field"><span>Hold</span><KeyPicker label="Hold action" value={hold} onpick={(c) => (hold = c)} /></label>
+            <label class="field"><span>Tap</span><KeyPicker filter={keyFilter} label="Tap action" value={tap} onpick={(c) => (tap = c)} /></label>
+            <label class="field"><span>Hold</span><KeyPicker filter={keyFilter} label="Hold action" value={hold} onpick={(c) => (hold = c)} /></label>
           </div>
         {:else if type === "toggle" || type === "release"}
-          <label class="field"><span>Action</span><KeyPicker label="Action" value={code} onpick={(c) => (code = c)} /></label>
+          <label class="field"><span>Action</span><KeyPicker filter={keyFilter} label="Action" value={code} onpick={(c) => (code = c)} /></label>
         {:else if type === "dks"}
           <div class="field"><span>Press depth</span>
-            <Slider min={t.min} max={t.max} step={t.step} value={depth} label="Press depth" onchange={(v) => (depth = v)} /></div>
+            <Slider min={isEpomaker ? 0.5 : t.min} max={isEpomaker ? 2.5 : t.max} step={t.step} value={depth} label="Press depth" onchange={(v) => (depth = v)} /></div>
           <div class="stage-grid" role="group" aria-label="Actions per stage">
             <span></span>{#each STAGES as [label]}<span class="head">{label}</span>{/each}
             {#each codes as c, i}
-              <KeyPicker label="Action {i + 1}" value={c} onpick={(v) => (codes[i] = v)} />
+              <KeyPicker filter={keyFilter} label="Action {i + 1}" value={c} onpick={(v) => (codes[i] = v)} />
               {#each STAGES as [label, bit]}
                 <input type="checkbox" aria-label="Action {i + 1}: {label}" checked={(masks[i] & bit) === bit}
                   onchange={(e) => (masks[i] = e.currentTarget.checked ? masks[i] | bit : masks[i] & ~bit)} />
@@ -143,18 +179,41 @@
         {:else if type === "multi_point"}
           {#each [0, 1, 2] as i}
             <div class="fields">
-              <label class="field"><span>Action {i + 1}</span><KeyPicker label="Action {i + 1}" value={codes[i]} onpick={(v) => (codes[i] = v)} /></label>
+              <label class="field"><span>Action {i + 1}</span><KeyPicker filter={keyFilter} label="Action {i + 1}" value={codes[i]} onpick={(v) => (codes[i] = v)} /></label>
               <div class="field"><span>Depth</span>
                 <Slider min={t.min} max={t.max} step={t.step} value={depths[i]} label="Depth {i + 1}" onchange={(v) => (depths[i] = v)} /></div>
             </div>
           {/each}
+        {:else if type === "combo_burst"}
+          <div class="fields">
+            <label class="field"><span>Key 1</span><KeyPicker filter={keyFilter} label="Combo key 1" value={codes[0]} onpick={(v) => (codes[0] = v)} /></label>
+            <label class="field"><span>Key 2</span><KeyPicker filter={keyFilter} label="Combo key 2" value={codes[1]} onpick={(v) => (codes[1] = v)} /></label>
+          </div>
+          <div class="field">
+            <div class="row between">
+              <span>Key 3 (optional)</span>
+              {#if codes[2]}<button type="button" class="btn small ghost" onclick={() => (codes[2] = null)}>Clear</button>{/if}
+            </div>
+            <KeyPicker filter={keyFilter} label="Combo key 3" value={codes[2]} onpick={(v) => (codes[2] = v)} />
+          </div>
         {:else if type === "socd"}
-          <label class="field"><span>When both are pressed</span>
-            <select class="input" bind:value={socdMode}>{#each SOCD_MODES as m, i}<option value={i}>{m}</option>{/each}</select></label>
+          {#if isEpomaker}
+            <p class="note">Snap Tap: when both keys are pressed, the last pressed key wins.</p>
+          {:else}
+            <label class="field"><span>When both are pressed</span>
+              <select class="input" bind:value={socdMode}>{#each SOCD_MODES as m, i}<option value={i}>{m}</option>{/each}</select></label>
+          {/if}
         {/if}
-        {#if type === "mod_tap" || type === "toggle"}
+        {#if type === "mod_tap" || (type === "toggle" && !isEpomaker)}
           <div class="field"><span>Hold time</span>
             <Slider min={10} max={1000} step={10} value={holdMs} unit="ms" label="Hold time" onchange={(v) => (holdMs = v)} /></div>
+        {:else if type === "toggle" && isEpomaker}
+          <div class="field"><span>Toggle mode</span>
+            <div class="segmented" role="radiogroup" aria-label="Toggle mode">
+              <button class:active={holdMs === 0} role="radio" aria-checked={holdMs === 0} onclick={() => (holdMs = 0)}>Tap to toggle</button>
+              <button class:active={holdMs > 0} role="radio" aria-checked={holdMs > 0} onclick={() => (holdMs = 200)}>Long press</button>
+            </div>
+          </div>
         {/if}
 
         <div class="row between wrap gap">

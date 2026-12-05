@@ -1,17 +1,63 @@
 <script lang="ts">
   import Card from "../components/Card.svelte";
   import FeatureGate from "../components/FeatureGate.svelte";
+  import Slider from "../components/Slider.svelte";
+  import Toggle from "../components/Toggle.svelte";
+  import { isAbortError } from "../lib/drivers/base";
   import { app, type Theme } from "../lib/state.svelte";
-  import type { DeviceSettings } from "../lib/types";
+  import { NATIVE_SWITCH_PRESETS } from "../lib/switch-catalog";
+  import type { DeviceSettings, SleepTimers } from "../lib/types";
 
   const themes: Theme[] = ["system", "dark", "light"];
   const hz = (r: number) => (r >= 1000 ? `${r / 1000} kHz` : `${r} Hz`);
+  const RT_STABILITY = ["Off", "Low", "Medium", "High"];
+  const LIGHT_SLEEP_OPTIONS = [0, 1, 2, 3, 5, 10, 15, 20, 30, 60];
+  const DEEP_SLEEP_OPTIONS = [0, 5, 10, 15, 20, 30, 45, 60, 120];
+  const withCurrent = (base: number[], cur: number) =>
+    base.includes(cur) ? base : [...base, cur].sort((a, b) => a - b);
 
   let device = $state<DeviceSettings | null>(null);
+  let deviceError = $state<string | null>(null);
+  const switchTypes = $derived(app.driver?.switchTypes ?? []);
+  const boardSwitchIds = $derived(
+    new Set(Object.values(app.settings ?? {}).map((s) => s.switchType).filter((v): v is number => v != null)),
+  );
+  const uniformSwitchId = $derived(boardSwitchIds.size === 1 ? [...boardSwitchIds][0] : (boardSwitchIds.size > 1 ? -1 : device?.switchType));
+  const hasTuning = $derived(
+    device != null && (
+      device.debounce !== undefined
+      || device.antiGhosting !== undefined
+      || device.rtStability !== undefined
+      || device.wasdSwap !== undefined
+      || device.autoOs !== undefined
+      || device.switchType !== undefined
+    ),
+  );
+
+  async function loadDevice(signal?: AbortSignal) {
+    const drv = app.driver;
+    if (!drv?.has("polling_rate") && !drv?.has("os_mode")) {
+      device = null;
+      deviceError = null;
+      return;
+    }
+    deviceError = null;
+    try {
+      const d = await drv.getDeviceSettings(signal);
+      if (!signal?.aborted) device = d;
+    } catch (e) {
+      if (signal?.aborted || isAbortError(e)) return;
+      device = null;
+      deviceError = (e as Error).message;
+    }
+  }
+
   $effect(() => {
     void app.revision;
-    if (app.driver?.has("polling_rate")) app.driver.getDeviceSettings().then((d) => (device = d)).catch(() => (device = null));
-    else device = null;
+    void app.driver;
+    const ac = new AbortController();
+    void loadDevice(ac.signal);
+    return () => ac.abort();
   });
 
   async function setPolling(rate: number) {
@@ -21,6 +67,41 @@
     const ok = await app.apply(`Polling rate ${hz(rate)}`, (d) => d.setDeviceSettings({ pollingRate: rate }), {
       reload: false, undo: (d) => { app.expectReconnect(); return d.setDeviceSettings({ pollingRate: prev }); } });
     if (ok && device) device.pollingRate = rate;
+  }
+
+  async function setTuning(change: DeviceSettings, label: string) {
+    if (!device) return;
+    const prev = Object.fromEntries(
+      Object.keys(change).map((k) => [k, device![k as keyof DeviceSettings]]),
+    ) as DeviceSettings;
+    const ok = await app.apply(label, (d) => d.setDeviceSettings(change), {
+      reload: change.switchType !== undefined,
+      undo: (d) => d.setDeviceSettings(prev),
+    });
+    if (ok) device = { ...device, ...change };
+  }
+
+  async function setSleepTimer(patch: Partial<SleepTimers>, label: string) {
+    if (!device?.sleepTimers) return;
+    const prev = { ...device.sleepTimers };
+    const next: SleepTimers = { ...prev, ...patch };
+    const ok = await app.apply(label, (d) => d.setDeviceSettings({ sleepTimers: next }), {
+      reload: false,
+      undo: (d) => d.setDeviceSettings({ sleepTimers: prev }),
+    });
+    if (ok && device) device = { ...device, sleepTimers: next };
+  }
+
+  function setAllSwitches(switchId: number) {
+    const keys = app.driver?.keyIds ?? [];
+    if (!keys.length) return;
+    const nativeSw = NATIVE_SWITCH_PRESETS.find((s) => s.nativePresetId === switchId);
+    if (nativeSw) {
+      void app.assignCatalogSwitch(keys, nativeSw);
+      return;
+    }
+    const name = switchTypes.find((s) => s.id === switchId)?.name ?? `Switch ${switchId}`;
+    void app.apply(`${name} on all keys`, (d) => d.setSwitchType(keys, switchId), { keys });
   }
 </script>
 
@@ -37,7 +118,7 @@
     <Card title="Device" desc={app.connected ? `${app.def?.name} via ${app.driverEntry?.label}` : "No keyboard connected."}>
       {#if app.driver}
         <dl class="facts">
-          {#each Object.entries(app.driver.info()) as [k, v]}<dt>{k}</dt><dd>{v}</dd>{/each}
+          {#each Object.entries(app.deviceInfo) as [k, v]}<dt>{k}</dt><dd>{v}</dd>{/each}
         </dl>
       {/if}
     </Card>
@@ -51,10 +132,121 @@
             {/each}
           </div>
           <p class="note">Changing it makes the keyboard reconnect over USB for a second; Viber reconnects to it automatically.</p>
+        {:else if deviceError}
+          <div class="row between wrap gap">
+            <p class="note warn-text">Couldn't read device settings: {deviceError}</p>
+            <button type="button" class="btn small" onclick={() => loadDevice()}>Retry</button>
+          </div>
         {:else}
           <p class="muted">Reading…</p>
         {/if}
       </Card>
     </FeatureGate>
+    {#if hasTuning && device}
+      <Card title="Keyboard tuning" desc="Hardware debounce, Rapid Trigger stability filtering, switch curve, and convenience options.">
+        {#if device.debounce !== undefined}
+          <div class="field">
+            <span>Debounce level</span>
+            <Slider min={1} max={10} step={1} value={device.debounce} unit="lvl" label="Debounce level"
+              ends={["Fastest (1)", "Safest (10)"]}
+              onchange={(v) => setTuning({ debounce: v }, `Debounce level ${v}`)} />
+          </div>
+        {/if}
+        {#if device.rtStability !== undefined}
+          <div class="field">
+            <span>Rapid Trigger stability</span>
+            <div class="segmented" role="radiogroup" aria-label="Rapid Trigger stability">
+              {#each RT_STABILITY as label, i}
+                <button class:active={device.rtStability === i} role="radio" aria-checked={device.rtStability === i}
+                  onclick={() => setTuning({ rtStability: i }, `RT stability: ${label}`)}>{label}</button>
+              {/each}
+            </div>
+          </div>
+        {/if}
+        {#if device.antiGhosting !== undefined}
+          <label class="row gap">
+            <Toggle label="Anti-ghosting (NKRO)" checked={device.antiGhosting}
+              onchange={(on) => setTuning({ antiGhosting: on }, on ? "Anti-ghosting on" : "Anti-ghosting off")} />
+            <span>Anti-ghosting / full N-key rollover</span>
+          </label>
+        {/if}
+        {#if device.wasdSwap !== undefined}
+          <label class="row gap">
+            <Toggle label="Swap WASD and Arrow keys" checked={device.wasdSwap}
+              onchange={(on) => setTuning({ wasdSwap: on }, on ? "WASD / Arrows swapped" : "WASD / Arrows restored")} />
+            <span>Swap WASD and Arrow keys</span>
+          </label>
+        {/if}
+        {#if device.autoOs !== undefined}
+          <label class="row gap">
+            <Toggle label="Auto-detect OS" checked={device.autoOs}
+              onchange={(on) => setTuning({ autoOs: on }, on ? "Auto-OS detection on" : "Auto-OS detection off")} />
+            <span>Auto-detect OS (Windows / macOS)</span>
+          </label>
+        {/if}
+        {#if switchTypes.length > 0}
+          <label class="field">
+            <span>Magnetic switch profile (all keys)</span>
+            <select class="input" value={uniformSwitchId}
+              onchange={(e) => {
+                const v = +e.currentTarget.value;
+                if (v >= 0) setAllSwitches(v);
+              }}>
+              {#if uniformSwitchId === -1}
+                <option value={-1} disabled>Mixed (assigned per-key)</option>
+              {/if}
+              {#each switchTypes as sw (sw.id)}
+                <option value={sw.id}>{sw.name}</option>
+              {/each}
+            </select>
+            <span class="note">To mix switches per key or auto-match third-party switches, use the <a href="#/switches">Switches</a> tab.</span>
+          </label>
+        {/if}
+      </Card>
+    {/if}
+    {#if device?.sleepTimers}
+      {@const t = device.sleepTimers}
+      <Card title="Wireless sleep timers" desc="Separate backlight-off and deep-sleep timeouts for Bluetooth and 2.4 GHz wireless modes.">
+        <div class="fields">
+          <label class="field">
+            <span>Bluetooth backlight off</span>
+            <select class="input" aria-label="Bluetooth backlight off" value={t.btSleepMin}
+              onchange={(e) => setSleepTimer({ btSleepMin: +e.currentTarget.value }, "Bluetooth backlight timer set")}>
+              {#each withCurrent(LIGHT_SLEEP_OPTIONS, t.btSleepMin) as m}
+                <option value={m}>{m ? `${m} min idle` : "Never"}</option>
+              {/each}
+            </select>
+          </label>
+          <label class="field">
+            <span>2.4 GHz backlight off</span>
+            <select class="input" aria-label="2.4 GHz backlight off" value={t.rf24SleepMin}
+              onchange={(e) => setSleepTimer({ rf24SleepMin: +e.currentTarget.value }, "2.4 GHz backlight timer set")}>
+              {#each withCurrent(LIGHT_SLEEP_OPTIONS, t.rf24SleepMin) as m}
+                <option value={m}>{m ? `${m} min idle` : "Never"}</option>
+              {/each}
+            </select>
+          </label>
+          <label class="field">
+            <span>Bluetooth deep sleep</span>
+            <select class="input" aria-label="Bluetooth deep sleep" value={t.btDeepSleepMin}
+              onchange={(e) => setSleepTimer({ btDeepSleepMin: +e.currentTarget.value }, "Bluetooth deep-sleep timer set")}>
+              {#each withCurrent(DEEP_SLEEP_OPTIONS, t.btDeepSleepMin) as m}
+                <option value={m}>{m ? `${m} min idle` : "Never"}</option>
+              {/each}
+            </select>
+          </label>
+          <label class="field">
+            <span>2.4 GHz deep sleep</span>
+            <select class="input" aria-label="2.4 GHz deep sleep" value={t.rf24DeepSleepMin}
+              onchange={(e) => setSleepTimer({ rf24DeepSleepMin: +e.currentTarget.value }, "2.4 GHz deep-sleep timer set")}>
+              {#each withCurrent(DEEP_SLEEP_OPTIONS, t.rf24DeepSleepMin) as m}
+                <option value={m}>{m ? `${m} min idle` : "Never"}</option>
+              {/each}
+            </select>
+          </label>
+        </div>
+        <p class="note">Deep sleep powers down the radio until a key is pressed. Saved directly on the keyboard.</p>
+      </Card>
+    {/if}
   </div>
 </div>

@@ -4,7 +4,9 @@
   import Icon from "./components/Icon.svelte";
   import Keyboard from "./components/Keyboard.svelte";
   import Toasts from "./components/Toasts.svelte";
+  import { isAbortError } from "./lib/drivers/base";
   import { DRIVERS } from "./lib/drivers/registry";
+  import { keyGroupsFor, matchingSettingKeys, type MatchScope } from "./lib/key-groups";
   import { route } from "./lib/router.svelte";
   import { app } from "./lib/state.svelte";
   import { toast } from "./lib/toasts.svelte";
@@ -13,6 +15,52 @@
   const page = $derived(PAGES.find((p) => p.id === route.id) ?? PAGES[0]);
   const showKeyboard = $derived(app.connected && page.keyboard !== "hidden");
   const rail = $derived(page.id === "settings" || page.id === "help" ? page.id : "keyboard");
+  const keyGroups = $derived(app.def ? keyGroupsFor(app.def) : []);
+  const matchScope = $derived<MatchScope>(
+    page.id === "switches" ? "switch"
+    : page.id === "rapid" ? "rt"
+    : page.id === "actuation" ? "actuation"
+    : "all",
+  );
+  const matchScopeTitle = $derived(
+    matchScope === "switch" ? "Select all keys using the same switch type as the selected key"
+    : matchScope === "rt" ? "Select all keys with the same Rapid Trigger settings"
+    : matchScope === "actuation" ? "Select all keys with the same actuation & deadzone settings"
+    : "Select all keys sharing actuation, Rapid Trigger & switch settings",
+  );
+
+  function isGroupActive(keys: string[]) {
+    return keys.length > 0 && keys.every((id) => app.selection.has(id));
+  }
+
+  function pickGroup(keys: string[], additive: boolean) {
+    const allIn = keys.every((id) => app.selection.has(id));
+    if (additive) {
+      if (allIn) for (const id of keys) app.selection.delete(id);
+      else for (const id of keys) app.selection.add(id);
+      return;
+    }
+    const exactOnly = allIn && app.selection.size === keys.length;
+    app.selection.clear();
+    if (!exactOnly) for (const id of keys) app.selection.add(id);
+  }
+
+  function invertSelection() {
+    if (!app.def) return;
+    const prev = new Set(app.selection);
+    app.selection.clear();
+    for (const k of app.def.layout.flat()) {
+      if (!prev.has(k.id)) app.selection.add(k.id);
+    }
+  }
+
+  function selectSameSettings() {
+    const ref = [...app.selection][0];
+    if (!ref || !app.settings) return;
+    const matches = matchingSettingKeys(app.settings, ref, matchScope);
+    app.selection.clear();
+    for (const id of matches) app.selection.add(id);
+  }
 
   // Boot: definitions, then the last demo device (if any).
   $effect(() => { app.loadDefinitions().then(() => app.restoreLastDevice(DRIVERS)); });
@@ -26,25 +74,82 @@
   // Selection only makes sense on "select" pages.
   $effect(() => { if (page.keyboard !== "select") app.selection.clear(); });
 
-  // Live telemetry while a live page is open (~30 updates per second).
+  // Live telemetry while a live page is open (~30 Hz wired, ~8 Hz on 2.4 GHz wireless,
+  // strictly non-overlapping so slower HID/2.4G transports never build a backlog).
   $effect(() => {
     const driver = app.driver;
-    if (!driver || !page.live || !driver.has("telemetry")) return;
-    let stopped = false;
-    let timer: ReturnType<typeof setTimeout>;
+    if (!driver || app.connecting || !page.live || !driver.has("telemetry")) return;
+    const pollMs = driver.wireless ? 120 : 33;
+    const ac = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let consecutiveErrors = 0;
     const tick = async () => {
-      if (stopped) return;
-      timer = setTimeout(tick, 33);
+      if (ac.signal.aborted) return;
       try {
-        app.telemetry = await driver.telemetry();
+        const frame = await driver.telemetry(ac.signal);
+        if (ac.signal.aborted) return;
+        app.telemetry = frame;
+        consecutiveErrors = 0;
+        timer = setTimeout(tick, pollMs);
       } catch (e) {
-        stopped = true;
-        toast(`Live data stopped: ${(e as Error).message}`, "error");
+        if (ac.signal.aborted || isAbortError(e)) return;
+        consecutiveErrors += 1;
+        if (consecutiveErrors >= 3) {
+          toast(`Live data stopped: ${(e as Error).message}`, "error");
+          return;
+        }
+        timer = setTimeout(tick, 250);
       }
     };
     tick();
-    return () => { stopped = true; clearTimeout(timer); };
+    return () => {
+      ac.abort();
+      if (timer !== undefined) clearTimeout(timer);
+    };
   });
+
+  // Gentle periodic battery/charging refresh for 2.4 GHz wireless receivers (dongle-local 0xF7,
+  // zero RF traffic to the keyboard) every 45 s and when returning to the browser tab.
+  $effect(() => {
+    const driver = app.driver;
+    if (!driver || app.connecting || !driver.wireless) return;
+    const ac = new AbortController();
+    let inFlight = false;
+    const pollBattery = async () => {
+      if (ac.signal.aborted || inFlight || document.visibilityState !== "visible") return;
+      inFlight = true;
+      try {
+        await driver.refreshStatus(ac.signal);
+        if (!ac.signal.aborted && app.driver === driver) app.refreshInfo();
+      } catch {
+        // Silent: transient HID busy or disconnect will be handled by active operations.
+      } finally {
+        inFlight = false;
+      }
+    };
+    const interval = setInterval(pollBattery, 45_000);
+    const onVis = () => { if (document.visibilityState === "visible") void pollBattery(); };
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      ac.abort();
+      clearInterval(interval);
+      document.removeEventListener("visibilitychange", onVis);
+    };
+  });
+
+  const batteryRaw = $derived(app.deviceInfo.Battery ?? null);
+  const batteryPct = $derived.by(() => {
+    if (!batteryRaw) return null;
+    const m = batteryRaw.match(/(\d+)/);
+    return m ? Number(m[1]) : null;
+  });
+  const batteryCharging = $derived(!!batteryRaw && /charg/i.test(batteryRaw));
+  const connectionInfo = $derived(app.deviceInfo.Connection ?? null);
+  const connectionBadge = $derived(connectionInfo ? (/dongle|2\.4/i.test(connectionInfo) ? "2.4G" : "USB") : null);
+  const batteryTone = $derived(
+    batteryPct == null ? "" : (batteryPct <= 15 ? "low" : (batteryPct <= 35 ? "mid" : "good")),
+  );
+  const lastUndoLabel = $derived(app.past.at(-1)?.label ?? null);
 
   function shortcuts(e: KeyboardEvent) {
     if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
@@ -86,7 +191,7 @@
       {#each NAV_GROUPS as group}
         <div class="nav-group">
           <p class="nav-title">{group}</p>
-          {#each PAGES.filter((p) => p.group === group) as p (p.id)}
+          {#each PAGES.filter((p) => p.group === group && (!p.visible || p.visible())) as p (p.id)}
             <a href="#/{p.id}" class="nav-item" class:active={page.id === p.id}><Icon name={p.icon} /><span>{p.title}</span></a>
           {/each}
         </div>
@@ -109,8 +214,23 @@
         <span class="profile muted"><span class="profile-dot" aria-hidden="true"></span>{app.connected ? "Single profile" : "—"}</span>
       {/if}
       <div class="topbar-actions">
-        <button class="icon-btn" aria-label="Undo" disabled={!app.past.length} onclick={() => app.undo()}
-          title={app.past.length ? `Undo: ${app.past.at(-1)!.label} (Ctrl+Z)` : "Nothing to undo"}><Icon name="undo" /></button>
+        {#if app.connected && (batteryPct != null || connectionBadge)}
+          <a class="status-pill {batteryTone}" href="#/settings"
+            title={[connectionInfo, batteryRaw ? `Battery ${batteryRaw}` : null].filter(Boolean).join(" · ")}>
+            {#if batteryPct != null}
+              <Icon name="battery" />
+              <span>{batteryPct}%{batteryCharging ? " ⚡" : ""}</span>
+            {/if}
+            {#if connectionBadge}
+              <span class="status-conn">{connectionBadge}</span>
+            {/if}
+          </a>
+        {/if}
+        <button class="btn small ghost undo-btn" aria-label="Undo" disabled={!app.past.length} onclick={() => app.undo()}
+          title={lastUndoLabel ? `Undo: ${lastUndoLabel} (Ctrl+Z)` : "Nothing to undo"}>
+          <Icon name="undo" />
+          {#if app.past.length}<span>Undo ({app.past.length})</span>{/if}
+        </button>
         <button class="icon-btn" aria-label="Redo" disabled={!app.future.length} onclick={() => app.redo()}
           title={app.future.length ? `Redo: ${app.future.at(-1)!.label} (Ctrl+Shift+Z)` : "Nothing to redo"}><Icon name="redo" /></button>
         {#if app.connected}<button class="btn ghost" onclick={() => app.disconnect()}>Disconnect</button>{/if}
@@ -120,6 +240,20 @@
     {#if showKeyboard && app.def}
       <section class="kb-area" aria-label="Keyboard">
         <Keyboard def={app.def} overlay={page.overlay} mode={page.keyboard === "select" ? "select" : "view"} />
+        {#if page.keyboard === "select" && keyGroups.length}
+          <div class="select-bar" role="toolbar" aria-label="Quick key selection">
+            {#each keyGroups as grp (grp.id)}
+              <button type="button" class="sel-chip" class:active={isGroupActive(grp.keys)}
+                title="Select {grp.label} ({grp.keys.length} keys · Shift+click to add/remove)"
+                onclick={(e) => pickGroup(grp.keys, e.shiftKey)}>{grp.label}</button>
+            {/each}
+            <span class="select-sep" aria-hidden="true"></span>
+            <button type="button" class="sel-chip" disabled={!app.selection.size || !app.settings}
+              title={matchScopeTitle} onclick={selectSameSettings}>Same settings</button>
+            <button type="button" class="sel-chip" disabled={!app.selection.size}
+              title="Invert current selection" onclick={invertSelection}>Invert</button>
+          </div>
+        {/if}
       </section>
     {/if}
 
@@ -127,7 +261,11 @@
       <h2>{page.title}</h2>
       {#if showKeyboard && page.keyboard === "select"}
         <div class="row gap">
-          {#if app.selection.size}<span class="muted small">{app.selection.size} selected</span>{/if}
+          {#if app.selection.size}
+            <span class="muted small">{app.selection.size} selected</span>
+          {:else}
+            <span class="muted small">Click or drag box to select</span>
+          {/if}
           <button class="btn small" onclick={() => app.selectAll()}>Select all</button>
           <button class="btn small ghost" disabled={!app.selection.size} onclick={() => app.selection.clear()}>Clear</button>
         </div>

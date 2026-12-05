@@ -15,7 +15,8 @@
 // properties or enums) so Node can run them directly for tests.
 
 import type {
-  AdvancedKey, DeviceSettings, KeyboardDefinition, KeyMap, KeySettings, LightingInfo, LightingSettings, ProfileInfo, Rgb,
+  AdvancedKey, DeadzoneChange, DeviceSettings, KeyboardDefinition, KeyMap, KeySettings, LightingInfo, LightingSettings,
+  MacroEvent, MacroInfo, ProfileInfo, Rgb, SideLightingInfo, SideLightingSettings, SwitchOption,
 } from "../types.ts";
 
 // Every feature the UI knows about. `todo: true` = no driver implements it yet (grep
@@ -24,13 +25,15 @@ import type {
 export const FEATURES = {
   actuation:     { label: "Actuation point", todo: false },
   rapid_trigger: { label: "Rapid trigger", todo: false },
+  deadzones:     { label: "Deadzones & release travel", todo: false },
   telemetry:     { label: "Live key travel", todo: false },
   rgb_live:      { label: "Live per-key lighting", todo: false },
   rgb_effects:   { label: "Saved lighting", todo: false },
+  rgb_side:      { label: "Light bar & side lighting", todo: false },
   profiles:      { label: "Onboard profiles", todo: false },
   remap:         { label: "Key remapping", todo: false },
+  macros:        { label: "Onboard macros", todo: false },
   advanced_keys: { label: "Advanced keys", todo: false },
-  gamepad:       { label: "Gamepad mode", todo: false },
   polling_rate:  { label: "Polling rate", todo: false },
   os_mode:       { label: "Win / Mac mode", todo: false },
   continuous_rt: { label: "Continuous rapid trigger", todo: false },
@@ -45,6 +48,16 @@ export class FeatureNotImplemented extends Error {
     super(`${FEATURES[feature].label} is not implemented for this keyboard yet`);
     this.feature = feature;
   }
+}
+
+export function makeAbortError(): Error {
+  const err = new Error("Aborted");
+  err.name = "AbortError";
+  return err;
+}
+
+export function isAbortError(err: unknown): boolean {
+  return !!err && typeof err === "object" && (err as { name?: string }).name === "AbortError";
 }
 
 export interface RapidTriggerChange {
@@ -62,6 +75,8 @@ export abstract class Driver {
   abstract readonly capabilities: ReadonlySet<Feature>;
   readonly definition: KeyboardDefinition;
   readonly keyIds: string[];
+  /** Firmware-supported magnetic switch calibration presets (empty if unsupported). */
+  readonly switchTypes: readonly SwitchOption[] = [];
 
   constructor(definition: KeyboardDefinition) {
     this.definition = definition;
@@ -71,23 +86,34 @@ export abstract class Driver {
   get label(): string { return (this.constructor as typeof Driver).label; }
   has(feature: Feature): boolean { return this.capabilities.has(feature); }
 
+  /** True when connected over a wireless link (e.g. 2.4 GHz dongle) with higher latency / battery. */
+  get wireless(): boolean { return false; }
+
   // ---- lifecycle -----------------------------------------------------------
   async open(): Promise<void> {}
   /** Must undo temporary state (e.g. a live-lighting takeover). */
   async close(): Promise<void> {}
   /** Free-form facts shown in the UI. */
   info(): Record<string, string> { return {}; }
+  /** Lightweight status refresh (e.g. dongle-local battery poll) without waking the keyboard. */
+  async refreshStatus(_signal?: AbortSignal): Promise<void> {}
 
   // ---- performance ---------------------------------------------------------
-  async getKeySettings(): Promise<KeyMap<KeySettings>> { throw new FeatureNotImplemented("actuation"); }
+  async getKeySettings(_signal?: AbortSignal): Promise<KeyMap<KeySettings>> { throw new FeatureNotImplemented("actuation"); }
   async setActuation(_keyIds: string[], _mm: number): Promise<void> { throw new FeatureNotImplemented("actuation"); }
   async setRapidTrigger(_keyIds: string[], _change: RapidTriggerChange): Promise<void> {
     throw new FeatureNotImplemented("rapid_trigger");
   }
+  async setDeadzones(_keyIds: string[], _change: DeadzoneChange): Promise<void> {
+    throw new FeatureNotImplemented("deadzones");
+  }
+  async setSwitchType(_keyIds: string[], _switchId: number): Promise<void> {
+    throw new FeatureNotImplemented("deadzones");
+  }
 
   // ---- live data -----------------------------------------------------------
   /** Key id -> current travel in mm. */
-  async telemetry(): Promise<KeyMap<number>> { throw new FeatureNotImplemented("telemetry"); }
+  async telemetry(_signal?: AbortSignal): Promise<KeyMap<number>> { throw new FeatureNotImplemented("telemetry"); }
 
   // ---- lighting ------------------------------------------------------------
   /** Show colours now; not saved on the keyboard. */
@@ -95,15 +121,21 @@ export abstract class Driver {
   async rgbLiveRelease(): Promise<void> { throw new FeatureNotImplemented("rgb_live"); }
 
   // ---- saved lighting (rgb_effects) -------------------------------------------
-  async getLighting(): Promise<LightingInfo> { throw new FeatureNotImplemented("rgb_effects"); }
+  async getLighting(_signal?: AbortSignal): Promise<LightingInfo> { throw new FeatureNotImplemented("rgb_effects"); }
   /** Saved on the keyboard. superResponse needs low_latency. */
   async setLighting(_change: Partial<LightingSettings>): Promise<void> { throw new FeatureNotImplemented("rgb_effects"); }
-  /** Saved per-key colours (the custom effect). */
-  async getKeyColors(): Promise<KeyMap<Rgb>> { throw new FeatureNotImplemented("rgb_effects"); }
-  async setKeyColors(_colors: KeyMap<Rgb>): Promise<void> { throw new FeatureNotImplemented("rgb_effects"); }
+  /** Saved per-key colours (the custom effect; optional slot 0..N-1 for multi-slot boards). */
+  async getKeyColors(_slot = 0): Promise<KeyMap<Rgb>> { throw new FeatureNotImplemented("rgb_effects"); }
+  async setKeyColors(_colors: KeyMap<Rgb>, _slot = 0): Promise<void> { throw new FeatureNotImplemented("rgb_effects"); }
+
+  // ---- light bar / side lighting (rgb_side) -----------------------------------
+  async getSideLighting(_signal?: AbortSignal): Promise<SideLightingInfo> { throw new FeatureNotImplemented("rgb_side"); }
+  async setSideLighting(_change: Partial<SideLightingSettings>): Promise<void> { throw new FeatureNotImplemented("rgb_side"); }
 
   // ---- profiles -------------------------------------------------------------
-  async getProfiles(): Promise<ProfileInfo> { throw new FeatureNotImplemented("profiles"); }
+  /** False when the keyboard stores numbered profiles without text names. */
+  readonly canRenameProfiles: boolean = true;
+  async getProfiles(_signal?: AbortSignal): Promise<ProfileInfo> { throw new FeatureNotImplemented("profiles"); }
   /** Every setting changes with the profile; callers reload what they show. */
   async setActiveProfile(_index: number): Promise<void> { throw new FeatureNotImplemented("profiles"); }
   async renameProfile(_index: number, _name: string): Promise<void> { throw new FeatureNotImplemented("profiles"); }
@@ -111,21 +143,32 @@ export abstract class Driver {
   // ---- remapping ------------------------------------------------------------
   /** Keymap layers (0 = base). */
   readonly layers: number = 0;
+  /** Number of keymap layers stored per onboard profile (null = all `layers` are per-profile). */
+  readonly profileLayers: number | null = null;
   /** Name of the action-keycode catalogue: public/keycodes/<name>.json. */
   readonly keycodeSet: string | null = null;
+  /** Which action keycodes advanced keys accept (null = every code in the catalogue). */
+  readonly advancedKeyCode: ((code: number) => boolean) | null = null;
   /** Key id -> action keycode. */
-  async getKeymap(_layer: number): Promise<KeyMap<number>> { throw new FeatureNotImplemented("remap"); }
+  async getKeymap(_layer: number, _signal?: AbortSignal): Promise<KeyMap<number>> { throw new FeatureNotImplemented("remap"); }
   async setKeymap(_layer: number, _changes: KeyMap<number>): Promise<void> { throw new FeatureNotImplemented("remap"); }
 
+  // ---- onboard macros (macros) ----------------------------------------------
+  async getMacros(_signal?: AbortSignal): Promise<MacroInfo> { throw new FeatureNotImplemented("macros"); }
+  async setMacro(_slot: number, _events: MacroEvent[], _repeat = 1): Promise<void> { throw new FeatureNotImplemented("macros"); }
+  async clearMacro(_slot: number): Promise<void> { throw new FeatureNotImplemented("macros"); }
+
   // ---- advanced keys --------------------------------------------------------
-  async getAdvancedKeys(): Promise<AdvancedKey[]> { throw new FeatureNotImplemented("advanced_keys"); }
+  /** Subset of editable advanced-key types supported by this driver (null = all). */
+  readonly advancedKeyTypes: ReadonlySet<import("../types.ts").AdvancedKeyType> | null = null;
+  async getAdvancedKeys(_signal?: AbortSignal): Promise<AdvancedKey[]> { throw new FeatureNotImplemented("advanced_keys"); }
   /** Replaces whatever the key (and `other`, for pairs) had. */
   async setAdvancedKey(_item: AdvancedKey): Promise<void> { throw new FeatureNotImplemented("advanced_keys"); }
   /** Back to a normal key (a pair's partner too). */
   async clearAdvancedKey(_keyId: string): Promise<void> { throw new FeatureNotImplemented("advanced_keys"); }
 
   // ---- device settings (polling_rate, os_mode) ------------------------------
-  async getDeviceSettings(): Promise<DeviceSettings> { throw new FeatureNotImplemented("polling_rate"); }
+  async getDeviceSettings(_signal?: AbortSignal): Promise<DeviceSettings> { throw new FeatureNotImplemented("polling_rate"); }
   /** A polling-rate change makes the keyboard re-enumerate on USB (WebHID: it disconnects
    *  and comes back); `reconnects` tells the UI to expect that. */
   async setDeviceSettings(_change: DeviceSettings): Promise<{ reconnects?: boolean } | void> {

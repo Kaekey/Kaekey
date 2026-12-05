@@ -10,6 +10,14 @@ export interface KeyOverlay {
   fill?: number;
   /** Small accent dot (e.g. rapid trigger on). */
   dot?: boolean;
+  /** Short badge tag in bottom-left corner (e.g. "MT", "DKS", "SOCD"). */
+  adv?: string;
+  /** Small amber pip in bottom-right corner indicating non-stock switch preset. */
+  sw?: boolean;
+  /** Optional accent hex colour tint for per-key category views (e.g. Switch Selector). */
+  tint?: string;
+  /** Optional extra tooltip lines appended to the key's native title. */
+  tooltip?: string;
 }
 
 export type OverlayFn = (keyId: string) => KeyOverlay;

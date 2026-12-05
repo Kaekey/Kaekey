@@ -1,0 +1,140 @@
+{
+ "id": "epomaker-g84-he-jis",
+ "name": "Epomaker G84 HE JIS",
+ "vendor": "Epomaker",
+ "driver": "epomaker",
+ "driverOptions": {
+  "sideLight": true
+ },
+ "usb": [
+  {
+   "vid": 14763,
+   "pid": 36886,
+   "usagePage": 65535,
+   "usage": 2
+  },
+  {
+   "vid": 12625,
+   "pid": 20536,
+   "usagePage": 65535,
+   "usage": 2,
+   "dongle": "spi"
+  },
+  {
+   "vid": 14763,
+   "pid": 36889,
+   "usagePage": 65535,
+   "usage": 2,
+   "dongle": "relay"
+  }
+ ],
+ "travel": {
+  "min": 0.1,
+  "max": 3.3,
+  "step": 0.01,
+  "rtMin": 0.01,
+  "rtMax": 2.0
+ },
+ "layout": [
+  [
+   { "id": "esc", "label": "Esc", "slot": 0, "sync": 0, "code": 41 },
+   { "id": "f1", "label": "F1", "slot": 6, "sync": 1, "code": 58, "x": 1 },
+   { "id": "f2", "label": "F2", "slot": 12, "sync": 2, "code": 59 },
+   { "id": "f3", "label": "F3", "slot": 18, "sync": 3, "code": 60 },
+   { "id": "f4", "label": "F4", "slot": 24, "sync": 4, "code": 61 },
+   { "id": "f5", "label": "F5", "slot": 30, "sync": 6, "code": 62, "x": 0.5 },
+   { "id": "f6", "label": "F6", "slot": 36, "sync": 7, "code": 63 },
+   { "id": "f7", "label": "F7", "slot": 42, "sync": 8, "code": 64 },
+   { "id": "f8", "label": "F8", "slot": 48, "sync": 9, "code": 65 },
+   { "id": "f9", "label": "F9", "slot": 54, "sync": 10, "code": 66, "x": 0.5 },
+   { "id": "f10", "label": "F10", "slot": 60, "sync": 11, "code": 67 },
+   { "id": "f11", "label": "F11", "slot": 66, "sync": 12, "code": 68 },
+   { "id": "f12", "label": "F12", "slot": 72, "sync": 13, "code": 69 },
+   { "id": "del", "label": "Del", "slot": 78, "sync": 14, "code": 76, "x": 0.25, "name": "Delete" },
+   { "id": "prtsc", "label": "PrtSc", "slot": 84, "sync": 15, "code": 70, "name": "Print Screen" },
+   { "id": "pause", "label": "Pause", "slot": 90, "sync": 16, "code": 72, "name": "Pause" }
+  ],
+  [
+   { "id": "hankaku", "label": "半/全", "slot": 1, "sync": 21, "code": 53, "name": "Hankaku / Zenkaku" },
+   { "id": "1", "label": "1", "slot": 7, "sync": 22, "code": 30 },
+   { "id": "2", "label": "2", "slot": 13, "sync": 23, "code": 31 },
+   { "id": "3", "label": "3", "slot": 19, "sync": 24, "code": 32 },
+   { "id": "4", "label": "4", "slot": 25, "sync": 25, "code": 33 },
+   { "id": "5", "label": "5", "slot": 31, "sync": 26, "code": 34 },
+   { "id": "6", "label": "6", "slot": 37, "sync": 27, "code": 35 },
+   { "id": "7", "label": "7", "slot": 43, "sync": 28, "code": 36 },
+   { "id": "8", "label": "8", "slot": 49, "sync": 29, "code": 37 },
+   { "id": "9", "label": "9", "slot": 55, "sync": 30, "code": 38 },
+   { "id": "0", "label": "0", "slot": 61, "sync": 31, "code": 39 },
+   { "id": "minus", "label": "-", "slot": 67, "sync": 32, "code": 45 },
+   { "id": "caret", "label": "^", "slot": 73, "sync": 33, "code": 46, "name": "Caret (^)" },
+   { "id": "yen", "label": "¥", "slot": 87, "sync": 34, "code": 137, "name": "Yen (¥ / |)" },
+   { "id": "bksp", "label": "BS", "slot": 79, "sync": 35, "code": 42, "name": "Backspace" },
+   { "id": "home", "label": "Home", "slot": 85, "sync": 36, "code": 74, "x": 1.25 },
+   { "id": "pgup", "label": "PgUp", "slot": 91, "sync": 37, "code": 75, "name": "Page Up" }
+  ],
+  [
+   { "id": "tab", "label": "Tab", "slot": 2, "sync": 42, "code": 43, "w": 1.5 },
+   { "id": "q", "label": "Q", "slot": 8, "sync": 44, "code": 20 },
+   { "id": "w", "label": "W", "slot": 14, "sync": 45, "code": 26 },
+   { "id": "e", "label": "E", "slot": 20, "sync": 46, "code": 8 },
+   { "id": "r", "label": "R", "slot": 26, "sync": 47, "code": 21 },
+   { "id": "t", "label": "T", "slot": 32, "sync": 48, "code": 23 },
+   { "id": "y", "label": "Y", "slot": 38, "sync": 49, "code": 28 },
+   { "id": "u", "label": "U", "slot": 44, "sync": 50, "code": 24 },
+   { "id": "i", "label": "I", "slot": 50, "sync": 51, "code": 12 },
+   { "id": "o", "label": "O", "slot": 56, "sync": 52, "code": 18 },
+   { "id": "p", "label": "P", "slot": 62, "sync": 53, "code": 19 },
+   { "id": "at", "label": "@", "slot": 68, "sync": 54, "code": 47, "name": "At (@)" },
+   { "id": "lbracket", "label": "[", "slot": 74, "sync": 55, "code": 48, "name": "Left Bracket ([)" },
+   { "id": "enter", "label": "Enter", "slot": 80, "sync": 56, "code": 40, "x": 0.25, "w": 1.25, "h": 2 },
+   { "id": "end", "label": "End", "slot": 86, "sync": 57, "code": 77, "x": 1.25 },
+   { "id": "pgdn", "label": "PgDn", "slot": 92, "sync": 58, "code": 78, "name": "Page Down" }
+  ],
+  [
+   { "id": "caps", "label": "Caps", "slot": 3, "sync": 63, "code": 57, "w": 1.75, "name": "Caps Lock" },
+   { "id": "a", "label": "A", "slot": 9, "sync": 65, "code": 4 },
+   { "id": "s", "label": "S", "slot": 15, "sync": 66, "code": 22 },
+   { "id": "d", "label": "D", "slot": 21, "sync": 67, "code": 7 },
+   { "id": "f", "label": "F", "slot": 27, "sync": 68, "code": 9 },
+   { "id": "g", "label": "G", "slot": 33, "sync": 69, "code": 10 },
+   { "id": "h", "label": "H", "slot": 39, "sync": 70, "code": 11 },
+   { "id": "j", "label": "J", "slot": 45, "sync": 71, "code": 13 },
+   { "id": "k", "label": "K", "slot": 51, "sync": 72, "code": 14 },
+   { "id": "l", "label": "L", "slot": 57, "sync": 73, "code": 15 },
+   { "id": "semicolon", "label": ";", "slot": 63, "sync": 74, "code": 51, "name": "Semicolon (;)" },
+   { "id": "colon", "label": ":", "slot": 69, "sync": 75, "code": 52, "name": "Colon (:)" },
+   { "id": "rbracket", "label": "]", "slot": 81, "sync": 76, "code": 50, "name": "Right Bracket (])" }
+  ],
+  [
+   { "id": "lshift", "label": "Shift", "slot": 4, "sync": 84, "code": 225, "w": 2.25, "name": "Left Shift" },
+   { "id": "z", "label": "Z", "slot": 16, "sync": 87, "code": 29 },
+   { "id": "x", "label": "X", "slot": 22, "sync": 88, "code": 27 },
+   { "id": "c", "label": "C", "slot": 28, "sync": 89, "code": 6 },
+   { "id": "v", "label": "V", "slot": 34, "sync": 90, "code": 25 },
+   { "id": "b", "label": "B", "slot": 40, "sync": 91, "code": 5 },
+   { "id": "n", "label": "N", "slot": 46, "sync": 92, "code": 17 },
+   { "id": "m", "label": "M", "slot": 52, "sync": 93, "code": 16 },
+   { "id": "comma", "label": ",", "slot": 58, "sync": 94, "code": 54 },
+   { "id": "period", "label": ".", "slot": 64, "sync": 95, "code": 55 },
+   { "id": "slash", "label": "/", "slot": 70, "sync": 96, "code": 56 },
+   { "id": "ro", "label": "\\_", "slot": 76, "sync": 97, "code": 135, "name": "Ro (\\ / _)" },
+   { "id": "rshift", "label": "Shift", "slot": 82, "sync": 98, "code": 229, "w": 1.75, "name": "Right Shift" },
+   { "id": "up", "label": "↑", "slot": 88, "sync": 99, "code": 82, "x": 1.25, "name": "Up" }
+  ],
+  [
+   { "id": "lctrl", "label": "Ctrl", "slot": 5, "sync": 105, "code": 224, "w": 1.5, "name": "Left Ctrl" },
+   { "id": "lgui", "label": "Win", "slot": 11, "sync": [106, 107], "code": 227, "w": 1.25, "name": "Windows" },
+   { "id": "lalt", "label": "Alt", "slot": 17, "sync": 108, "code": 226, "w": 1.25, "name": "Left Alt" },
+   { "id": "muhenkan", "label": "無変換", "slot": 23, "sync": 109, "code": 139, "w": 1.25, "name": "Muhenkan (Non-Convert)" },
+   { "id": "space", "label": "Space", "slot": 41, "sync": 112, "code": 44, "w": 4.5 },
+   { "id": "henkan", "label": "変換", "slot": 59, "sync": 115, "code": 138, "w": 1.25, "name": "Henkan (Convert)" },
+   { "id": "kana", "label": "かな", "slot": 65, "sync": 116, "code": 136, "w": 1.25, "name": "Katakana / Hiragana" },
+   { "id": "fn", "label": "Fn", "slot": 71, "sync": 117, "code": 0, "w": 1.25 },
+   { "id": "rctrl", "label": "Ctrl", "slot": 77, "sync": 118, "code": 228, "w": 1.5, "name": "Right Ctrl" },
+   { "id": "left", "label": "←", "slot": 83, "sync": 119, "code": 80, "x": 0.25, "name": "Left" },
+   { "id": "down", "label": "↓", "slot": 89, "sync": 120, "code": 81, "name": "Down" },
+   { "id": "right", "label": "→", "slot": 95, "sync": 121, "code": 79, "name": "Right" }
+  ]
+ ]
+}

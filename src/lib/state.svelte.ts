@@ -3,8 +3,11 @@
 import { SvelteSet } from "svelte/reactivity";
 import { type Driver, FeatureNotImplemented } from "./drivers/base";
 import type { Connection, DriverEntry, PairedDevice } from "./drivers/registry";
+import { formatEpomakerKeycode } from "./epomaker-macro";
+import { BUILTIN_SWITCH_CATALOG, matchFirmwarePreset, type CatalogSwitch } from "./switch-catalog";
 import { toast } from "./toasts.svelte";
 import type { AdvancedKey, Keycode, KeyboardDefinition, KeyMap, KeySettings, ProfileInfo, Rgb } from "./types";
+import { plural } from "./util";
 
 /** One undoable change. Both directions run against the current driver. */
 interface HistoryEntry {
@@ -58,6 +61,10 @@ class AppState {
   /** Remap page: shown layer and its keymap (also drawn on the keyboard). */
   remap = $state<{ layer: number; map: KeyMap<number> | null }>({ layer: 0, map: null });
   advanced = $state.raw<AdvancedKey[]>([]);
+  copiedKey = $state<{ sourceLabel: string; settings: KeySettings } | null>(null);
+  deviceInfo = $state<Record<string, string>>({});
+  customSwitches = $state<CatalogSwitch[]>(AppState.readCustomSwitches());
+  keySwitchLabels = $state<Record<string, string>>({});
   past = $state.raw<HistoryEntry[]>([]);
   future = $state.raw<HistoryEntry[]>([]);
   /** Bumped whenever keyboard state may have changed (undo, profile switch...); pages reload on it. */
@@ -65,12 +72,30 @@ class AppState {
   private stopWatching: (() => void) | null = null;
   private reconnectUntil = 0;
 
+  private static readCustomSwitches(): CatalogSwitch[] {
+    try {
+      const raw = store.get("customSwitches");
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+
+  get allSwitches(): CatalogSwitch[] {
+    return [...BUILTIN_SWITCH_CATALOG, ...this.customSwitches];
+  }
+
   get connected() { return this.driver !== null; }
   get keyCount() { return this.def?.layout.flat().length ?? 0; }
   /** Settings of the first selected key; controls show these values. */
   get firstSelected(): KeySettings | null {
     const [id] = this.selection;
     return id ? this.settings?.[id] ?? null : null;
+  }
+
+  refreshInfo() {
+    this.deviceInfo = this.driver ? { ...this.driver.info() } : {};
   }
 
   async loadDefinitions() {
@@ -130,8 +155,11 @@ class AppState {
       this.stopWatching = c.watchLost?.(() => this.lost(entry, c.def)) ?? null;
       this.past = [];
       this.future = [];
+      this.refreshInfo();
+      this.loadSwitchLabels();
       await this.loadSettings();
-      await Promise.all([this.loadProfiles(), this.loadKeycodes()]);
+      await Promise.all([this.loadProfiles(), this.loadKeycodes(), this.loadAdvanced()]);
+      this.refreshInfo();
       store.set("device", `${entry.id}:${c.def.id}`);
       if (!quiet) toast(`Connected: ${c.def.name} (${entry.label})`, "ok");
     } catch (e) {
@@ -161,10 +189,40 @@ class AppState {
   /** Call before a change that makes the keyboard re-enumerate (e.g. polling rate). */
   expectReconnect() { this.reconnectUntil = Date.now() + RECONNECT_MS; }
 
+  private readLocalProfileNames(): Record<number, string> {
+    if (!this.def) return {};
+    try {
+      const raw = store.get(`profileNames.${this.def.id}`);
+      const parsed = raw ? JSON.parse(raw) : {};
+      return parsed && typeof parsed === "object" ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+
+  setLocalProfileName(index: number, name: string) {
+    if (!this.def || !this.profiles) return;
+    const trimmed = name.trim();
+    const map = this.readLocalProfileNames();
+    if (trimmed) map[index] = trimmed;
+    else delete map[index];
+    store.set(`profileNames.${this.def.id}`, Object.keys(map).length ? JSON.stringify(map) : null);
+    this.profiles.names[index] = trimmed;
+  }
+
   async loadProfiles() {
     this.profiles = null;
     if (!this.driver?.has("profiles")) return;
-    try { this.profiles = await this.driver.getProfiles(); } catch (e) { toast(`Couldn't read profiles: ${(e as Error).message}`, "error"); }
+    try {
+      const p = await this.driver.getProfiles();
+      if (!this.driver.canRenameProfiles) {
+        const local = this.readLocalProfileNames();
+        p.names = p.names.map((n, i) => n || local[i] || "");
+      }
+      this.profiles = p;
+    } catch (e) {
+      toast(`Couldn't read profiles: ${(e as Error).message}`, "error");
+    }
   }
 
   async loadKeycodes() {
@@ -180,17 +238,27 @@ class AppState {
   }
 
   keycodeName(code: number) {
-    return this.keycodes.find((k) => k.code === code)?.name ?? `0x${code.toString(16).toUpperCase().padStart(4, "0")}`;
+    const exact = this.keycodes.find((k) => k.code === code)?.name;
+    if (exact) return exact;
+    if (this.driver?.keycodeSet === "epomaker") {
+      const formatted = formatEpomakerKeycode(code, (hid) =>
+        this.keycodes.find((k) => k.code === hid)?.name ?? `0x${hid.toString(16).toUpperCase().padStart(2, "0")}`,
+      );
+      if (formatted) return formatted;
+    }
+    return `0x${code.toString(16).toUpperCase().padStart(4, "0")}`;
   }
 
   async switchProfile(index: number) {
     if (!this.driver || this.profiles?.active === index) return;
     try {
       await this.driver.setActiveProfile(index);
+      this.liveColors = {};
       this.past = [];
       this.future = [];
       await this.loadSettings();
-      await this.loadProfiles();
+      await Promise.all([this.loadProfiles(), this.loadAdvanced()]);
+      this.refreshInfo();
       this.revision++;
       toast(`Switched to ${this.profileName(index)}`, "ok", 1600);
     } catch (e) {
@@ -219,6 +287,8 @@ class AppState {
     this.profiles = null;
     this.remap.map = null;
     this.advanced = [];
+    this.deviceInfo = {};
+    this.keySwitchLabels = {};
     this.past = [];
     this.future = [];
     this.selection.clear();
@@ -226,14 +296,149 @@ class AppState {
     if (!quiet) toast("Disconnected");
   }
 
-  async loadSettings() {
-    if (!this.driver) return;
+  private loadSwitchLabels() {
+    if (!this.def) { this.keySwitchLabels = {}; return; }
     try {
-      this.settings = await this.driver.getKeySettings();
-    } catch (e) {
-      if (!(e instanceof FeatureNotImplemented)) toast(`Couldn't read settings: ${(e as Error).message}`, "error");
-      this.settings = null;
+      const raw = store.get(`switchLabels.${this.def.id}`);
+      const parsed = raw ? JSON.parse(raw) : {};
+      this.keySwitchLabels = parsed && typeof parsed === "object" ? parsed : {};
+    } catch {
+      this.keySwitchLabels = {};
     }
+  }
+
+  private saveSwitchLabels(next: Record<string, string>) {
+    this.keySwitchLabels = next;
+    if (!this.def) return;
+    store.set(`switchLabels.${this.def.id}`, Object.keys(next).length ? JSON.stringify(next) : null);
+  }
+
+  addCustomSwitch(sw: Omit<CatalogSwitch, "id" | "origin">): CatalogSwitch {
+    const entry: CatalogSwitch = {
+      ...sw,
+      id: `custom-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+      origin: "custom",
+    };
+    this.customSwitches = [...this.customSwitches, entry];
+    store.set("customSwitches", JSON.stringify(this.customSwitches));
+    return entry;
+  }
+
+  deleteCustomSwitch(id: string) {
+    this.customSwitches = this.customSwitches.filter((s) => s.id !== id);
+    store.set("customSwitches", this.customSwitches.length ? JSON.stringify(this.customSwitches) : null);
+    const cleaned = Object.fromEntries(Object.entries(this.keySwitchLabels).filter(([, v]) => v !== id));
+    if (Object.keys(cleaned).length !== Object.keys(this.keySwitchLabels).length) this.saveSwitchLabels(cleaned);
+  }
+
+  /** Resolve the display switch for a key: remembers friendly 3rd-party/custom name only if it matches the key's real firmware preset ID. */
+  switchForKey(keyId: string): CatalogSwitch | null {
+    const presetId = this.settings?.[keyId]?.switchType;
+    if (presetId == null) return null;
+    const labelId = this.keySwitchLabels[keyId];
+    if (labelId) {
+      const found = this.allSwitches.find((s) => s.id === labelId);
+      if (found && matchFirmwarePreset(found, found.nativePresetId).presetId === presetId) return found;
+    }
+    return this.allSwitches.find((s) => s.nativePresetId === presetId) ?? null;
+  }
+
+  async assignCatalogSwitch(keyIds: string[], sw: CatalogSwitch) {
+    if (!keyIds.length) return false;
+    const match = matchFirmwarePreset(sw, sw.nativePresetId);
+    const prevLabels = { ...this.keySwitchLabels };
+    const nextLabels = { ...this.keySwitchLabels };
+    for (const id of keyIds) {
+      if (sw.nativePresetId != null) delete nextLabels[id];
+      else nextLabels[id] = sw.id;
+    }
+    // Capture the pre-change hardware settings before apply() overwrites them.
+    const restore = this.restoreKeys(keyIds);
+    const label = sw.nativePresetId != null
+      ? `${sw.name} on ${plural(keyIds.length, "key")}`
+      : `${sw.name} → Preset #${match.presetId} on ${plural(keyIds.length, "key")}`;
+    // The friendly labels are part of the change, so redo puts them back too.
+    return this.apply(
+      label,
+      async (d) => {
+        await d.setSwitchType(keyIds, match.presetId);
+        this.saveSwitchLabels(nextLabels);
+      },
+      {
+        keys: keyIds,
+        undo: async (d) => {
+          await restore(d);
+          this.saveSwitchLabels(prevLabels);
+        },
+      },
+    );
+  }
+
+  async loadSettings({ keepOnError = false } = {}) {
+    if (!this.driver) return;
+    const drv = this.driver;
+    try {
+      this.settings = await drv.getKeySettings();
+    } catch (firstErr) {
+      if (firstErr instanceof FeatureNotImplemented) { this.settings = null; return; }
+      // Retry once after a brief pause in case the keyboard was still finishing a flash commit.
+      if (this.driver === drv) {
+        await new Promise((r) => setTimeout(r, 150));
+        if (this.driver === drv) {
+          try {
+            this.settings = await drv.getKeySettings();
+            return;
+          } catch (retryErr) {
+            firstErr = retryErr;
+          }
+        }
+      }
+      toast(`Couldn't read settings: ${(firstErr as Error).message}`, "error");
+      if (!keepOnError) this.settings = null;
+    }
+  }
+
+  async loadAdvanced() {
+    if (!this.driver?.has("advanced_keys")) { this.advanced = []; return; }
+    try {
+      this.advanced = await this.driver.getAdvancedKeys();
+    } catch {
+      this.advanced = [];
+    }
+  }
+
+  copySelectedKey() {
+    const [id] = this.selection;
+    if (!id) return;
+    const s = this.settings?.[id];
+    if (!s) return;
+    const label = this.keyName(id);
+    this.copiedKey = { sourceLabel: label, settings: { ...s } };
+    toast(`Copied settings from ${label}`, "ok", 1600);
+  }
+
+  async pasteToSelectedKeys() {
+    if (!this.copiedKey || !this.driver) return;
+    const keys = [...this.selection];
+    if (!keys.length) return;
+    const s = { ...this.copiedKey.settings };
+    const src = this.copiedKey.sourceLabel;
+    await this.apply(
+      `Pasted ${src} settings to ${plural(keys.length, "key")}`,
+      async (d) => {
+        if (d.has("actuation")) await d.setActuation(keys, s.actuation);
+        if (d.has("deadzones") && (s.topDeadzone != null || s.bottomDeadzone != null || s.release != null)) {
+          await d.setDeadzones(keys, { top: s.topDeadzone, bottom: s.bottomDeadzone, release: s.release });
+        }
+        if (d.switchTypes.length > 0 && s.switchType != null) {
+          await d.setSwitchType(keys, s.switchType);
+        }
+        if (d.has("rapid_trigger")) {
+          await d.setRapidTrigger(keys, s.rt ? { enabled: true, press: s.rtPress, release: s.rtRelease } : { enabled: false });
+        }
+      },
+      { keys },
+    );
   }
 
   /** Run a driver change, then refresh settings. Shows a toast either way. Returns success. */
@@ -242,7 +447,8 @@ class AppState {
     const inverse = undo ?? (keys ? this.restoreKeys(keys) : undefined);
     try {
       await fn(this.driver);
-      if (reload) await this.loadSettings();
+      if (reload) await this.loadSettings({ keepOnError: true });
+      this.refreshInfo();
       if (inverse) {
         this.past = [...this.past.slice(-HISTORY_LIMIT + 1), { label: label ?? "change", undo: inverse, redo: fn }];
         this.future = [];
@@ -256,7 +462,7 @@ class AppState {
     }
   }
 
-  /** An undo step that puts `keys` back to their current actuation / rapid-trigger settings. */
+  /** An undo step that puts `keys` back to their current actuation / deadzone / rapid-trigger settings. */
   private restoreKeys(keys: string[]) {
     const saved = Object.fromEntries(keys.flatMap((id) => this.settings?.[id] ? [[id, { ...this.settings[id] }]] : []));
     return async (d: Driver) => {
@@ -268,7 +474,15 @@ class AppState {
       for (const [k, ids] of groups) {
         const s = JSON.parse(k) as KeySettings;
         if (d.has("actuation")) await d.setActuation(ids, s.actuation);
-        if (d.has("rapid_trigger")) await d.setRapidTrigger(ids, { enabled: s.rt, press: s.rtPress, release: s.rtRelease });
+        if (d.has("deadzones") && (s.topDeadzone != null || s.bottomDeadzone != null || s.release != null)) {
+          await d.setDeadzones(ids, { top: s.topDeadzone, bottom: s.bottomDeadzone, release: s.release });
+        }
+        if (d.switchTypes.length > 0 && s.switchType != null) {
+          await d.setSwitchType(ids, s.switchType);
+        }
+        if (d.has("rapid_trigger")) {
+          await d.setRapidTrigger(ids, s.rt ? { enabled: true, press: s.rtPress, release: s.rtRelease } : { enabled: false });
+        }
       }
     };
   }
@@ -284,7 +498,8 @@ class AppState {
       await entry[dir](this.driver);
       if (dir === "undo") { this.past = this.past.slice(0, -1); this.future = [...this.future, entry]; }
       else { this.future = this.future.slice(0, -1); this.past = [...this.past, entry]; }
-      await this.loadSettings();
+      await Promise.all([this.loadSettings(), this.loadAdvanced()]);
+      this.refreshInfo();
       this.revision++;
       toast(`${dir === "undo" ? "Undid" : "Redid"}: ${entry.label}`, "ok", 1600);
     } catch (e) {

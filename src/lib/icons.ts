@@ -11,8 +11,9 @@ export const ICONS = {
   light: svg('<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>'),
   remap: svg('<path d="M4 7h13l-3-3M20 17H7l3 3"/>'),
   advanced: svg('<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M9 15l3-6 3 6M10 13h4"/>'),
+  macros: svg('<circle cx="7" cy="7" r="2.5"/><circle cx="17" cy="7" r="2.5"/><circle cx="7" cy="17" r="2.5"/><path d="M9.5 7h5M7 9.5v5M14 14l5 3-5 3z"/>'),
   tester: svg('<path d="M4 20V10M9 20V4M14 20v-7M19 20v-4"/>'),
-  gamepad: svg('<path d="M7 9h10a4 4 0 0 1 3.9 4.9l-.6 2.6a2.5 2.5 0 0 1-4.3 1L14.5 16h-5L8 17.5a2.5 2.5 0 0 1-4.3-1l-.6-2.6A4 4 0 0 1 7 9z"/><path d="M8 12v2.5M6.8 13.2h2.5M15.5 12.5h.01M17.5 14h.01"/>'),
+  battery: svg('<rect x="2" y="7" width="17" height="10" rx="2"/><path d="M22 10v4"/>'),
   undo: svg('<path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/>'),
   redo: svg('<path d="m15 14 5-5-5-5"/><path d="M20 9H10a6 6 0 0 0 0 12h3"/>'),
   chevron: svg('<path d="m6 9 6 6 6-6"/>'),
@@ -21,6 +22,7 @@ export const ICONS = {
   close: svg('<path d="M6 6l12 12M18 6 6 18"/>'),
   sidebar: svg('<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/>'),
   info: svg('<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5h.01"/>'),
+  switch: svg('<path d="M9 3h6v4H9z"/><path d="M6 7h12l1.5 11h-15z"/><path d="M10 18v3M14 18v3"/>'),
   sun: svg('<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>'),
 } as const;
 

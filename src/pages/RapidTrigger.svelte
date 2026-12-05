@@ -20,6 +20,16 @@
     </FeatureGate>
     <FeatureGate feature="rapid_trigger">
       <Card title="Sensitivity" desc="How far the key must move back or forth to re-trigger.">
+        {#snippet actions()}
+          <div class="row gap">
+            <button class="btn small ghost" disabled={app.selection.size === 0}
+              onclick={() => app.copySelectedKey()}>Copy key</button>
+            <button class="btn small" disabled={app.selection.size === 0 || !app.copiedKey}
+              onclick={() => app.pasteToSelectedKeys()}>
+              {app.copiedKey ? `Paste (${app.copiedKey.sourceLabel})` : "Paste"}
+            </button>
+          </div>
+        {/snippet}
         <RapidTriggerSensitivity />
       </Card>
     </FeatureGate>
