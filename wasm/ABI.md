@@ -1,4 +1,4 @@
-# AULA protocol core: WebAssembly ABI v2
+# AULA protocol core: WebAssembly ABI v3
 
 The protocol core is a **sans-I/O** WebAssembly module. It builds request reports and
 parses reply reports for AULA HE keyboards, and holds the AULA-specific rules. It does
@@ -15,7 +15,7 @@ dropped in as the same `public/wasm/aula_core.wasm`:
 - no allocator, no strings, no exceptions, no host imports, no wasm-bindgen.
 
 A replacement is correct when `npm run test:core -- path/to/new.wasm` passes. It runs
-the golden vectors in `fixtures/` (requests from the device-verified `aula_hid.py`,
+the golden vectors in `fixtures/` (requests from the device-verified Python `aula` package in Viber-Drivers,
 replies captured from a real keyboard).
 
 ## Buffers
@@ -44,7 +44,7 @@ reply  = same shape, cmd | 0x80
 ### Meta
 | Export | Returns |
 |---|---|
-| `abi_version()` | `2` (v2 = v1 + the exports under "Added in v2") |
+| `abi_version()` | `3` (v2 = v1 + the exports under "Added in v2"; v3 = v2 + "Added in v3") |
 | `memory` | the module's linear memory (exported) |
 
 ### Encoders: write one report to TX and return its length (64)
@@ -90,8 +90,9 @@ reply  = same shape, cmd | 0x80
 | `matrix_index(row, col)` | `row * 21 + col` (address for live colours) |
 
 Per-key field ids for `enc_key`/`dec_key` (`field` byte): 0–3 Fn-layer keycodes,
-4 actuation (µm), 8 mode, 20 RT press (µm), 21 RT release (µm), 22/23 dead zones,
-25 switch id. The full list is in `docs/AULA-WIN68HEMAX-protocol.md`.
+4 actuation (µm), 8 mode, 20 RT press (µm), 21 RT release (µm), 22/23 top/bottom dead zones (µm),
+25 switch (a position in the `dec_switch_list` list). A field the firmware doesn't keep reads back
+as keycode, field and value `FF`. The full list is in `docs/AULA-WIN68HEMAX-protocol.md`.
 
 ## Added in v2
 
@@ -127,6 +128,12 @@ Rule:
 |---|---|
 | `lighting_merge(n)` | ARG[0..n) = current lighting payload, ARG[128..156) = settings in the `dec_lighting` layout. OUT = the payload to write (op 1): bitmap bits 0, 1, 4 from the settings, every other bit kept |
 
+## Added in v3
+
+| Export | OUT | Returns |
+|---|---|---|
+| `dec_switch_list()` | switch ids as u16le, in the keyboard's order (per-key field 25 indexes this list). The reply to `enc_query(118, -1)` holds big-endian u16 ids from payload[2], ended by 0 or 0xFFFF | the count; -2 if RX isn't an order-118 reply |
+
 ## Rust sketch
 
 A Rust core implements the same exports with `#[no_mangle] pub extern "C" fn` and
@@ -136,7 +143,7 @@ A Rust core implements the same exports with `#[no_mangle] pub extern "C" fn` an
 ```rust
 const BUF: usize = 256;
 static mut TX: [u8; BUF] = [0; BUF];
-#[no_mangle] pub extern "C" fn abi_version() -> i32 { 2 }
+#[no_mangle] pub extern "C" fn abi_version() -> i32 { 3 }
 #[no_mangle] pub extern "C" fn tx_ptr() -> i32 { unsafe { TX.as_ptr() as i32 } }
 #[no_mangle] pub extern "C" fn enc_sync() -> i32 { /* fill TX, return 64 */ 64 }
 ```

@@ -58,6 +58,7 @@ export class EpomakerDriver extends Driver {
   /** Advanced keys hold one 8-bit HID usage per action: no media, mouse, Fn, macro or modifier-combo codes. */
   readonly advancedKeyCode = (code: number) => code > 0 && code <= 0xff;
   readonly switchTypes = EPOMAKER_SWITCH_TYPES;
+  override readonly switchCatalog = true;
 
   private readonly ctx: EpomakerContext;
   private readonly lighting: EpomakerLightingController;

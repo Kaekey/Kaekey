@@ -73,7 +73,7 @@ export const PAGES: PageDef[] = [
         : { adv, tooltip };
     } },
   { id: "switches", title: "Switches", icon: "switch", group: "Configure", keyboard: "select", live: true,
-    visible: () => !app.connected || (app.driver?.switchTypes.length ?? 0) > 0,
+    visible: () => !app.connected || (!!app.driver?.switchCatalog && app.driver.switchTypes.length > 0),
     component: Switches,
     overlay: (id) => {
       const s = app.settings?.[id];

@@ -1,10 +1,10 @@
-// Typed wrapper around the AULA protocol core (WebAssembly, ABI v2: wasm/ABI.md).
+// Typed wrapper around the AULA protocol core (WebAssembly, ABI v3: wasm/ABI.md).
 //
 // This is the only code that knows the ABI. Swapping the core for another
 // implementation (e.g. a Rust build) means replacing public/wasm/aula_core.wasm;
 // nothing else changes. Framework-free and Node-compatible (used by the tests).
 
-export const ABI_VERSION = 2;
+export const ABI_VERSION = 3;
 
 export const CMD = {
   generic: 0x00, sync: 0x01, telemetry: 0x12, rgbLiveGet: 0x16, rgbLiveSet: 0x17,
@@ -15,16 +15,19 @@ export const CMD = {
 /** Generic-query orders (CMD.generic). */
 export const ORDER = {
   protocolVersion: 1, precision: 37, name: 38, winLock: 32, isWin: 33, isMac: 34, setWin: 48, setMac: 49,
-  profileName: 70, polling: 80, profile: 112,
+  profileName: 70, polling: 80, profile: 112, switchList: 118,
 } as const;
 
 /** Polling-rate codes (ORDER.polling) -> Hz. */
 export const POLLING_HZ = [8000, 4000, 2000, 1000, 500, 250, 125] as const;
 export const PROFILES = 4;
 
-/** Per-key field ids (CMD.key). Fields 0-3 are the keymap layers. */
+/** Per-key field ids (CMD.key). Fields 0-3 are the keymap layers. deadPress / deadRelease are the
+ *  top (trigger) and bottom (bottom-out) dead zones in µm; switchIndex is a position in the
+ *  ORDER.switchList reply. */
 export const FIELD = {
   layer0: 0, actuation: 4, depth1: 5, mode: 8, action1: 9, stageMask1: 13, holdTime: 19, rtPress: 20, rtRelease: 21,
+  deadPress: 22, deadRelease: 23, switchIndex: 25,
 } as const;
 
 /** Advanced-key types (low nibble of FIELD.mode). */
@@ -73,6 +76,8 @@ const REQUIRED = [
   "enc_profile_name", "enc_krgb", "enc_adv_mod_tap", "enc_adv_toggle", "enc_adv_release", "enc_adv_dks",
   "enc_adv_multi_point", "enc_socd", "enc_depth_duel", "dec_value", "dec_profile_name", "dec_lighting",
   "lighting_merge", "dec_krgb", "dec_socd",
+  // v3
+  "dec_switch_list",
 ];
 const LIGHTING_STRUCT = 128;
 const u16 = (v: number) => [v & 0xff, (v >> 8) & 0xff];
@@ -268,6 +273,13 @@ export class AulaCore {
     const n = this.check(this.x.dec_krgb(), "key colours");
     const o = this.out(n * 4);
     return Array.from({ length: n }, (_, i) => [o[i * 4], o[i * 4 + 1], o[i * 4 + 2], o[i * 4 + 3]]);
+  }
+  /** Switch ids the keyboard supports (order 118), in the order per-key switchIndex refers to. */
+  decodeSwitchList(reply: Uint8Array): number[] {
+    this.loadReply(reply);
+    const n = this.check(this.x.dec_switch_list(), "switch list");
+    const v = new DataView(this.out(n * 2).buffer);
+    return Array.from({ length: n }, (_, i) => v.getUint16(i * 2, true));
   }
   decodeSocd(reply: Uint8Array) {
     this.loadReply(reply);

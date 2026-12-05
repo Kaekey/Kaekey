@@ -57,6 +57,8 @@ export interface SwitchOption {
   travel?: string;
   /** Published initial -> bottom-out magnetic flux (informational). */
   flux?: string;
+  /** Accent colour for the keyboard overlay (catalogue-less drivers). */
+  color?: string;
 }
 
 export interface KeySettings {

@@ -20,7 +20,8 @@ every page without hardware.
 
 ## Features
 
-- **Per-key performance:** actuation point and rapid trigger, with a live key-travel view.
+- **Per-key performance:** actuation point, rapid trigger, top/bottom dead zones and switch type,
+  with a live key-travel view.
 - **Lighting:** saved effect, brightness, speed, direction, sleep timer and colour slots; live
   painting; saving painted keys as per-key colours.
 - **Profiles:** switch and (where supported) rename the onboard profiles.
@@ -94,7 +95,7 @@ src/pages/index.ts       page registry: nav, keyboard mode, live polling, key ov
 src/pages/*.svelte       one component per page
 src/components/          keyboard view, cards, sliders, pickers, dialogs, ...
 src/lib/types.ts         keyboard definition + settings types
-src/lib/drivers/         driver interface (base.ts), demo, AULA driver, WebHID glue, registry
+src/lib/drivers/         driver interface (base.ts), demo, AULA and Epomaker drivers, WebHID glue, registry
 src/lib/core/            typed wrapper around the wasm protocol core (only place that knows the ABI)
 src/lib/transport/       ReportTransport interface + WebHID implementation
 src/lib/state.svelte.ts  app state (runes) and actions (connect, apply, undo, ...)
@@ -133,6 +134,12 @@ It shows up under **Demo devices** right away. Talking to the real hardware also
 Extend `Driver` in `src/lib/drivers/<name>.ts` and implement the methods for the features it
 supports. List those features in `capabilities`, then add it to `DRIVERS` in `registry.ts`. Pages
 enable a feature only when the connected driver lists it; the rest show as not available.
+
+The AULA and Epomaker drivers share one layout: `<name>.ts` is a thin class (capabilities, `open`,
+one-line delegations), and `<name>/` holds the work: `constants.ts` (tables and limits),
+`context.ts` (serialized I/O and key maps), `magnetic.ts` (actuation, rapid trigger, dead zones,
+switches, telemetry, advanced keys), `lighting.ts` (a controller that owns the live-lighting
+takeover) and `settings.ts` (profiles, keymaps, device settings).
 
 ## Add a page
 

@@ -82,7 +82,17 @@ class AppState {
     }
   }
 
+  /** Switch catalogue for the connected keyboard: the RY5088 catalogue (with custom switches), or the
+   *  keyboard's own switch list for drivers without one. */
   get allSwitches(): CatalogSwitch[] {
+    const d = this.driver;
+    if (d && !d.switchCatalog) {
+      return d.switchTypes.map((s) => ({
+        id: `${d.keycodeSet ?? "kb"}-switch-${s.id}`, name: s.name, brand: "", origin: "native" as const,
+        nativePresetId: s.id, color: s.color ?? "#9aa1b2", travelMm: parseFloat(s.travel ?? "") || 0,
+        initFluxGs: 0, bottomFluxGs: 0, sound: "thocky" as const, polarity: "N-down" as const,
+      }));
+    }
     return [...BUILTIN_SWITCH_CATALOG, ...this.customSwitches];
   }
 
@@ -335,7 +345,7 @@ class AppState {
   switchForKey(keyId: string): CatalogSwitch | null {
     const presetId = this.settings?.[keyId]?.switchType;
     if (presetId == null) return null;
-    const labelId = this.keySwitchLabels[keyId];
+    const labelId = this.driver?.switchCatalog ? this.keySwitchLabels[keyId] : undefined;
     if (labelId) {
       const found = this.allSwitches.find((s) => s.id === labelId);
       if (found && matchFirmwarePreset(found, found.nativePresetId).presetId === presetId) return found;

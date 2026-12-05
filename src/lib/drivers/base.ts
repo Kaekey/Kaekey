@@ -77,6 +77,12 @@ export abstract class Driver {
   readonly keyIds: string[];
   /** Firmware-supported magnetic switch calibration presets (empty if unsupported). */
   readonly switchTypes: readonly SwitchOption[] = [];
+  /** True when `switchTypes` are the RY5088 factory presets (0..5) that lib/switch-catalog.ts matches
+   *  third-party and custom switches against (the Switches page). Otherwise the UI offers
+   *  `switchTypes` as a plain list. */
+  readonly switchCatalog: boolean = false;
+  /** False when "deadzones" covers only the top/bottom dead zones, without an independent release point. */
+  readonly releasePoint: boolean = true;
 
   constructor(definition: KeyboardDefinition) {
     this.definition = definition;
