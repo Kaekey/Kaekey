@@ -52,6 +52,8 @@
       app.past = [];
       app.future = [];
       await Promise.all([app.loadSettings(), app.loadProfiles(), app.loadAdvanced()]);
+      app.cloneLocalSwitchLabels(src, dst);
+      app.loadSwitchLabels();
       app.revision++;
       app.refreshInfo();
       cloneStatus = "";

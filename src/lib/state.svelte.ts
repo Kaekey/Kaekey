@@ -1,6 +1,7 @@
 // Global app state (Svelte 5 runes) and the actions that change it.
 
 import { SvelteSet } from "svelte/reactivity";
+import { DEFAULT_APPEARANCE, normalizeHex, type AppearancePrefs } from "./appearance";
 import { type Driver, FeatureNotImplemented } from "./drivers/base";
 import type { Connection, DriverEntry, PairedDevice } from "./drivers/registry";
 import { formatEpomakerKeycode } from "./epomaker-macro";
@@ -60,6 +61,7 @@ class AppState {
   /** Per-session UI choices that should survive page switches. */
   ui = $state({ split: false, color: "#7c5cff" });
   theme = $state<Theme>((store.get("theme") as Theme) ?? "system");
+  appearance = $state<AppearancePrefs>(AppState.readAppearance());
   navCollapsed = $state(store.get("navCollapsed") === "1");
   deviceDialogOpen = $state(false);
   connecting = $state(false);
@@ -70,7 +72,7 @@ class AppState {
   /** Remap page: shown layer and its keymap (also drawn on the keyboard). */
   remap = $state<{ layer: number; map: KeyMap<number> | null }>({ layer: 0, map: null });
   advanced = $state.raw<AdvancedKey[]>([]);
-  copiedKey = $state<{ sourceLabel: string; settings: KeySettings } | null>(null);
+  copiedKey = $state<{ sourceLabel: string; settings: KeySettings; switchLabelId?: string } | null>(null);
   deviceInfo = $state<Record<string, string>>({});
   customSwitches = $state<CatalogSwitch[]>(AppState.readCustomSwitches());
   keySwitchLabels = $state<Record<string, string>>({});
@@ -86,6 +88,22 @@ class AppState {
   save = $state.raw<SaveStatus>({ state: "idle", label: null, at: 0 });
   /** Keyboard writes still running (the page warns before closing while > 0). */
   writesInFlight = $state(0);
+
+  private static readAppearance(): AppearancePrefs {
+    try {
+      const raw = store.get("appearance");
+      const parsed = raw ? JSON.parse(raw) : null;
+      if (!parsed || typeof parsed !== "object") return { ...DEFAULT_APPEARANCE };
+      return {
+        accentId: parsed.accentId ?? DEFAULT_APPEARANCE.accentId,
+        customAccent: normalizeHex(parsed.customAccent, DEFAULT_APPEARANCE.customAccent),
+        surfaceId: parsed.surfaceId ?? DEFAULT_APPEARANCE.surfaceId,
+        customBg: normalizeHex(parsed.customBg, DEFAULT_APPEARANCE.customBg),
+      };
+    } catch {
+      return { ...DEFAULT_APPEARANCE };
+    }
+  }
 
   private static readCustomSwitches(): CatalogSwitch[] {
     try {
@@ -222,9 +240,9 @@ class AppState {
       this.past = [];
       this.future = [];
       this.refreshInfo();
-      this.loadSwitchLabels();
       await this.loadSettings();
       await Promise.all([this.loadProfiles(), this.loadKeycodes(), this.loadAdvanced()]);
+      this.loadSwitchLabels();
       this.refreshInfo();
       store.set("device", `${entry.id}:${c.def.id}`);
       store.set("manualDisconnect", null);
@@ -328,6 +346,7 @@ class AppState {
       this.future = [];
       await this.loadSettings();
       await Promise.all([this.loadProfiles(), this.loadAdvanced()]);
+      this.loadSwitchLabels();
       this.refreshInfo();
       this.revision++;
       toast(label, "ok", 1600);
@@ -369,21 +388,40 @@ class AppState {
     if (!quiet) toast("Disconnected");
   }
 
-  private loadSwitchLabels() {
-    if (!this.def) { this.keySwitchLabels = {}; return; }
+  private switchLabelsKey(profile = this.profiles?.active ?? 0): string | null {
+    return this.def ? `switchLabels.${this.def.id}.p${profile}` : null;
+  }
+
+  private readSwitchLabelsFor(profile: number): Record<string, string> {
+    if (!this.def) return {};
     try {
-      const raw = store.get(`switchLabels.${this.def.id}`);
+      const perProfile = store.get(`switchLabels.${this.def.id}.p${profile}`);
+      // Backwards-compatible fallback to legacy board-wide labels if no per-profile entry exists yet.
+      const raw = perProfile ?? store.get(`switchLabels.${this.def.id}`);
       const parsed = raw ? JSON.parse(raw) : {};
-      this.keySwitchLabels = parsed && typeof parsed === "object" ? parsed : {};
+      return parsed && typeof parsed === "object" ? parsed : {};
     } catch {
-      this.keySwitchLabels = {};
+      return {};
     }
   }
 
-  private saveSwitchLabels(next: Record<string, string>) {
-    this.keySwitchLabels = next;
-    if (!this.def) return;
-    store.set(`switchLabels.${this.def.id}`, Object.keys(next).length ? JSON.stringify(next) : null);
+  loadSwitchLabels() {
+    if (!this.def) { this.keySwitchLabels = {}; return; }
+    this.keySwitchLabels = this.readSwitchLabelsFor(this.profiles?.active ?? 0);
+  }
+
+  private saveSwitchLabels(next: Record<string, string>, profile = this.profiles?.active ?? 0) {
+    if (profile === (this.profiles?.active ?? 0)) this.keySwitchLabels = next;
+    const key = this.switchLabelsKey(profile);
+    if (!key) return;
+    store.set(key, Object.keys(next).length ? JSON.stringify(next) : null);
+  }
+
+  /** Copy remembered 3rd-party/custom switch names when cloning one onboard profile onto another. */
+  cloneLocalSwitchLabels(srcProfile: number, dstProfile: number) {
+    if (!this.def || srcProfile === dstProfile) return;
+    const srcLabels = this.readSwitchLabelsFor(srcProfile);
+    this.saveSwitchLabels({ ...srcLabels }, dstProfile);
   }
 
   addCustomSwitch(sw: Omit<CatalogSwitch, "id" | "origin">): CatalogSwitch {
@@ -402,6 +440,32 @@ class AppState {
     store.set("customSwitches", this.customSwitches.length ? JSON.stringify(this.customSwitches) : null);
     const cleaned = Object.fromEntries(Object.entries(this.keySwitchLabels).filter(([, v]) => v !== id));
     if (Object.keys(cleaned).length !== Object.keys(this.keySwitchLabels).length) this.saveSwitchLabels(cleaned);
+    if (this.def) {
+      const count = Math.max(this.profiles?.names.length ?? 0, 8);
+      for (let i = 0; i < count; i++) {
+        const key = `switchLabels.${this.def.id}.p${i}`;
+        const raw = store.get(key);
+        if (!raw) continue;
+        try {
+          const parsed = JSON.parse(raw) as Record<string, string>;
+          const next = Object.fromEntries(Object.entries(parsed).filter(([, v]) => v !== id));
+          if (Object.keys(next).length !== Object.keys(parsed).length) {
+            store.set(key, Object.keys(next).length ? JSON.stringify(next) : null);
+          }
+        } catch { /* ignore corrupt entry */ }
+      }
+      const legacyKey = `switchLabels.${this.def.id}`;
+      const legacyRaw = store.get(legacyKey);
+      if (legacyRaw) {
+        try {
+          const parsed = JSON.parse(legacyRaw) as Record<string, string>;
+          const next = Object.fromEntries(Object.entries(parsed).filter(([, v]) => v !== id));
+          if (Object.keys(next).length !== Object.keys(parsed).length) {
+            store.set(legacyKey, Object.keys(next).length ? JSON.stringify(next) : null);
+          }
+        } catch { /* ignore */ }
+      }
+    }
   }
 
   /** Resolve the display switch for a key: remembers friendly 3rd-party/custom name only if it matches the key's real firmware preset ID. */
@@ -486,7 +550,9 @@ class AppState {
     const s = this.settings?.[id];
     if (!s) return;
     const label = this.keyName(id);
-    this.copiedKey = { sourceLabel: label, settings: { ...s } };
+    const sw = this.switchForKey(id);
+    const switchLabelId = sw && sw.nativePresetId == null ? sw.id : undefined;
+    this.copiedKey = { sourceLabel: label, settings: { ...s }, switchLabelId };
     toast(`Copied settings from ${label}`, "ok", 1600);
   }
 
@@ -496,6 +562,17 @@ class AppState {
     if (!keys.length) return;
     const s = { ...this.copiedKey.settings };
     const src = this.copiedKey.sourceLabel;
+    const copiedSwitchLabel = this.copiedKey.switchLabelId;
+    const prevLabels = { ...this.keySwitchLabels };
+    const nextLabels = { ...this.keySwitchLabels };
+    const hasSwitchCopy = this.driver.switchTypes.length > 0 && s.switchType != null;
+    if (hasSwitchCopy) {
+      for (const id of keys) {
+        if (copiedSwitchLabel) nextLabels[id] = copiedSwitchLabel;
+        else delete nextLabels[id];
+      }
+    }
+    const restore = this.restoreKeys(keys);
     await this.apply(
       `Pasted ${src} settings to ${plural(keys.length, "key")}`,
       async (d) => {
@@ -505,12 +582,19 @@ class AppState {
         }
         if (d.switchTypes.length > 0 && s.switchType != null) {
           await d.setSwitchType(keys, s.switchType);
+          this.saveSwitchLabels(nextLabels);
         }
         if (d.has("rapid_trigger")) {
           await d.setRapidTrigger(keys, s.rt ? { enabled: true, press: s.rtPress, release: s.rtRelease } : { enabled: false });
         }
       },
-      { keys },
+      {
+        keys,
+        undo: async (d) => {
+          await restore(d);
+          if (hasSwitchCopy) this.saveSwitchLabels(prevLabels);
+        },
+      },
     );
   }
 
@@ -632,6 +716,22 @@ class AppState {
   setTheme(t: Theme) {
     this.theme = t;
     store.set("theme", t === "system" ? null : t);
+  }
+
+  setAppearance(patch: Partial<AppearancePrefs>) {
+    const next: AppearancePrefs = {
+      ...this.appearance,
+      ...patch,
+      customAccent: normalizeHex(patch.customAccent ?? this.appearance.customAccent, DEFAULT_APPEARANCE.customAccent),
+      customBg: normalizeHex(patch.customBg ?? this.appearance.customBg, DEFAULT_APPEARANCE.customBg),
+    };
+    this.appearance = next;
+    store.set("appearance", JSON.stringify(next));
+  }
+
+  resetAppearance() {
+    this.appearance = { ...DEFAULT_APPEARANCE };
+    store.set("appearance", null);
   }
 
   toggleNav() {

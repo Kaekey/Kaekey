@@ -5,6 +5,7 @@
   import Icon from "../components/Icon.svelte";
   import Slider from "../components/Slider.svelte";
   import Toggle from "../components/Toggle.svelte";
+  import { ACCENT_PRESETS, isDefaultAppearance, SURFACE_PRESETS } from "../lib/appearance";
   import { isAbortError } from "../lib/drivers/base";
   import { pwa } from "../lib/pwa.svelte";
   import { app, type Theme } from "../lib/state.svelte";
@@ -110,9 +111,14 @@
 
 <div class="page">
   <div class="grid two">
-    <Card title="App & appearance" desc="Theme, automatic reconnection, and offline desktop install for this browser.">
+    <Card title="App & appearance" desc="Theme, accent & background colours, auto-connect, and offline desktop install.">
+      {#snippet actions()}
+        {#if !isDefaultAppearance(app.appearance)}
+          <button type="button" class="btn small ghost" onclick={() => app.resetAppearance()}>Reset colours</button>
+        {/if}
+      {/snippet}
       <div class="field">
-        <span>Theme</span>
+        <span>Theme mode</span>
         <div class="segmented" role="radiogroup" aria-label="Theme">
           {#each themes as t}
             <button class:active={app.theme === t} role="radio" aria-checked={app.theme === t}
@@ -120,6 +126,49 @@
           {/each}
         </div>
       </div>
+
+      <div class="field">
+        <span>Accent colour</span>
+        <div class="theme-swatches" role="radiogroup" aria-label="Accent colour">
+          {#each ACCENT_PRESETS as p (p.id)}
+            <button type="button" class="theme-chip" class:active={app.appearance.accentId === p.id}
+              role="radio" aria-checked={app.appearance.accentId === p.id} title={p.name}
+              onclick={() => app.setAppearance({ accentId: p.id })}>
+              <span class="theme-dot" style:background="linear-gradient(135deg, {p.accent}, {p.accent2})"></span>
+              <span>{p.name.split(" ").at(-1)}</span>
+            </button>
+          {/each}
+          <label class="theme-chip theme-custom" class:active={app.appearance.accentId === "custom"}
+            title="Pick a custom accent colour">
+            <input type="color" aria-label="Custom accent colour" value={app.appearance.customAccent}
+              oninput={(e) => app.setAppearance({ accentId: "custom", customAccent: e.currentTarget.value })}
+              onclick={() => app.setAppearance({ accentId: "custom" })} />
+            <span>Custom</span>
+          </label>
+        </div>
+      </div>
+
+      <div class="field">
+        <span>Background surface</span>
+        <div class="theme-swatches" role="radiogroup" aria-label="Background surface">
+          {#each SURFACE_PRESETS as s (s.id)}
+            <button type="button" class="theme-chip" class:active={app.appearance.surfaceId === s.id}
+              role="radio" aria-checked={app.appearance.surfaceId === s.id} title={s.name}
+              onclick={() => app.setAppearance({ surfaceId: s.id })}>
+              <span class="theme-dot" style:background="linear-gradient(135deg, {s.darkBg} 50%, {s.lightBg} 50%)"></span>
+              <span>{s.name.split(" ").at(-1)}</span>
+            </button>
+          {/each}
+          <label class="theme-chip theme-custom" class:active={app.appearance.surfaceId === "custom"}
+            title="Pick a custom background colour (text contrast adjusts automatically)">
+            <input type="color" aria-label="Custom background colour" value={app.appearance.customBg}
+              oninput={(e) => app.setAppearance({ surfaceId: "custom", customBg: e.currentTarget.value })}
+              onclick={() => app.setAppearance({ surfaceId: "custom" })} />
+            <span>Custom</span>
+          </label>
+        </div>
+      </div>
+
       <label class="row gap">
         <Toggle label="Auto-connect granted keyboard" checked={app.autoConnect}
           onchange={(on) => app.setAutoConnect(on)} />

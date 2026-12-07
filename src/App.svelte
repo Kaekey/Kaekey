@@ -4,6 +4,7 @@
   import Icon from "./components/Icon.svelte";
   import Keyboard from "./components/Keyboard.svelte";
   import Toasts from "./components/Toasts.svelte";
+  import { APPEARANCE_CSS_KEYS, computeAppearance } from "./lib/appearance";
   import { isAbortError } from "./lib/drivers/base";
   import { DRIVERS } from "./lib/drivers/registry";
   import { keyGroupsFor, matchingSettingKeys, type MatchScope } from "./lib/key-groups";
@@ -98,10 +99,37 @@
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
   });
 
-  // Theme on <html>.
+  // Track OS color scheme when theme === "system" so surface presets stay in sync.
+  let systemLight = $state(
+    typeof window !== "undefined" && window.matchMedia?.("(prefers-color-scheme: light)").matches,
+  );
   $effect(() => {
-    if (app.theme === "system") delete document.documentElement.dataset.theme;
-    else document.documentElement.dataset.theme = app.theme;
+    const mq = window.matchMedia?.("(prefers-color-scheme: light)");
+    if (!mq) return;
+    systemLight = mq.matches;
+    const onChange = (e: MediaQueryListEvent) => { systemLight = e.matches; };
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  });
+
+  // Theme + accent/surface custom properties on <html>.
+  $effect(() => {
+    const root = document.documentElement;
+    if (app.theme === "system") delete root.dataset.theme;
+    else root.dataset.theme = app.theme;
+
+    const effectiveMode: "dark" | "light" = app.theme === "system" ? (systemLight ? "light" : "dark") : app.theme;
+    const resolved = computeAppearance(app.appearance, effectiveMode);
+    for (const key of APPEARANCE_CSS_KEYS) {
+      const val = resolved.vars[key];
+      if (val) root.style.setProperty(key, val);
+      else root.style.removeProperty(key);
+    }
+    if (resolved.forcedScheme) root.style.colorScheme = resolved.forcedScheme;
+    else root.style.removeProperty("color-scheme");
+
+    const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+    if (meta) meta.content = resolved.themeColor;
   });
 
   // Selection only makes sense on "select" pages.

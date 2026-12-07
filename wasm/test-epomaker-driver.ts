@@ -5,6 +5,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { computeAppearance, DEFAULT_APPEARANCE, isDefaultAppearance, normalizeHex } from "../src/lib/appearance.ts";
 import { cloneProfile, exportBackup, importBackup, validateBackup } from "../src/lib/backup.ts";
 import { EpomakerCore, KEY_LIGHT_MODE, MAG_MODE, OS_MODE, SIDE_LIGHT_MODE, SUBOP } from "../src/lib/core/epomaker-core.ts";
 import { EPOMAKER_SWITCH_TYPES, EpomakerDriver } from "../src/lib/drivers/epomaker.ts";
@@ -1579,6 +1580,23 @@ eq("Short 3.2mm S-down custom switch emits deadzoneHint & polarityWarning", [Boo
     resolveDomCodeKeycode("ControlLeft", epomakerCat, (k) => k.code < 0xe0),
     resolveDomCodeKeycode("UnknownCode", epomakerCat),
   ], [null, null]);
+
+  // Appearance presets & custom accent/surface contrast derivation
+  const defDark = computeAppearance(DEFAULT_APPEARANCE, "dark");
+  eq("default appearance emits zero CSS overrides", [Object.keys(defDark.vars).length, isDefaultAppearance(DEFAULT_APPEARANCE)], [0, true]);
+  const brightAccent = computeAppearance({ ...DEFAULT_APPEARANCE, accentId: "custom", customAccent: "#facc15" }, "dark");
+  eq("bright custom accent picks dark button ink (#111) and companion accent-2", [
+    brightAccent.vars["--accent"], brightAccent.vars["--accent-ink"], Boolean(brightAccent.vars["--accent-2"]),
+  ], ["#facc15", "#111", true]);
+  const customLightBg = computeAppearance({ ...DEFAULT_APPEARANCE, surfaceId: "custom", customBg: "#eef4ff" }, "dark");
+  const customDarkBg = computeAppearance({ ...DEFAULT_APPEARANCE, surfaceId: "custom", customBg: "#0a0d14" }, "light");
+  eq("custom background auto-selects readable text ink & color-scheme", [
+    customLightBg.forcedScheme, customLightBg.vars["--text"],
+    customDarkBg.forcedScheme, customDarkBg.vars["--text"],
+  ], ["light", "#1b1e27", "dark", "#eceef4"]);
+  eq("normalizeHex validates 6-digit hex and falls back cleanly", [
+    normalizeHex("#AAbbCC", "#000000"), normalizeHex("not-a-color", "#123456"),
+  ], ["#aabbcc", "#123456"]);
 }
 
 console.log(`epomaker driver: ${pass} passed, ${fails.length} failed`);
