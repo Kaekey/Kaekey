@@ -20,7 +20,17 @@ import {
 } from "../src/lib/epomaker-macro.ts";
 import { buildZoneTemplate, keyGroupsFor, matchingSettingKeys } from "../src/lib/key-groups.ts";
 import { renderAudioVisualizer, sampleScreenToKeys } from "../src/lib/live-fx.ts";
-import { BUILTIN_SWITCH_CATALOG, fluxTierOf, matchFirmwarePreset } from "../src/lib/switch-catalog.ts";
+import {
+  BUILTIN_SWITCH_CATALOG,
+  filterSwitches,
+  fluxTierOf,
+  forceTierOf,
+  groupSwitches,
+  initialForceGf,
+  matchFirmwarePreset,
+  sortSwitches,
+  travelTierOf,
+} from "../src/lib/switch-catalog.ts";
 import { EpomakerDongleTransport } from "../src/lib/transport/epomaker-dongle.ts";
 import type { FeatureReportTransport } from "../src/lib/transport/types.ts";
 import type { KeyboardDefinition } from "../src/lib/types.ts";
@@ -966,6 +976,87 @@ const flipKom = BUILTIN_SWITCH_CATALOG.find((s) => s.id === "ttc-flip-king-kom")
 eq("TTC Flip King KOM (480 Gs) funnels to Preset #4 (TTC Uranus)", matchFirmwarePreset(flipKom).presetId, 4);
 const shortCustom = matchFirmwarePreset({ travelMm: 3.2, initFluxGs: 120, bottomFluxGs: 700, polarity: "S-down" });
 eq("Short 3.2mm S-down custom switch emits deadzoneHint & polarityWarning", [Boolean(shortCustom.deadzoneHint), Boolean(shortCustom.polarityWarning)], [true, true]);
+
+// Switch characteristic tiering, multi-facet filtering, sorting & physical section grouping
+{
+  eq("travelTierOf categorizes short / standard / long", [
+    travelTierOf(3.2), travelTierOf(3.4), travelTierOf(3.6), travelTierOf(3.8),
+  ], ["short", "standard", "standard", "long"]);
+  eq("initialForceGf parses leading gf number or null", [
+    initialForceGf("30–48 gf"), initialForceGf("36.5g / 50g"), initialForceGf(undefined), initialForceGf("custom"),
+  ], [30, 36.5, null, null]);
+  eq("forceTierOf categorizes light / medium / heavy / unknown", [
+    forceTierOf("30–45 gf"), forceTierOf("35–50 gf"), forceTierOf("40–55 gf"), forceTierOf(undefined),
+  ], ["light", "medium", "heavy", "unknown"]);
+
+  // Multi-facet OR within same facet + AND across facets
+  const thockyOrSilent = filterSwitches(BUILTIN_SWITCH_CATALOG, { sounds: ["thocky", "silent"] });
+  eq("filterSwitches ORs multiple values within a facet", [
+    thockyOrSilent.length > 0,
+    thockyOrSilent.every((s) => s.sound === "thocky" || s.sound === "silent"),
+    thockyOrSilent.some((s) => s.sound === "thocky") && thockyOrSilent.some((s) => s.sound === "silent"),
+  ], [true, true, true]);
+
+  const combined = filterSwitches(BUILTIN_SWITCH_CATALOG, {
+    sounds: ["clacky", "thocky"],
+    fluxTiers: ["high"],
+    travelTiers: ["standard"],
+  });
+  eq("filterSwitches ANDs across distinct facets", [
+    combined.length > 0,
+    combined.every((s) => (s.sound === "clacky" || s.sound === "thocky") && fluxTierOf(s.bottomFluxGs) === "high" && travelTierOf(s.travelMm) === "standard"),
+  ], [true, true]);
+
+  // Preset ID filter & #N search
+  const preset1Only = filterSwitches(BUILTIN_SWITCH_CATALOG, { presetIds: [1] });
+  eq("filterSwitches filters by mapped firmware preset LUT", [
+    preset1Only.some((s) => s.id === "owlab-ti-he"),
+    preset1Only.every((s) => matchFirmwarePreset(s, s.nativePresetId).presetId === 1),
+  ], [true, true]);
+  const hashSearch = filterSwitches(BUILTIN_SWITCH_CATALOG, { search: "#4" });
+  eq("filterSwitches search matches #N preset token", [
+    hashSearch.some((s) => s.id === "ttc-flip-king-kom"),
+    hashSearch.every((s) => matchFirmwarePreset(s, s.nativePresetId).presetId === 4),
+  ], [true, true]);
+
+  // Brand + origin + polarity filter
+  const thirdPartyGateron = filterSwitches(BUILTIN_SWITCH_CATALOG, { origin: "third-party", brands: ["Gateron"], polarities: ["N-down"] });
+  eq("filterSwitches combines origin, brand, and polarity", [
+    thirdPartyGateron.length > 0,
+    thirdPartyGateron.every((s) => s.origin === "third-party" && s.brand === "Gateron" && s.polarity === "N-down"),
+  ], [true, true]);
+
+  // Sorting by force-asc places lightest first and unspecified last
+  const customNoForce = {
+    ...BUILTIN_SWITCH_CATALOG[0],
+    id: "custom-no-force",
+    name: "Z-Custom",
+    origin: "custom" as const,
+    nativePresetId: undefined,
+    forceRange: undefined,
+  };
+  const byForce = sortSwitches([...BUILTIN_SWITCH_CATALOG, customNoForce], "force-asc");
+  eq("sortSwitches force-asc puts lightest first and unspecified force last", [
+    (initialForceGf(byForce[0].forceRange) ?? 999) <= (initialForceGf(byForce[1].forceRange) ?? 999),
+    byForce.at(-1)?.id,
+  ], [true, "custom-no-force"]);
+
+  // Physical section grouping across all 8 SwitchGroupBy modes
+  const modes = ["origin", "preset", "sound", "flux", "travel", "force", "brand", "none"] as const;
+  for (const mode of modes) {
+    const groups = groupSwitches(BUILTIN_SWITCH_CATALOG, mode);
+    const total = groups.reduce((acc, g) => acc + g.switches.length, 0);
+    eq(`groupSwitches("${mode}") partitions all switches without loss or duplication`, total, BUILTIN_SWITCH_CATALOG.length);
+  }
+  const byOrigin = groupSwitches(BUILTIN_SWITCH_CATALOG, "origin");
+  eq("groupSwitches('origin') separates Native and 3rd-Party into distinct sections", byOrigin.map((g) => g.id), ["origin-native", "origin-third-party"]);
+  const byPreset = groupSwitches(BUILTIN_SWITCH_CATALOG, "preset");
+  eq("groupSwitches('preset') creates one section per populated firmware LUT (#0..#5)", byPreset.length, 6);
+  const byNone = groupSwitches(BUILTIN_SWITCH_CATALOG, "none");
+  eq("groupSwitches('none') returns a single ungrouped section", byNone.length, 1);
+  eq("groupSwitches on empty list returns []", groupSwitches([], "sound").length, 0);
+}
+
 
 // Cooperative AbortSignal cancellation during multi-page reads (tab-switch responsiveness)
 {
