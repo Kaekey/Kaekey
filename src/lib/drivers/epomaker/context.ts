@@ -6,6 +6,14 @@ import type { KeyboardDefinition } from "../../types.ts";
 import { makeAbortError } from "../base.ts";
 import { sleep } from "./constants.ts";
 
+function isExactPacketEcho(reply: Uint8Array, req: Uint8Array): boolean {
+  if (reply.length < 64 || req.length < 64) return false;
+  for (let i = 0; i < 64; i++) {
+    if (reply[i] !== req[i]) return false;
+  }
+  return true;
+}
+
 export interface EpomakerTiming {
   sendDelayMs?: number;
   readDelayMs?: number;
@@ -32,6 +40,8 @@ export class EpomakerContext {
   private queue: Promise<unknown> = Promise.resolve();
   private readonly comboKey: string;
   private combos: Record<number, number[]> | null = null;
+  /** False after a mid-batch setSwitchType error so the next write resyncs zero slots too. */
+  switchStagingSynced = true;
 
   constructor(
     definition: KeyboardDefinition,
@@ -100,7 +110,19 @@ export class EpomakerContext {
     const pages = this.core.bulkPages(subOp);
     const out = new Uint8Array(pages * 64);
     for (let p = 0; p < pages; p++) {
-      const reply = await this.queryRaw(this.core.getMagneticBulk(subOp, p), signal);
+      const req = this.core.getMagneticBulk(subOp, p);
+      let reply: Uint8Array | null = null;
+      for (let attempt = 0; attempt < 4; attempt++) {
+        const cand = await this.queryRaw(req, signal);
+        if (!isExactPacketEcho(cand, req)) {
+          reply = cand;
+          break;
+        }
+        if (attempt < 3 && this.vendorSleepMs > 0) await sleep(Math.min(60, this.vendorSleepMs));
+      }
+      if (!reply) {
+        throw new Error(`keyboard echoed 0xE5 bulk read (sub-op ${subOp}, page ${p}) — device busy`);
+      }
       out.set(reply.subarray(0, 64), p * 64);
     }
     return out;

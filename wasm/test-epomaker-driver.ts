@@ -54,6 +54,9 @@ class MockG84Transport implements FeatureReportTransport {
   topDeadzone = new Uint8Array(128).fill(10); // 0.10 mm
   bottomDeadzone = new Uint8Array(256);
   switchType = new Uint8Array(128).fill(0);
+  /** RY5088 firmware writes 0x65 sub_op=252 into a separate staging buffer (0x20006755) that is
+   *  zeroed on boot/deep sleep and flashed wholesale into active RAM (0x20004b45) on commit (save=1). */
+  switchTypeStaging = new Uint8Array(128).fill(0);
   dksTravel = new Uint8Array(256);
   mtTime = new Uint8Array(128).fill(20);
   keyMode = new Uint8Array(128);
@@ -203,7 +206,10 @@ class MockG84Transport implements FeatureReportTransport {
       else if (subOp === SUBOP.rtRelease) this.rtRelease.set(report.subarray(8, 10), slot * 2);
       else if (subOp === SUBOP.bottomDeadzone) this.bottomDeadzone.set(report.subarray(8, 10), slot * 2);
       else if (subOp === SUBOP.topDeadzone) this.topDeadzone[slot] = report[8];
-      else if (subOp === SUBOP.switchType) this.switchType[slot] = report[8];
+      else if (subOp === SUBOP.switchType) {
+        this.switchTypeStaging[slot] = report[8];
+        if (report[4] === 1) this.switchType.set(this.switchTypeStaging);
+      }
       else if (subOp === SUBOP.dksStartTravel) this.dksTravel.set(report.subarray(8, 10), slot * 2);
       else if (subOp === SUBOP.mtHoldTime) this.mtTime[slot] = report[8];
       else if (subOp === SUBOP.keyMode) this.keyMode[slot] = report[8];
@@ -213,6 +219,12 @@ class MockG84Transport implements FeatureReportTransport {
       }
     }
     this.lastReply = reply;
+  }
+
+  /** Simulate RY5088 MCU deep-sleep wake / cold boot: flash reloads active switchType,
+   *  while the separate 0x65 sub_op=252 write staging buffer starts zeroed. */
+  simulateDeepSleep() {
+    this.switchTypeStaging.fill(0);
   }
 
   async receiveFeature() { return this.lastReply.slice(); }
@@ -1305,6 +1317,127 @@ eq("Short 3.2mm S-down custom switch emits deadzoneHint & polarityWarning", [Boo
   ], [true, true, true]);
 
   await drvRev.close();
+}
+
+// ---- RY5088 SUBOP 252 (switch type) deep-sleep staging buffer regression tests ----
+{
+  const trSw = new MockG84Transport();
+  const makeDrv = () => new EpomakerDriver(def, trSw, core, {
+    sendDelayMs: 0, readDelayMs: 0, vendorSleepMs: 0, flashCommitMs: 0, livePacketDelayMs: 0,
+  });
+
+  // Session 1: assign Jade Pro (#2) to the entire keyboard
+  const drv1 = makeDrv();
+  await drv1.open();
+  await drv1.setSwitchType(drv1.keyIds, 2);
+  await drv1.close();
+
+  // Keyboard enters deep sleep / power cycles: staging RAM is zeroed while flash keeps active table
+  trSw.simulateDeepSleep();
+
+  // Session 2: new Viber session changes only WASD to TTC Magneto (#5)
+  const drv2 = makeDrv();
+  await drv2.open();
+  const ksBefore = await drv2.getKeySettings();
+  eq("new session after deep sleep reads saved switches from flash", [
+    ksBefore.esc.switchType, ksBefore.w.switchType, ksBefore.space.switchType,
+  ], [2, 2, 2]);
+
+  await drv2.setSwitchType(["w", "a", "s", "d"], 5);
+  const ksAfterPartial = await drv2.getKeySettings();
+  const otherKeysAllKept = drv2.keyIds
+    .filter((id) => !["w", "a", "s", "d"].includes(id))
+    .every((id) => ksAfterPartial[id].switchType === 2);
+  eq("partial setSwitchType after deep sleep preserves all other keys' switches", [
+    ksAfterPartial.w.switchType,
+    ksAfterPartial.a.switchType,
+    ksAfterPartial.s.switchType,
+    ksAfterPartial.d.switchType,
+    otherKeysAllKept,
+  ], [5, 5, 5, 5, true]);
+
+  // Deep sleep again, then reset only W back to Outemu (#0)
+  trSw.simulateDeepSleep();
+  await drv2.setSwitchType(["w"], 0);
+  const ksAfterZero = await drv2.getKeySettings();
+  eq("resetting one key to preset #0 after deep sleep keeps all other keys intact", [
+    ksAfterZero.w.switchType,
+    ksAfterZero.a.switchType,
+    ksAfterZero.esc.switchType,
+    ksAfterZero.space.switchType,
+  ], [0, 5, 2, 2]);
+
+  // Mid-batch write failure leaves an uncommitted value in staging RAM for W (active is #0);
+  // the next setSwitchType must resync zero slots so W doesn't resurrect the uncommitted preset.
+  const origSendSw = trSw.sendFeature.bind(trSw);
+  let switchWrites = 0;
+  trSw.sendFeature = async (pkt: Uint8Array) => {
+    if (pkt[0] === 0x65 && pkt[1] === SUBOP.switchType) {
+      switchWrites += 1;
+      if (switchWrites === 2) throw new Error("simulated RF drop mid-batch");
+    }
+    return origSendSw(pkt);
+  };
+  let midBatchFailed = false;
+  try { await drv2.setSwitchType(["w", "a"], 4); } catch { midBatchFailed = true; }
+  trSw.sendFeature = origSendSw;
+  // W is still 0 in active flash, but staging RAM now has dirty uncommitted byte on first slot written
+  const wSlot = def.layout.flat().find((k) => k.id === "w")!.slot as number;
+  trSw.switchTypeStaging[wSlot] = 4; // guarantee dirty staging byte on W
+  await drv2.setSwitchType(["space"], 3);
+  const ksAfterRecover = await drv2.getKeySettings();
+  eq("post-error setSwitchType resyncs zero slots and prevents stale staging leak", [
+    midBatchFailed,
+    ksAfterRecover.w.switchType,
+    ksAfterRecover.space.switchType,
+    ksAfterRecover.esc.switchType,
+  ], [true, 0, 3, 2]);
+
+  // Transient busy 0xE5 echo on sub_op=252 retries and succeeds
+  let echoLeft = 2;
+  trSw.sendFeature = async (pkt: Uint8Array) => {
+    if (pkt[0] === 0xe5 && pkt[1] === SUBOP.switchType && pkt[3] === 0 && echoLeft > 0) {
+      echoLeft -= 1;
+      // Echo our own 0xE5 request verbatim like busy RY5088 firmware
+      trSw.sent.push(pkt.slice());
+      (trSw as unknown as { lastReply: Uint8Array }).lastReply = pkt.slice();
+      return;
+    }
+    return origSendSw(pkt);
+  };
+  await drv2.setSwitchType(["esc"], 1);
+  trSw.sendFeature = origSendSw;
+  const ksAfterTransientEcho = await drv2.getKeySettings();
+  eq("transient 0xE5 busy echo retries cleanly without corrupting switches", [
+    echoLeft,
+    ksAfterTransientEcho.esc.switchType,
+    ksAfterTransientEcho.space.switchType,
+    ksAfterTransientEcho.a.switchType,
+  ], [0, 1, 3, 5]);
+
+  // Persistent 0xE5 echo aborts setSwitchType before sending any 0x65 writes
+  trSw.sent = [];
+  trSw.sendFeature = async (pkt: Uint8Array) => {
+    if (pkt[0] === 0xe5 && pkt[1] === SUBOP.switchType) {
+      trSw.sent.push(pkt.slice());
+      (trSw as unknown as { lastReply: Uint8Array }).lastReply = pkt.slice();
+      return;
+    }
+    return origSendSw(pkt);
+  };
+  let persistentEchoCaught = false;
+  try { await drv2.setSwitchType(["esc"], 4); } catch { persistentEchoCaught = true; }
+  trSw.sendFeature = origSendSw;
+  const wroteAny65 = trSw.sent.some((p) => p[0] === 0x65);
+  const ksAfterAbort = await drv2.getKeySettings();
+  eq("persistent 0xE5 echo aborts setSwitchType without writing to flash", [
+    persistentEchoCaught,
+    wroteAny65,
+    ksAfterAbort.esc.switchType,
+    ksAfterAbort.space.switchType,
+  ], [true, false, 1, 3]);
+
+  await drv2.close();
 }
 
 console.log(`epomaker driver: ${pass} passed, ${fails.length} failed`);
