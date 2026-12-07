@@ -1,0 +1,16 @@
+{
+  "name": "Viber — Hall-Effect Keyboard Configurator",
+  "short_name": "Viber",
+  "description": "Configure analog (Hall-effect) keyboards directly from your browser: actuation, rapid trigger, switches, lighting, macros and more.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#121318",
+  "theme_color": "#121318",
+  "categories": ["utilities", "productivity"],
+  "icons": [
+    { "src": "./icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "./icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" },
+    { "src": "./icons/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}

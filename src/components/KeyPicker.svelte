@@ -1,7 +1,11 @@
-<!-- Searchable picker for an action keycode (catalogue: app.keycodes). -->
+<!-- Searchable picker with press-to-bind capture for an action keycode (catalogue: app.keycodes). -->
 <script lang="ts">
+  import { resolveDomCodeKeycode } from "../lib/epomaker-macro";
   import { app } from "../lib/state.svelte";
+  import { toast } from "../lib/toasts.svelte";
   import type { Keycode } from "../lib/types";
+  import Icon from "./Icon.svelte";
+
   let { value, label, disabled = false, filter, onpick }: {
     value: number | null; label: string; disabled?: boolean;
     filter?: (k: Keycode) => boolean;
@@ -9,8 +13,10 @@
   } = $props();
 
   let open = $state(false);
+  let listening = $state(false);
   let q = $state("");
   let root: HTMLDivElement;
+
   const groups = $derived.by(() => {
     const needle = q.trim().toLowerCase();
     const out = new Map<string, Keycode[]>();
@@ -25,22 +31,76 @@
   function pick(k: Keycode) {
     if (k.warn && !confirm(`${k.name}: ${k.warn}. Assign it anyway?`)) return;
     open = false;
+    listening = false;
     q = "";
     onpick(k.code);
   }
+
+  function startListening() {
+    if (disabled) return;
+    open = false;
+    listening = true;
+  }
+
+  // Capture physical keypresses before browser / global shortcuts while listening.
+  $effect(() => {
+    if (!listening) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.repeat) { e.preventDefault(); e.stopPropagation(); return; }
+      e.preventDefault();
+      e.stopPropagation();
+      const match = resolveDomCodeKeycode(e.code, app.keycodes, filter);
+      if (match) {
+        pick(match);
+      } else {
+        toast(`“${e.code}” can't be bound here — pick from the list or press another key.`, "info", 2200);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown, { capture: true });
+    return () => window.removeEventListener("keydown", onKeyDown, { capture: true });
+  });
+
+  $effect(() => {
+    if (disabled && listening) listening = false;
+  });
 </script>
 
-<svelte:window onclick={(e) => { if (open && !root.contains(e.target as Node)) open = false; }}
-  onkeydown={(e) => { if (open && e.key === "Escape") open = false; }} />
+<svelte:window
+  onclick={(e) => {
+    if (!root) return;
+    if (!root.contains(e.target as Node)) {
+      if (open) open = false;
+      if (listening) listening = false;
+    }
+  }}
+  onkeydown={(e) => { if (open && !listening && e.key === "Escape") open = false; }} />
 
 <div class="keypicker" bind:this={root}>
-  <button type="button" class="input" aria-label={label} aria-expanded={open} {disabled} onclick={() => (open = !open)}>
-    {value == null ? "Choose…" : app.keycodeName(value)}
-  </button>
+  {#if listening}
+    <div class="kp-listen" role="status" aria-live="polite">
+      <span class="kp-listen-dot" aria-hidden="true"></span>
+      <span class="kp-listen-text">Press any key…</span>
+      <button type="button" class="kp-listen-cancel" onclick={() => (listening = false)}>Cancel</button>
+    </div>
+  {:else}
+    <div class="kp-trigger">
+      <button type="button" class="input kp-btn" aria-label={label} aria-expanded={open} {disabled} onclick={() => (open = !open)}>
+        {value == null ? "Choose…" : app.keycodeName(value)}
+      </button>
+      <button type="button" class="kp-cap" {disabled} aria-label="Press a key to bind ({label})"
+        title="Press a key on your keyboard to bind it directly"
+        onclick={startListening}>
+        <Icon name="keyboard" />
+      </button>
+    </div>
+  {/if}
   {#if open}
     <div class="kp-pop" role="dialog" aria-label={label}>
-      <!-- svelte-ignore a11y_autofocus -->
-      <input class="input" placeholder="Search keys, media, mouse…" aria-label="Search" bind:value={q} autofocus />
+      <div class="kp-pop-head">
+        <!-- svelte-ignore a11y_autofocus -->
+        <input class="input grow" placeholder="Search keys, media, mouse…" aria-label="Search" bind:value={q} autofocus />
+        <button type="button" class="btn small" title="Press any physical key to bind" onclick={startListening}>Press key</button>
+      </div>
       <div class="kp-list">
         {#each groups as [group, items] (group)}
           <p class="kp-group">{group}</p>

@@ -1,9 +1,12 @@
 <script lang="ts">
   import Card from "../components/Card.svelte";
   import FeatureGate from "../components/FeatureGate.svelte";
+  import HelpTip from "../components/HelpTip.svelte";
+  import Icon from "../components/Icon.svelte";
   import Slider from "../components/Slider.svelte";
   import Toggle from "../components/Toggle.svelte";
   import { isAbortError } from "../lib/drivers/base";
+  import { pwa } from "../lib/pwa.svelte";
   import { app, type Theme } from "../lib/state.svelte";
   import { NATIVE_SWITCH_PRESETS } from "../lib/switch-catalog";
   import type { DeviceSettings, SleepTimers } from "../lib/types";
@@ -107,12 +110,48 @@
 
 <div class="page">
   <div class="grid two">
-    <Card title="Appearance" desc="Theme for this browser.">
-      <div class="segmented" role="radiogroup" aria-label="Theme">
-        {#each themes as t}
-          <button class:active={app.theme === t} role="radio" aria-checked={app.theme === t}
-            onclick={() => app.setTheme(t)}>{t[0].toUpperCase() + t.slice(1)}</button>
-        {/each}
+    <Card title="App & appearance" desc="Theme, automatic reconnection, and offline desktop install for this browser.">
+      <div class="field">
+        <span>Theme</span>
+        <div class="segmented" role="radiogroup" aria-label="Theme">
+          {#each themes as t}
+            <button class:active={app.theme === t} role="radio" aria-checked={app.theme === t}
+              onclick={() => app.setTheme(t)}>{t[0].toUpperCase() + t.slice(1)}</button>
+          {/each}
+        </div>
+      </div>
+      <label class="row gap">
+        <Toggle label="Auto-connect granted keyboard" checked={app.autoConnect}
+          onchange={(on) => app.setAutoConnect(on)} />
+        <span>Auto-connect previously granted keyboard on page load and plug-in</span>
+      </label>
+      <div class="row between wrap gap" style="padding-top: 4px; border-top: 1px solid var(--line)">
+        <div class="stack" style="gap: 2px">
+          <span class="small">
+            <strong>Offline app</strong>
+            {#if pwa.installed}
+              · <span class="badge ok">Installed</span>
+            {:else if pwa.offlineReady}
+              · <span class="badge ok">Offline ready</span>
+            {/if}
+          </span>
+          <span class="note">
+            {#if pwa.installed}
+              Running as a standalone app — cached locally for offline use.
+            {:else if pwa.canInstall}
+              Install Viber as a lightweight desktop window that works without internet.
+            {:else if pwa.offlineReady}
+              Cached in this browser so it opens even without internet.
+            {:else}
+              In production builds, Viber caches itself locally for offline use (use your browser's Install App icon in the address bar).
+            {/if}
+          </span>
+        </div>
+        {#if pwa.canInstall && !pwa.installed}
+          <button type="button" class="btn small primary row gap" onclick={() => pwa.install()}>
+            <Icon name="download" /><span>Install app</span>
+          </button>
+        {/if}
       </div>
     </Card>
     <Card title="Device" desc={app.connected ? `${app.def?.name} via ${app.driverEntry?.label}` : "No keyboard connected."}>
@@ -124,6 +163,11 @@
     </Card>
     <FeatureGate feature="polling_rate">
       <Card title="Polling rate" desc="How often the keyboard reports to the computer. Higher is faster but uses more CPU.">
+        {#snippet help()}
+          <HelpTip term="Polling rate"
+            text="1 kHz checks the keyboard every 1.0 ms; 8 kHz checks every 0.125 ms. Higher rates slightly lower input jitter in high-refresh competitive games at the cost of a bit more USB/CPU overhead."
+            tip="1 kHz or 2 kHz is plenty for everyday use and laptops; 4–8 kHz is best for competitive FPS on desktops." />
+        {/snippet}
         {#if device?.pollingRates}
           <div class="segmented wrap" role="radiogroup" aria-label="Polling rate">
             {#each [...device.pollingRates].sort((a, b) => a - b) as r}
@@ -146,7 +190,12 @@
       <Card title="Keyboard tuning" desc="Hardware debounce, Rapid Trigger stability filtering, switch curve, and convenience options.">
         {#if device.debounce !== undefined}
           <div class="field">
-            <span>Debounce level</span>
+            <span class="row" style="gap: 6px">
+              Debounce level
+              <HelpTip term="Debounce level" diagram="debounce"
+                text="Filters tiny rapid signal chatter when a key triggers so a single press never double-types. Lower is faster; higher is safer against double-inputs."
+                tip="Keep it at 2–3 unless you notice double-typing." />
+            </span>
             <Slider min={1} max={10} step={1} value={device.debounce} unit="lvl" label="Debounce level"
               ends={["Fastest (1)", "Safest (10)"]}
               onchange={(v) => setTuning({ debounce: v }, `Debounce level ${v}`)} />
@@ -154,7 +203,12 @@
         {/if}
         {#if device.rtStability !== undefined}
           <div class="field">
-            <span>Rapid Trigger stability</span>
+            <span class="row" style="gap: 6px">
+              Rapid Trigger stability
+              <HelpTip term="Rapid Trigger stability"
+                text="Adds magnetic-noise smoothing to Rapid Trigger. Higher stability prevents phantom releases when holding a key still at ultra-low RT sensitivities (e.g. 0.05–0.10 mm)."
+                tip="Try Low or Medium if keys accidentally let go while held; Off gives the rawest response." />
+            </span>
             <div class="segmented" role="radiogroup" aria-label="Rapid Trigger stability">
               {#each RT_STABILITY as label, i}
                 <button class:active={device.rtStability === i} role="radio" aria-checked={device.rtStability === i}
@@ -186,7 +240,12 @@
         {/if}
         {#if switchTypes.length > 0}
           <label class="field">
-            <span>Magnetic switch profile (all keys)</span>
+            <span class="row" style="gap: 6px">
+              Magnetic switch profile (all keys)
+              <HelpTip term="Switch calibration curve (LUT)" diagram="lut"
+                text="Each magnetic switch has its own magnet strength and travel curve. Choosing the matching curve tells the keyboard how to turn Hall-sensor Gauss readings into accurate millimetres."
+                tip="Use the Switches tab if you have different switches on WASD vs the rest of the board." />
+            </span>
             <select class="input" value={uniformSwitchId}
               onchange={(e) => {
                 const v = +e.currentTarget.value;

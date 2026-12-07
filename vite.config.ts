@@ -80,10 +80,84 @@ function localApiProxy(): Plugin {
   };
 }
 
+/**
+ * Populate dist/sw.js with every built static asset (HTML, hashed JS/CSS, WASM,
+ * keyboard definitions, keycodes, icons) and a deterministic build hash so the
+ * PWA works 100% offline with automatic cache invalidation on new builds.
+ */
+function offlinePwaPlugin(): Plugin {
+  let rootDir = ".";
+  let buildOutDir = "dist";
+  const nodeMod = <T>(id: string): Promise<T> => import(/* @vite-ignore */ id) as Promise<T>;
+
+  interface DirEnt { name: string; isDirectory(): boolean; isFile(): boolean }
+  interface NodeFs {
+    existsSync(p: string): boolean;
+    readdirSync(p: string, opts: { withFileTypes: true }): DirEnt[];
+    readFileSync(p: string): Uint8Array;
+    readFileSync(p: string, enc: "utf8"): string;
+    writeFileSync(p: string, data: string): void;
+  }
+  interface NodePath {
+    join(...parts: string[]): string;
+    relative(from: string, to: string): string;
+    resolve(...parts: string[]): string;
+  }
+  interface NodeCrypto {
+    createHash(alg: string): { update(d: string | Uint8Array): unknown; digest(enc: "hex"): string };
+  }
+
+  return {
+    name: "viber-offline-pwa",
+    apply: "build",
+    configResolved(cfg) {
+      rootDir = cfg.root;
+      buildOutDir = cfg.build.outDir;
+    },
+    async closeBundle() {
+      const [fs, path, crypto] = await Promise.all([
+        nodeMod<NodeFs>("node:fs"),
+        nodeMod<NodePath>("node:path"),
+        nodeMod<NodeCrypto>("node:crypto"),
+      ]);
+      const outDir = path.resolve(rootDir, buildOutDir);
+      const swPath = path.join(outDir, "sw.js");
+      if (!fs.existsSync(swPath)) return;
+
+      const walk = (dir: string): string[] => {
+        const out: string[] = [];
+        for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+          const full = path.join(dir, ent.name);
+          if (ent.isDirectory()) out.push(...walk(full));
+          else if (ent.isFile()) out.push(full);
+        }
+        return out;
+      };
+
+      const files = walk(outDir)
+        .map((f) => ({ full: f, rel: path.relative(outDir, f).replace(/\\/g, "/") }))
+        .filter((f) => f.rel !== "sw.js" && !f.rel.endsWith(".map"))
+        .sort((a, b) => a.rel.localeCompare(b.rel));
+      const hash = crypto.createHash("sha256");
+      for (const f of files) {
+        hash.update(f.rel);
+        hash.update(fs.readFileSync(f.full));
+      }
+      const buildHash = hash.digest("hex").slice(0, 10);
+      const urls = ["./", ...files.map((f) => `./${f.rel}`)];
+      const tpl = fs.readFileSync(swPath, "utf8");
+      const patched = tpl
+        .replace("__VIBER_BUILD_HASH__", buildHash)
+        .replace(/\/\*__VIBER_PRECACHE__\*\/[\s\S]*?\];/, `${JSON.stringify(urls, null, 2)};`);
+      fs.writeFileSync(swPath, patched);
+    },
+  };
+}
+
 // base "./" so the built app works from any static path (WebHID needs HTTPS or localhost).
 export default defineConfig({
   base: "./",
-  plugins: [svelte(), localApiProxy()],
+  plugins: [svelte(), localApiProxy(), offlinePwaPlugin()],
   server: { host: "127.0.0.1", port: 5173 },
   preview: { host: "127.0.0.1", port: 4173 },
 });

@@ -15,11 +15,13 @@ import {
   encodeMacroBind,
   exportSingleMacro,
   formatEpomakerKeycode,
+  resolveDomCodeKeycode,
   textToMacroEvents,
   validateSingleMacro,
 } from "../src/lib/epomaker-macro.ts";
 import { buildZoneTemplate, keyGroupsFor, matchingSettingKeys } from "../src/lib/key-groups.ts";
 import { renderAudioVisualizer, sampleScreenToKeys } from "../src/lib/live-fx.ts";
+import { buildQuickPresetPlan, QUICK_PRESETS } from "../src/lib/quick-presets.ts";
 import {
   BUILTIN_SWITCH_CATALOG,
   filterSwitches,
@@ -1529,6 +1531,54 @@ eq("Short 3.2mm S-down custom switch emits deadzoneHint & polarityWarning", [Boo
   ], [true, false, 1, 3]);
 
   await drv2.close();
+}
+
+// ---- Quick use-case presets & Press-to-bind DOM code resolver ----
+{
+  const totalKeys = def.layout.flat().length;
+  for (const p of QUICK_PRESETS) {
+    const plan = buildQuickPresetPlan(def, p.id);
+    const covered = new Set(plan.groups.flatMap((g) => g.keys));
+    const sum = plan.groups.reduce((acc, g) => acc + g.keys.length, 0);
+    const inBounds = plan.groups.every((g) =>
+      g.actuation >= def.travel.min && g.actuation <= def.travel.max
+      && (!g.rt.enabled || ((g.rt.press ?? 0) >= def.travel.rtMin && (g.rt.release ?? 0) >= def.travel.rtMin)),
+    );
+    eq(`quick preset "${p.id}" partitions every key cleanly within board travel bounds`, [
+      covered.size, sum, inBounds,
+    ], [totalKeys, totalKeys, true]);
+  }
+  const fpsNoSocd = buildQuickPresetPlan(def, "fps");
+  const fpsWithSocd = buildQuickPresetPlan(def, "fps", { includeSocd: true });
+  eq("FPS preset omits SOCD by default and adds A/D SOCD only when opted in", [
+    fpsNoSocd.socd,
+    fpsWithSocd.socd,
+  ], [undefined, { type: "socd", key: "a", other: "d", mode: 0 }]);
+
+  // Clamping test against a tighter travel definition
+  const tightDef = { ...def, travel: { min: 0.3, max: 1.5, step: 0.1, rtMin: 0.2, rtMax: 1.0 } };
+  const tightFps = buildQuickPresetPlan(tightDef, "fps");
+  const tightTyping = buildQuickPresetPlan(tightDef, "typing");
+  eq("quick presets clamp actuation and RT values to board travel limits", [
+    tightFps.groups[0].actuation,
+    tightFps.groups[0].rt.press,
+    tightTyping.groups[0].actuation,
+  ], [0.3, 0.2, 1.5]);
+
+  // Press-to-bind DOM code resolver against real Epomaker & AULA keycode catalogues
+  const epomakerCat = JSON.parse(readFileSync(join(here, "../public/keycodes/epomaker.json"), "utf8")).keycodes;
+  const aulaCat = JSON.parse(readFileSync(join(here, "../public/keycodes/aula.json"), "utf8")).keycodes;
+  eq("resolveDomCodeKeycode resolves letters, modifiers, Escape, and JIS keys", [
+    resolveDomCodeKeycode("KeyW", epomakerCat)?.code,
+    resolveDomCodeKeycode("Escape", epomakerCat)?.code,
+    resolveDomCodeKeycode("ControlLeft", epomakerCat)?.code,
+    resolveDomCodeKeycode("IntlYen", epomakerCat)?.code,
+    resolveDomCodeKeycode("F13", aulaCat)?.code,
+  ], [0x1a, 0x29, 0xe0, 0x89, 0x68]);
+  eq("resolveDomCodeKeycode enforces filter predicate and returns null for unknown codes", [
+    resolveDomCodeKeycode("ControlLeft", epomakerCat, (k) => k.code < 0xe0),
+    resolveDomCodeKeycode("UnknownCode", epomakerCat),
+  ], [null, null]);
 }
 
 console.log(`epomaker driver: ${pass} passed, ${fails.length} failed`);

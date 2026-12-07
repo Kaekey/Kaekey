@@ -42,7 +42,11 @@
     busy = true;
     warnings = [];
     try {
-      const result = await cloneProfile(app.driver, src, dst, (s) => (cloneStatus = s));
+      const result = await app.trackWrite(
+        `Cloned ${srcLabel} → ${dstLabel}`,
+        () => cloneProfile(app.driver!, src, dst, (s) => (cloneStatus = s)),
+        () => doCloneProfile(),
+      );
       warnings = result.warnings;
       app.liveColors = {};
       app.past = [];
@@ -112,7 +116,10 @@
     try {
       status = "Reading backup file…";
       const parsed = validateBackup(JSON.parse(await file.text()));
-      const result = await importBackup(app.driver, parsed, (s) => (status = s));
+      const result = await app.trackWrite(
+        "Backup restored",
+        () => importBackup(app.driver!, parsed, (s) => (status = s)),
+      );
       warnings = result.warnings;
       if (result.reconnects) app.expectReconnect();
       await Promise.all([app.loadSettings(), app.loadProfiles()]);

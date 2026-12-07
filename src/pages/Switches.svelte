@@ -3,6 +3,7 @@
   import { SvelteSet } from "svelte/reactivity";
   import Card from "../components/Card.svelte";
   import EmptyState from "../components/EmptyState.svelte";
+  import HelpTip from "../components/HelpTip.svelte";
   import Meter from "../components/Meter.svelte";
   import SelectionHint from "../components/SelectionHint.svelte";
   import { app } from "../lib/state.svelte";
@@ -464,6 +465,11 @@
     <div class="grid two">
       <Card title="Installed on board"
         desc="The keyboard flash stores 6 native LUT curves (#0–#5). Third-party and custom switches automatically map to their closest calibration curve.">
+        {#snippet help()}
+          <HelpTip term="Firmware LUT curves" diagram="lut"
+            text="Hall-effect sensors read magnetic strength in Gauss (Gs), not millimetres. A Look-Up Table (LUT) converts each switch's magnetic field into exact travel distance. Picking the closest LUT ensures 1.00 mm really means 1.00 mm."
+            tip="After changing switch types, press a key all the way down in the Live fit-check to confirm it reaches full travel cleanly." />
+        {/snippet}
         {#if boardSummary.length}
           <div class="sw-legend">
             {#each boardSummary as item (item.sw.id)}

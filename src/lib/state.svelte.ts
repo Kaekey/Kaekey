@@ -29,6 +29,15 @@ const RECONNECT_MS = 10_000;
 
 export type Theme = "system" | "dark" | "light";
 
+/** Outcome of the latest keyboard write, shown in the header. */
+export interface SaveStatus {
+  state: "idle" | "writing" | "saved" | "error";
+  label: string | null;
+  at: number;
+  error?: string;
+  retry?: () => Promise<unknown>;
+}
+
 const store = {
   get: (k: string) => { try { return localStorage.getItem(`viber.${k}`); } catch { return null; } },
   set: (k: string, v: string | null) => {
@@ -71,6 +80,12 @@ class AppState {
   revision = $state(0);
   private stopWatching: (() => void) | null = null;
   private reconnectUntil = 0;
+  private autoConnectBusy = false;
+  /** Connect to an already-granted keyboard on load / plug-in without opening the picker. */
+  autoConnect = $state(store.get("autoConnect") !== "0");
+  save = $state.raw<SaveStatus>({ state: "idle", label: null, at: 0 });
+  /** Keyboard writes still running (the page warns before closing while > 0). */
+  writesInFlight = $state(0);
 
   private static readCustomSwitches(): CatalogSwitch[] {
     try {
@@ -125,8 +140,49 @@ class AppState {
     const def = this.defs.find((d) => d.id === defId);
     if (!entry || !def || !entry.supported()) return;
     if (entry.demo) return this.connectDemo(entry, def, { quiet: true });
+    if (!this.autoConnect) return;
     const paired = (await entry.paired?.(this.defs))?.find((p) => p.def.id === def.id);
     if (paired) await this.connectPaired(entry, paired, { quiet: true });
+  }
+
+  setAutoConnect(on: boolean) {
+    this.autoConnect = on;
+    store.set("autoConnect", on ? null : "0");
+  }
+
+  /**
+   * Connect without a click when it's unambiguous: first the last-used device, otherwise the
+   * only already-granted WebHID keyboard. `boot` runs on page load and honours a manual
+   * Disconnect; `plug` runs when a granted keyboard is plugged in (plugging in is intent enough).
+   */
+  async autoConnectPaired(entries: DriverEntry[], { reason = "boot" }: { reason?: "boot" | "plug" } = {}) {
+    if (this.driver || this.connecting || this.autoConnectBusy) return;
+    if (Date.now() < this.reconnectUntil) return; // lost() is already waiting for this re-enumeration
+    this.autoConnectBusy = true;
+    try {
+      await this.restoreLastDevice(entries).catch(() => {});
+      if (this.driver) {
+        if (reason === "plug") toast(`Keyboard reconnected: ${this.def?.name}`, "ok");
+        return;
+      }
+      if (!this.autoConnect || (reason === "boot" && store.get("manualDisconnect") === "1")) return;
+      const found = new Map<string, { entry: DriverEntry; device: PairedDevice }>();
+      for (const entry of entries) {
+        // The local server is probed over the network; only reuse it when it was the last device.
+        if (entry.demo || !entry.paired || entry.id === "local-server" || !entry.supported()) continue;
+        const list = await entry.paired(this.defs).catch(() => [] as PairedDevice[]);
+        for (const device of list) {
+          const key = `${entry.id}:${device.def.id}`;
+          if (!found.has(key)) found.set(key, { entry, device });
+        }
+      }
+      if (found.size !== 1 || this.driver || this.connecting) return;
+      const [{ entry, device }] = found.values();
+      await this.connectPaired(entry, device, { quiet: true });
+      if (this.driver) toast(`Connected automatically: ${device.label}`, "ok");
+    } finally {
+      this.autoConnectBusy = false;
+    }
   }
 
   connectDemo(entry: DriverEntry, def: KeyboardDefinition, { quiet = false } = {}) {
@@ -171,6 +227,7 @@ class AppState {
       await Promise.all([this.loadProfiles(), this.loadKeycodes(), this.loadAdvanced()]);
       this.refreshInfo();
       store.set("device", `${entry.id}:${c.def.id}`);
+      store.set("manualDisconnect", null);
       if (!quiet) toast(`Connected: ${c.def.name} (${entry.label})`, "ok");
     } catch (e) {
       // NotFoundError: the user closed the device picker without choosing.
@@ -261,8 +318,11 @@ class AppState {
 
   async switchProfile(index: number) {
     if (!this.driver || this.profiles?.active === index) return;
+    const label = `Switched to ${this.profileName(index)}`;
+    this.beginWrite(label);
     try {
       await this.driver.setActiveProfile(index);
+      this.endWrite(label);
       this.liveColors = {};
       this.past = [];
       this.future = [];
@@ -270,8 +330,9 @@ class AppState {
       await Promise.all([this.loadProfiles(), this.loadAdvanced()]);
       this.refreshInfo();
       this.revision++;
-      toast(`Switched to ${this.profileName(index)}`, "ok", 1600);
+      toast(label, "ok", 1600);
     } catch (e) {
+      if (this.save.state === "writing") this.endWrite(label, { error: e, retry: () => this.switchProfile(index) });
       toast(`Couldn't switch profile: ${(e as Error).message}`, "error");
     }
   }
@@ -302,7 +363,9 @@ class AppState {
     this.past = [];
     this.future = [];
     this.selection.clear();
+    this.save = { state: "idle", label: null, at: Date.now() };
     if (forget) store.set("device", null);
+    if (forget && !quiet) store.set("manualDisconnect", "1");
     if (!quiet) toast("Disconnected");
   }
 
@@ -452,11 +515,14 @@ class AppState {
   }
 
   /** Run a driver change, then refresh settings. Shows a toast either way. Returns success. */
-  async apply(label: string | null, fn: (driver: Driver) => Promise<unknown>, { reload = true, undo, keys }: ApplyOptions = {}) {
+  async apply(label: string | null, fn: (driver: Driver) => Promise<unknown>, opts: ApplyOptions = {}): Promise<boolean> {
+    const { reload = true, undo, keys } = opts;
     if (!this.driver) return false;
     const inverse = undo ?? (keys ? this.restoreKeys(keys) : undefined);
+    this.beginWrite(label);
     try {
       await fn(this.driver);
+      this.endWrite(label);
       if (reload) await this.loadSettings({ keepOnError: true });
       this.refreshInfo();
       if (inverse) {
@@ -467,8 +533,43 @@ class AppState {
       return true;
     } catch (e) {
       const ni = e instanceof FeatureNotImplemented;
+      if (ni) this.endWrite(label, { skipped: true });
+      else this.endWrite(label, { error: e, retry: () => this.apply(label, fn, opts) });
       toast(ni ? (e as Error).message : `Failed: ${(e as Error).message}`, ni ? "info" : "error");
       return false;
+    }
+  }
+
+  private beginWrite(label: string | null) {
+    this.writesInFlight += 1;
+    this.save = { state: "writing", label, at: Date.now() };
+  }
+
+  /** Finish one tracked write. Failures always show; success shows once nothing else is still writing. */
+  private endWrite(label: string | null, outcome: { error?: unknown; retry?: () => Promise<unknown>; skipped?: boolean } = {}) {
+    this.writesInFlight = Math.max(0, this.writesInFlight - 1);
+    const { error, retry, skipped } = outcome;
+    if (error !== undefined) {
+      this.save = { state: "error", label, at: Date.now(), error: error instanceof Error ? error.message : String(error), retry };
+    } else if (this.writesInFlight === 0 && this.save.state === "writing") {
+      this.save = skipped ? { state: "idle", label: null, at: Date.now() } : { state: "saved", label, at: Date.now() };
+    }
+  }
+
+  dismissSaveError() {
+    if (this.save.state === "error") this.save = { state: "idle", label: null, at: Date.now() };
+  }
+
+  /** Track a direct multi-step write (e.g. profile clone or backup import) in the header save indicator. */
+  async trackWrite<T>(label: string, fn: () => Promise<T>, retry?: () => Promise<unknown>): Promise<T> {
+    this.beginWrite(label);
+    try {
+      const res = await fn();
+      this.endWrite(label);
+      return res;
+    } catch (e) {
+      this.endWrite(label, { error: e, retry });
+      throw e;
     }
   }
 
@@ -504,15 +605,19 @@ class AppState {
     const from = dir === "undo" ? this.past : this.future;
     const entry = from.at(-1);
     if (!this.driver || !entry) return;
+    const label = `${dir === "undo" ? "Undid" : "Redid"}: ${entry.label}`;
+    this.beginWrite(label);
     try {
       await entry[dir](this.driver);
+      this.endWrite(label);
       if (dir === "undo") { this.past = this.past.slice(0, -1); this.future = [...this.future, entry]; }
       else { this.future = this.future.slice(0, -1); this.past = [...this.past, entry]; }
       await Promise.all([this.loadSettings(), this.loadAdvanced()]);
       this.refreshInfo();
       this.revision++;
-      toast(`${dir === "undo" ? "Undid" : "Redid"}: ${entry.label}`, "ok", 1600);
+      toast(label, "ok", 1600);
     } catch (e) {
+      this.endWrite(label, { error: e, retry: () => this.step(dir) });
       toast(`Couldn't ${dir}: ${(e as Error).message}`, "error");
     }
   }
