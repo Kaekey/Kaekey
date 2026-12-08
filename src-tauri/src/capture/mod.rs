@@ -6,11 +6,13 @@
 //! - screen: a `GRID_W` x `GRID_H` RGBA thumbnail of the shared screen (empty until the first frame).
 //!
 //! The key mapping stays in the shared TypeScript (src/lib/live-fx.ts). Backends: PipeWire and
-//! the xdg-desktop-portal on Linux. Other platforms report no support for now.
+//! the xdg-desktop-portal on Linux; WASAPI and GDI on Windows. macOS reports no support for now.
 
 pub mod analyser;
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(windows)]
+mod windows;
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -80,16 +82,19 @@ impl CaptureState {
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Support {
     screen: bool,
+    /// The system asks which screen to share (Linux portal); otherwise the main display is used.
+    screen_picker: bool,
     mic: bool,
     system: bool,
 }
 
 #[tauri::command]
 pub fn capture_support() -> Support {
-    let linux = cfg!(target_os = "linux");
-    Support { screen: linux, mic: linux, system: linux }
+    let on = cfg!(any(target_os = "linux", windows));
+    Support { screen: on, screen_picker: cfg!(target_os = "linux"), mic: on, system: on }
 }
 
 /// Start capturing audio: "system" (what's playing on the default output) or "mic".
@@ -167,12 +172,26 @@ async fn start_screen(app: &AppHandle, shared: Arc<Shared>) -> Result<Option<Box
     linux::start_screen(app, shared).await
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(windows)]
+async fn start_audio(system: bool, shared: Arc<Shared>) -> Result<Box<dyn Stopper>, String> {
+    tauri::async_runtime::spawn_blocking(move || windows::start_audio(system, shared))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[cfg(windows)]
+async fn start_screen(_app: &AppHandle, shared: Arc<Shared>) -> Result<Option<Box<dyn Stopper>>, String> {
+    tauri::async_runtime::spawn_blocking(move || windows::start_screen(shared).map(Some))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[cfg(not(any(target_os = "linux", windows)))]
 async fn start_audio(_system: bool, _shared: Arc<Shared>) -> Result<Box<dyn Stopper>, String> {
     Err("audio capture isn't available on this OS yet".into())
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", windows)))]
 async fn start_screen(_app: &AppHandle, _shared: Arc<Shared>) -> Result<Option<Box<dyn Stopper>>, String> {
     Err("screen capture isn't available on this OS yet".into())
 }

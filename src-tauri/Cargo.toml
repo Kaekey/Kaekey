@@ -31,6 +31,18 @@ pipewire = "0.10.1"
 ashpd = { version = "0.14.0", default-features = false, features = ["tokio", "screencast"] }
 tokio = { version = "1", features = ["sync"] }
 
+[target.'cfg(windows)'.dependencies]
+# Same version Tauri uses, so it's compiled once.
+windows = { version = "0.62.2", features = [
+  "Win32_Foundation",
+  "Win32_Graphics_Gdi",
+  "Win32_Media_Audio",
+  "Win32_Media_KernelStreaming",
+  "Win32_Media_Multimedia",
+  "Win32_System_Com",
+  "Win32_UI_WindowsAndMessaging",
+] }
+
 [profile.release]
 codegen-units = 1
 lto = true

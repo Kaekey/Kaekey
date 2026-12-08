@@ -179,7 +179,7 @@
   let liveLoop: Promise<void> | null = null;
   /** Screen / audio capture (desktop app only; see lib/native-capture.ts). */
   let activeCapture: CaptureSession | null = null;
-  let capture = $state<CaptureSupport>({ screen: false, mic: false, system: false });
+  let capture = $state<CaptureSupport>({ screen: false, screenPicker: false, mic: false, system: false });
   if (desktop) void captureSupport().then((s) => (capture = s));
 
   function cleanupMedia() {
@@ -883,9 +883,9 @@
               <Slider min={0.5} max={2.0} step={0.1} value={screenSaturation} label="Screen sync saturation" unit="×"
                 oninput={(v) => (screenSaturation = v)} onchange={(v) => (screenSaturation = v)} /></div>
           </div>
-          <p class="note">{capture.screen
-            ? "Your system asks which screen to share (on some desktops only the first time). "
-            : "Not available on this operating system yet. "}Processed locally on your computer — no video ever leaves your machine. Stopping restores your saved effect.{#if app.driver?.wireless} In 2.4 GHz mode, live frame rate is paced for wireless stability — plug in USB for ~20 FPS.{/if}</p>
+          <p class="note">{!capture.screen ? "Not available on this operating system yet. "
+            : capture.screenPicker ? "Your system asks which screen to share (on some desktops only the first time). "
+            : "Mirrors your main display. "}Processed locally on your computer — no video ever leaves your machine. Stopping restores your saved effect.{#if app.driver?.wireless} In 2.4 GHz mode, live frame rate is paced for wireless stability — plug in USB for ~20 FPS.{/if}</p>
         </Card>
       </FeatureGate>
 

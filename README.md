@@ -82,8 +82,14 @@ VID/PID there too.
 **Desktop-only features.** Screen colour sync and the audio visualizer capture natively
 (`src-tauri/src/capture/`, used through `src/lib/native-capture.ts`) and are hidden in the web app.
 On Linux the screen comes from the xdg-desktop-portal ScreenCast (PipeWire) and audio from PipeWire
-(default output's monitor, or the default mic); the FFT matches the Web Audio analyser. Windows and
-macOS show them as not available yet.
+(default output's monitor, or the default mic). On Windows audio is WASAPI (loopback of the default
+output, or the default mic) and the screen is the primary display via GDI. The FFT matches the Web
+Audio analyser. macOS shows them as not available yet.
+
+The Windows backends can be tried under Wine from Linux: with `mingw64-gcc`, Wine (`wine-core`,
+`wine-common`, `wine-pulseaudio`) and the `x86_64-pc-windows-gnu` Rust target, build with
+`cargo test --target x86_64-pc-windows-gnu --lib --no-run` and run the test `.exe` with
+`wine <exe> capture --ignored --nocapture`.
 
 **Keeping web and desktop in step.** Shared code never calls platform APIs directly:
 

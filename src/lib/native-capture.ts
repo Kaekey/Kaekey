@@ -1,5 +1,6 @@
-// Screen and audio capture for the live lighting effects. Desktop app only (src-tauri/src/capture):
-// the web app doesn't offer Screen colour sync or the Audio visualizer.
+// Screen and audio capture for the live lighting effects. Desktop app only (src-tauri/src/capture:
+// PipeWire + portal on Linux, WASAPI + GDI on Windows); the web app doesn't offer Screen colour
+// sync or the Audio visualizer.
 //
 // Sessions are polled: `read()` returns the latest data, in the shapes the shared mapping code in
 // live-fx.ts expects. It rejects once the stream has ended (e.g. sharing stopped from the system).
@@ -9,6 +10,8 @@ import { desktop } from "./platform";
 
 export interface CaptureSupport {
   screen: boolean;
+  /** The system asks which screen to share (Linux portal); otherwise the main display is used. */
+  screenPicker: boolean;
   /** Microphone (default input). */
   mic: boolean;
   /** What's playing on the default output. */
@@ -26,7 +29,7 @@ export interface CaptureSession {
 /** Thrown by `read()` when the stream ended without an error. */
 export const CAPTURE_ENDED = "ended";
 
-const NONE: CaptureSupport = { screen: false, mic: false, system: false };
+const NONE: CaptureSupport = { screen: false, screenPicker: false, mic: false, system: false };
 let support: Promise<CaptureSupport> | null = null;
 
 export function captureSupport(): Promise<CaptureSupport> {
