@@ -288,14 +288,14 @@
           </label>
         {/if}
         {#if switchTypes.length > 0}
-          <label class="field">
-            <span class="row" style="gap: 6px">
+          <div class="field">
+            <span class="row" style="gap: 6px" id="switch-profile-label">
               Magnetic switch profile (all keys)
               <HelpTip term="Switch calibration curve (LUT)" diagram="lut"
                 text="Each magnetic switch has its own magnet strength and travel curve. Choosing the matching curve tells the keyboard how to turn Hall-sensor Gauss readings into accurate millimetres."
                 tip="Use the Switches tab if you have different switches on WASD vs the rest of the board." />
             </span>
-            <select class="input" value={uniformSwitchId}
+            <select class="input" value={uniformSwitchId} aria-labelledby="switch-profile-label"
               onchange={(e) => {
                 const v = +e.currentTarget.value;
                 if (v >= 0) setAllSwitches(v);
@@ -308,7 +308,7 @@
               {/each}
             </select>
             <span class="note">To mix switches per key or auto-match third-party switches, use the <a href="#/switches">Switches</a> tab.</span>
-          </label>
+          </div>
         {/if}
       </Card>
     {/if}

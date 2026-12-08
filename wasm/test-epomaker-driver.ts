@@ -1487,6 +1487,15 @@ eq("Short 3.2mm S-down custom switch emits deadzoneHint & polarityWarning", [Boo
     ksAfterRecover.esc.switchType,
   ], [true, 0, 3, 2]);
 
+  // Staging left holding another profile's committed table (no error, no deep sleep): a zero slot
+  // in the active table must still be re-staged so the stale byte isn't committed.
+  trSw.switchTypeStaging[wSlot] = 2;
+  await drv2.setSwitchType(["esc"], 1);
+  const ksAfterStale = await drv2.getKeySettings();
+  eq("partial setSwitchType re-stages zero slots even without a prior error", [
+    ksAfterStale.w.switchType, ksAfterStale.esc.switchType, ksAfterStale.space.switchType,
+  ], [0, 1, 3]);
+
   // Transient busy 0xE5 echo on sub_op=252 retries and succeeds
   let echoLeft = 2;
   trSw.sendFeature = async (pkt: Uint8Array) => {

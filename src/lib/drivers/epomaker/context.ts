@@ -40,8 +40,6 @@ export class EpomakerContext {
   private queue: Promise<unknown> = Promise.resolve();
   private readonly comboKey: string;
   private combos: Record<number, number[]> | null = null;
-  /** False after a mid-batch setSwitchType error so the next write resyncs zero slots too. */
-  switchStagingSynced = true;
 
   constructor(
     definition: KeyboardDefinition,

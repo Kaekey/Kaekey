@@ -33,10 +33,8 @@
     }
   }
 
-  async function doCloneProfile() {
-    if (!app.driver || !app.profiles || busy || cloneSrc === cloneDst) return;
-    const src = cloneSrc;
-    const dst = cloneDst;
+  async function doCloneProfile(src = cloneSrc, dst = cloneDst) {
+    if (!app.driver || !app.profiles || busy || src === dst) return;
     const srcLabel = app.profileName(src);
     const dstLabel = app.profileName(dst);
     busy = true;
@@ -45,7 +43,7 @@
       const result = await app.trackWrite(
         `Cloned ${srcLabel} → ${dstLabel}`,
         () => cloneProfile(app.driver!, src, dst, (s) => (cloneStatus = s)),
-        () => doCloneProfile(),
+        () => doCloneProfile(src, dst),
       );
       warnings = result.warnings;
       app.liveColors = {};
@@ -78,7 +76,7 @@
       await app.apply(
         name ? `Saved local name “${name}”` : "Local name cleared",
         async () => { app.setLocalProfileName(i, name); },
-        { reload: false, undo: async () => { app.setLocalProfileName(i, old); } },
+        { reload: false, local: true, undo: async () => { app.setLocalProfileName(i, old); } },
       );
     }
   }
@@ -174,7 +172,7 @@
                     {#if i !== cloneSrc}<option value={i}>{app.profileName(i)}</option>{/if}
                   {/each}
                 </select>
-                <button class="btn" disabled={busy || !app.driver || cloneSrc === cloneDst} onclick={doCloneProfile}>
+                <button class="btn" disabled={busy || !app.driver || cloneSrc === cloneDst} onclick={() => doCloneProfile()}>
                   Clone profile
                 </button>
               </div>

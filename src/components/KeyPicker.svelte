@@ -49,6 +49,8 @@
       if (e.repeat) { e.preventDefault(); e.stopPropagation(); return; }
       e.preventDefault();
       e.stopPropagation();
+      // Plain Esc backs out; Shift+Esc binds Escape itself.
+      if (e.code === "Escape" && !e.shiftKey) { listening = false; return; }
       const match = resolveDomCodeKeycode(e.code, app.keycodes, filter);
       if (match) {
         pick(match);
@@ -79,7 +81,7 @@
   {#if listening}
     <div class="kp-listen" role="status" aria-live="polite">
       <span class="kp-listen-dot" aria-hidden="true"></span>
-      <span class="kp-listen-text">Press any key…</span>
+      <span class="kp-listen-text" title="Esc cancels · Shift+Esc binds Esc">Press any key…</span>
       <button type="button" class="kp-listen-cancel" onclick={() => (listening = false)}>Cancel</button>
     </div>
   {:else}

@@ -23,6 +23,8 @@ interface ApplyOptions {
   undo?: (d: Driver) => Promise<unknown>;
   /** Shortcut for per-key performance changes: undo restores these keys' current settings. */
   keys?: string[];
+  /** The change only touches browser storage: don't show it in the "saved to keyboard" indicator. */
+  local?: boolean;
 }
 
 const HISTORY_LIMIT = 50;
@@ -152,15 +154,19 @@ class AppState {
   }
 
   /** Reconnect the last device: demo devices always, hardware only if already granted. */
-  async restoreLastDevice(entries: DriverEntry[]) {
+  async restoreLastDevice(entries: DriverEntry[]): Promise<boolean> {
     const [driverId, defId] = (store.get("device") ?? "").split(":");
     const entry = entries.find((d) => d.id === driverId);
     const def = this.defs.find((d) => d.id === defId);
-    if (!entry || !def || !entry.supported()) return;
-    if (entry.demo) return this.connectDemo(entry, def, { quiet: true });
-    if (!this.autoConnect) return;
+    if (!entry || !def || !entry.supported()) return false;
+    if (entry.demo) { await this.connectDemo(entry, def, { quiet: true }); return this.driver !== null; }
+    if (!this.autoConnect) return false;
     const paired = (await entry.paired?.(this.defs))?.find((p) => p.def.id === def.id);
-    if (paired) await this.connectPaired(entry, paired, { quiet: true });
+    // The user may have connected by hand while the device list was being enumerated;
+    // adopt() disconnects first, so connecting now would drop their session.
+    if (!paired || this.driver || this.connecting) return false;
+    await this.connectPaired(entry, paired, { quiet: true });
+    return this.driver !== null;
   }
 
   setAutoConnect(on: boolean) {
@@ -178,9 +184,9 @@ class AppState {
     if (Date.now() < this.reconnectUntil) return; // lost() is already waiting for this re-enumeration
     this.autoConnectBusy = true;
     try {
-      await this.restoreLastDevice(entries).catch(() => {});
-      if (this.driver) {
-        if (reason === "plug") toast(`Keyboard reconnected: ${this.def?.name}`, "ok");
+      const restored = await this.restoreLastDevice(entries).catch(() => false);
+      if (this.driver || this.connecting) {
+        if (restored && reason === "plug") toast(`Keyboard reconnected: ${this.def?.name}`, "ok");
         return;
       }
       if (!this.autoConnect || (reason === "boot" && store.get("manualDisconnect") === "1")) return;
@@ -338,8 +344,10 @@ class AppState {
     if (!this.driver || this.profiles?.active === index) return;
     const label = `Switched to ${this.profileName(index)}`;
     this.beginWrite(label);
+    let ended = false;
     try {
       await this.driver.setActiveProfile(index);
+      ended = true;
       this.endWrite(label);
       this.liveColors = {};
       this.past = [];
@@ -351,7 +359,7 @@ class AppState {
       this.revision++;
       toast(label, "ok", 1600);
     } catch (e) {
-      if (this.save.state === "writing") this.endWrite(label, { error: e, retry: () => this.switchProfile(index) });
+      if (!ended) this.endWrite(label, { error: e, retry: () => this.switchProfile(index) });
       toast(`Couldn't switch profile: ${(e as Error).message}`, "error");
     }
   }
@@ -414,7 +422,7 @@ class AppState {
     if (profile === (this.profiles?.active ?? 0)) this.keySwitchLabels = next;
     const key = this.switchLabelsKey(profile);
     if (!key) return;
-    store.set(key, Object.keys(next).length ? JSON.stringify(next) : null);
+    store.set(key, JSON.stringify(next));
   }
 
   /** Copy remembered 3rd-party/custom switch names when cloning one onboard profile onto another. */
@@ -449,9 +457,7 @@ class AppState {
         try {
           const parsed = JSON.parse(raw) as Record<string, string>;
           const next = Object.fromEntries(Object.entries(parsed).filter(([, v]) => v !== id));
-          if (Object.keys(next).length !== Object.keys(parsed).length) {
-            store.set(key, Object.keys(next).length ? JSON.stringify(next) : null);
-          }
+          if (Object.keys(next).length !== Object.keys(parsed).length) store.set(key, JSON.stringify(next));
         } catch { /* ignore corrupt entry */ }
       }
       const legacyKey = `switchLabels.${this.def.id}`;
@@ -600,13 +606,14 @@ class AppState {
 
   /** Run a driver change, then refresh settings. Shows a toast either way. Returns success. */
   async apply(label: string | null, fn: (driver: Driver) => Promise<unknown>, opts: ApplyOptions = {}): Promise<boolean> {
-    const { reload = true, undo, keys } = opts;
+    const { reload = true, undo, keys, local = false } = opts;
     if (!this.driver) return false;
     const inverse = undo ?? (keys ? this.restoreKeys(keys) : undefined);
-    this.beginWrite(label);
+    if (!local) this.beginWrite(label);
+    let ended = local;
     try {
       await fn(this.driver);
-      this.endWrite(label);
+      if (!ended) { ended = true; this.endWrite(label); }
       if (reload) await this.loadSettings({ keepOnError: true });
       this.refreshInfo();
       if (inverse) {
@@ -617,8 +624,10 @@ class AppState {
       return true;
     } catch (e) {
       const ni = e instanceof FeatureNotImplemented;
-      if (ni) this.endWrite(label, { skipped: true });
-      else this.endWrite(label, { error: e, retry: () => this.apply(label, fn, opts) });
+      if (!ended) {
+        if (ni) this.endWrite(label, { skipped: true });
+        else this.endWrite(label, { error: e, retry: () => this.apply(label, fn, opts) });
+      }
       toast(ni ? (e as Error).message : `Failed: ${(e as Error).message}`, ni ? "info" : "error");
       return false;
     }
