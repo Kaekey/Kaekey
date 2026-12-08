@@ -50,9 +50,21 @@ export interface SaveStatus {
 }
 
 const store = {
-  get: (k: string) => { try { return localStorage.getItem(`viber.${k}`); } catch { return null; } },
+  get: (k: string) => {
+    try {
+      const v = localStorage.getItem(`kaekey.${k}`);
+      if (v != null) return v;
+      // Settings saved before the rename to Kaekey: move them over on first read.
+      const legacy = localStorage.getItem(`viber.${k}`);
+      if (legacy != null) { localStorage.setItem(`kaekey.${k}`, legacy); localStorage.removeItem(`viber.${k}`); }
+      return legacy;
+    } catch { return null; }
+  },
   set: (k: string, v: string | null) => {
-    try { v == null ? localStorage.removeItem(`viber.${k}`) : localStorage.setItem(`viber.${k}`, v); } catch { /* storage blocked */ }
+    try {
+      if (v == null) localStorage.removeItem(`kaekey.${k}`); else localStorage.setItem(`kaekey.${k}`, v);
+      localStorage.removeItem(`viber.${k}`);
+    } catch { /* storage blocked */ }
   },
 };
 

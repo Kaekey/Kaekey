@@ -1,4 +1,4 @@
-// Driver that uses the local Python backend (Viber drivers server) and its hidraw drivers.
+// Driver that uses the local Python backend (the Viber-Drivers server) and its hidraw drivers.
 //
 // Handy for prototyping: new protocol features can be tried in Python first and used
 // from this UI right away, then ported to the WebAssembly core for the WebHID path.
@@ -58,7 +58,7 @@ export async function api<T>(base: string, method: "GET" | "POST", path: string,
   try {
     const headers: Record<string, string> = {};
     if (method !== "GET") headers["Content-Type"] = "application/json";
-    if (opts.probe) headers["X-Viber-Probe"] = "1";
+    if (opts.probe) headers["X-Kaekey-Probe"] = "1";
     // Every POST carries JSON (the server rejects anything else, which blocks cross-site form posts).
     res = await fetch(base + path, {
       method,

@@ -30,7 +30,7 @@ function localApiProxy(): Plugin {
     }
 
     const method = req.method ?? "GET";
-    const isProbe = req.headers["x-viber-probe"] === "1";
+    const isProbe = req.headers["x-kaekey-probe"] === "1";
     const headers: Record<string, string> = {};
     for (const [k, v] of Object.entries(req.headers)) {
       if (v == null || k === "host" || k === "connection" || k === "content-length") continue;
@@ -64,7 +64,7 @@ function localApiProxy(): Plugin {
     } catch {
       if (res.headersSent) return;
       if (isProbe) {
-        res.writeHead(200, { "Content-Type": "application/json", "X-Viber-Server-Offline": "1" });
+        res.writeHead(200, { "Content-Type": "application/json", "X-Kaekey-Server-Offline": "1" });
         res.end("[]");
         return;
       }
@@ -74,7 +74,7 @@ function localApiProxy(): Plugin {
   };
 
   return {
-    name: "viber-local-api-proxy",
+    name: "kaekey-local-api-proxy",
     configureServer(server) { server.middlewares.use(middleware); },
     configurePreviewServer(server) { server.middlewares.use(middleware); },
   };

@@ -227,7 +227,7 @@
 
 <div class="app" class:nav-collapsed={app.navCollapsed}>
   <nav class="rail" aria-label="Main">
-    <div class="logo" aria-label="Viber"><span>V</span></div>
+    <div class="logo" role="img" aria-label="Kaekey"><svg viewBox="121 121 270 270" aria-hidden="true"><path d="M302.1 216.9C313.4 229.7 327.1 247.3 332.6 258.8L358.8 243.2C352.3 231.5 338 215 326.5 203ZM183.8 203.7C178.6 216.3 167.1 231 154 239.5C160.1 243.6 170.1 251.9 175.8 257.5C190.5 246.9 204.2 229.1 213.1 211.5ZM239.4 152.6V169.8H158.8V198.7H225.1C224.8 214.7 220.7 234.3 196.6 248.6C202.3 252.5 210.5 259.7 216.1 265.8C203.3 278.2 184.7 289.2 158.2 297.3C164.7 302 173.8 313.3 177.7 320.7C189.2 316.2 199.4 311.4 208.5 306.2C213.1 311.4 218.1 316.4 223.5 320.7C202 326.1 177.5 329.4 151 330.9C156.4 337.7 163.4 351.6 165.8 359.4C197.9 356.1 228.5 350.3 254.8 340C278.3 350.5 306.9 356.1 342.5 358.5C346.4 349.8 354.5 336.1 361 328.8C334.3 327.9 311.1 325.5 291.3 320.9C306.5 310.3 319.1 297 328.2 280.5L307.6 267.1L302.4 268.2H252.9L257.8 261.6V262.1C270.2 262.1 280.2 261.9 288.5 257.5C297.2 253.2 298.9 245.8 298.9 233V198.7H353.4V169.8H272V152.6ZM268.3 198.7V232.1C268.3 234.3 267.6 234.7 265.2 234.7C262.8 234.7 255 234.7 249.2 234.5C252.4 241.2 255.7 250.6 257.2 258.4L237.4 254.5C251.8 236.9 254.2 216 254.4 198.7ZM234 292.7H280.6C273.9 299 265.9 304.2 256.8 308.8C247.9 304.2 240.3 299 234 292.7Z" fill="currentColor"/></svg></div>
     <a class="rail-btn" class:active={rail === "keyboard"} href="#/quick"><Icon name="keyboard" /><span>Keyboard</span></a>
     <a class="rail-btn" class:active={rail === "settings"} href="#/settings"><Icon name="settings" /><span>Settings</span></a>
     <div class="rail-spacer"></div>
@@ -265,7 +265,7 @@
           <Icon name="download" /><span>Install offline app</span>
         </button>
       {/if}
-      <p class="sidebar-foot muted">Viber{pwa.offlineReady ? " · offline ready" : ""}</p>
+      <p class="sidebar-foot muted">Kaekey · 変えkey{pwa.offlineReady ? " · offline ready" : ""}</p>
     </div>
   </aside>
 

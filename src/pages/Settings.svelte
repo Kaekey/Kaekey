@@ -190,11 +190,11 @@
             {#if pwa.installed}
               Running as a standalone app — cached locally for offline use.
             {:else if pwa.canInstall}
-              Install Viber as a lightweight desktop window that works without internet.
+              Install Kaekey as a lightweight desktop window that works without internet.
             {:else if pwa.offlineReady}
               Cached in this browser so it opens even without internet.
             {:else}
-              In production builds, Viber caches itself locally for offline use (use your browser's Install App icon in the address bar).
+              In production builds, Kaekey caches itself locally for offline use (use your browser's Install App icon in the address bar).
             {/if}
           </span>
         </div>
@@ -226,7 +226,7 @@
                 onclick={() => setPolling(r)}>{hz(r)}</button>
             {/each}
           </div>
-          <p class="note">Changing it makes the keyboard reconnect over USB for a second; Viber reconnects to it automatically.</p>
+          <p class="note">Changing it makes the keyboard reconnect over USB for a second; Kaekey reconnects to it automatically.</p>
         {:else if deviceError}
           <div class="row between wrap gap">
             <p class="note warn-text">Couldn't read device settings: {deviceError}</p>

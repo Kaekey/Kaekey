@@ -707,8 +707,9 @@ eq("textToMacroEvents('Hi!') round-trips through macro codec", decodeEpomakerMac
 
 // Single-macro JSON export & validation
 const singleFile = JSON.parse(JSON.stringify(exportSingleMacro(testEvents, 3, "Combo")));
-eq("exportSingleMacro format & name", [singleFile.format, singleFile.version, singleFile.name], ["viber-macro", 1, "Combo"]);
+eq("exportSingleMacro format & name", [singleFile.format, singleFile.version, singleFile.name], ["kaekey-macro", 1, "Combo"]);
 eq("validateSingleMacro round-trip", validateSingleMacro(singleFile), { repeat: 3, events: testEvents, name: "Combo" });
+eq("validateSingleMacro accepts pre-rename viber-macro files", validateSingleMacro({ ...singleFile, format: "viber-macro" }), { repeat: 3, events: testEvents, name: "Combo" });
 let badMacroCaught = false;
 try { validateSingleMacro({ format: "wrong", version: 1, events: [] }); } catch { badMacroCaught = true; }
 eq("validateSingleMacro rejects unknown format", badMacroCaught, true);
@@ -785,7 +786,8 @@ eq("polling rate updated", (await drv.getDeviceSettings()).pollingRate, 4000);
 // JSON backup export & full import into a fresh MockG84Transport (including 5 RGB slots, Auto-OS, fnIndex, sleep timers & per-key switches)
 await drv.setSwitchType(["w"], 4);
 const backup = validateBackup(JSON.parse(JSON.stringify(await exportBackup(drv))));
-eq("backup format & keyboardId", [backup.format, backup.version, backup.keyboardId], ["viber-backup", 1, def.id]);
+eq("backup format & keyboardId", [backup.format, backup.version, backup.keyboardId], ["kaekey-backup", 1, def.id]);
+eq("validateBackup accepts pre-rename viber-backup files", validateBackup({ ...backup, format: "viber-backup" }).format, "kaekey-backup");
 eq("backup exported 5 per-key RGB slots", backup.keyColorSlots?.length, 5);
 const tr2 = new MockG84Transport();
 const drv2 = new EpomakerDriver(def, tr2, core, {
@@ -1497,7 +1499,7 @@ eq("Short 3.2mm S-down custom switch emits deadzoneHint & polarityWarning", [Boo
   // Keyboard enters deep sleep / power cycles: staging RAM is zeroed while flash keeps active table
   trSw.simulateDeepSleep();
 
-  // Session 2: new Viber session changes only WASD to TTC Magneto (#5)
+  // Session 2: new Kaekey session changes only WASD to TTC Magneto (#5)
   const drv2 = makeDrv();
   await drv2.open();
   const ksBefore = await drv2.getKeySettings();

@@ -628,7 +628,7 @@
                 <strong class="small">PCB / sensor depth</strong>
                 <HelpTip term="PCB thickness & magnetic flux"
                   text="Hall-effect sensors sit on the underside of the PCB. A thicker PCB (e.g. 2.0 mm) or deeper switch mount puts the magnet farther from the sensor, weakening measured Gauss by ~15–20%; a thinner flex-cut 1.2 mm PCB boosts flux by ~20–24%."
-                  tip="Switch datasheets quote Gauss at 1.6 mm. Adjust this depth—or use Auto-detect from a live key press—so Viber maps switches like Six Realms accurately between #5 KOM and #2 Jade Pro." />
+                  tip="Switch datasheets quote Gauss at 1.6 mm. Adjust this depth—or use Auto-detect from a live key press—so Kaekey maps switches like Six Realms accurately between #5 KOM and #2 Jade Pro." />
               </div>
               <div class="row" style="gap: 6px">
                 <span class="badge" class:ok={!pcbNonDefault} class:exp={pcbNonDefault}>
@@ -950,7 +950,7 @@
               <SwitchIcon stem={customColor} housing={customHousingColor} translucent={customTranslucent} boxStem={customBoxStem} size={46} />
               <div>
                 <strong>Add custom switch specifications</strong>
-                <p class="note">Enter your switch's datasheet values and Viber will recommend the best-matching firmware preset.</p>
+                <p class="note">Enter your switch's datasheet values and Kaekey will recommend the best-matching firmware preset.</p>
               </div>
             </div>
             <button type="button" class="btn small ghost" onclick={() => (addingCustom = false)}>Cancel</button>

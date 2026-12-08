@@ -1,4 +1,4 @@
-// Viber offline service worker.
+// Kaekey offline service worker. (The "viber-offline-" cache prefix is kept so old caches still get cleaned up.)
 // During `vite build`, PRECACHE_ASSETS and CACHE_NAME are populated with every emitted
 // app asset (HTML, hashed JS/CSS, WASM cores, keyboard definitions, keycodes, icons).
 

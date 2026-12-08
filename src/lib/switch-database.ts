@@ -31,7 +31,7 @@ interface SwitchSeed {
 
 const SEEDS: readonly SwitchSeed[] = [
   // =========================================================================
-  // Stock switches for Viber-supported keyboards
+  // Stock switches for Kaekey-supported keyboards
   // =========================================================================
   {
     id: "epomaker-creamy-jade",

@@ -104,8 +104,8 @@ try {
   // ---- profiles
   const p0 = await driver.getProfiles();
   check("profiles", p0.names.length === 4, JSON.stringify(p0));
-  await driver.renameProfile(3, "Viber ✓");
-  check("profile renamed", (await driver.getProfiles()).names[3] === "Viber ✓");
+  await driver.renameProfile(3, "Kaekey ✓");
+  check("profile renamed", (await driver.getProfiles()).names[3] === "Kaekey ✓");
   await driver.renameProfile(3, p0.names[3]);
   const other = p0.active === 0 ? 1 : 0;
   await driver.setActiveProfile(other);

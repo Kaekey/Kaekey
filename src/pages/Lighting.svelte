@@ -557,7 +557,7 @@
         ? $state.snapshot(app.liveColors)
         : (app.driver.has("rgb_effects") ? await app.driver.getKeyColors(customSlot) : {});
       const payload = {
-        format: "viber-rgb",
+        format: "kaekey-rgb",
         version: 1,
         keyboardId: app.def?.id,
         slot: customSlot,
@@ -568,7 +568,7 @@
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `viber-rgb-slot-${customSlot + 1}.json`;
+      a.download = `kaekey-rgb-slot-${customSlot + 1}.json`;
       a.click();
       URL.revokeObjectURL(url);
       toast(`Exported per-key RGB (Slot ${customSlot + 1})`, "ok", 1800);
@@ -584,8 +584,8 @@
     if (!file) return;
     try {
       const raw = JSON.parse(await file.text()) as { format?: string; colors?: Record<string, unknown> };
-      if (!raw || raw.format !== "viber-rgb" || !raw.colors || typeof raw.colors !== "object") {
-        throw new Error('Expected a "viber-rgb" JSON file');
+      if (!raw || (raw.format !== "kaekey-rgb" && raw.format !== "viber-rgb") || !raw.colors || typeof raw.colors !== "object") {
+        throw new Error('Expected a "kaekey-rgb" JSON file');
       }
       const validIds = new Set(allKeys.map((k) => k.id));
       const imported: KeyMap<Rgb> = {};

@@ -81,7 +81,7 @@ export const DRIVERS: DriverEntry[] = [
       };
     }) },
   { id: "local-server", label: "Local server (Python)", supported: () => true,
-    description: "Use the Viber Python drivers through their local server (http://127.0.0.1:8765).",
+    description: "Use the Python drivers (Viber-Drivers) through their local server (http://127.0.0.1:8765).",
     request: async (defs) => {
       const [first] = await serverDevices(SERVER_API);
       if (!first) throw new Error("the local server doesn't see a keyboard. Is it plugged in?");

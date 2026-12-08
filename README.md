@@ -1,10 +1,12 @@
-<p align="center"><img src="assets/logo.svg" width="96" height="96" alt="Viber logo"></p>
+<p align="center"><img src="assets/logo.svg" width="96" height="96" alt="Kaekey logo"></p>
 
-<h1 align="center">Viber</h1>
+<h1 align="center">Kaekey <sub>変えkey</sub></h1>
 
 <p align="center">A web configurator for analog (Hall-effect) keyboards. No install, no account: open it in your browser and plug in your keyboard.</p>
 
-Viber is built with **Svelte 5 + TypeScript + Vite**. It runs entirely in the browser and talks to
+<p align="center"><em>Kaekey</em> (変えkey, said <em>ka-e key</em>) comes from 変える, "to change": it changes how your keys behave.</p>
+
+Kaekey is built with **Svelte 5 + TypeScript + Vite**. It runs entirely in the browser and talks to
 keyboards over **WebHID** (Chrome, Edge and other Chromium browsers, over HTTPS or localhost). The
 keyboard protocol lives in a small **WebAssembly** core.
 
@@ -28,11 +30,11 @@ every page without hardware.
 - **Remapping:** 4 layers (base + Fn1–3) with a searchable key picker; Win/Mac mode and Win-lock.
 - **Advanced keys:** mod-tap, toggle, release trigger, dynamic keystroke (experimental),
   multi-point, SOCD and depth duel (of two keys, the deeper-pressed one wins).
-- **Device:** polling rate (125 Hz–8 kHz). The keyboard reconnects over USB and Viber follows it.
+- **Device:** polling rate (125 Hz–8 kHz). The keyboard reconnects over USB and Kaekey follows it.
 - **Undo / redo** for every change (Ctrl+Z / Ctrl+Shift+Z).
 - **Key tester** with live analog travel.
 
-Everything is saved on the keyboard itself, so it keeps working without Viber.
+Everything is saved on the keyboard itself, so it keeps working without Kaekey.
 
 ## Run it
 
@@ -148,14 +150,14 @@ sidebar group, keyboard mode, optional `live` telemetry and per-key `overlay`).
 
 ## License
 
-Viber is free software under the [GNU General Public License v3.0 or later](LICENSE): you can
+Kaekey is free software under the [GNU General Public License v3.0 or later](LICENSE): you can
 use, study, modify and share it, and versions you distribute must stay open under the same
 license.
 
-Copyright (C) 2026 the Viber contributors.
+Copyright (C) 2026 the Kaekey contributors.
 
 ## Disclaimer
 
-Viber is an independent project, not affiliated with or endorsed by AULA or any keyboard maker.
+Kaekey is an independent project, not affiliated with or endorsed by AULA or any keyboard maker.
 Product names are used only to say which keyboards it works with. Changing keyboard settings is at
-your own risk; Viber never updates or flashes firmware.
+your own risk; Kaekey never updates or flashes firmware.

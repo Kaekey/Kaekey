@@ -285,7 +285,7 @@
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `viber-macro-m${activeSlot + 1}.json`;
+    a.download = `kaekey-macro-m${activeSlot + 1}.json`;
     a.click();
     URL.revokeObjectURL(url);
     toast(`Exported Macro M${activeSlot + 1}`, "ok", 1800);

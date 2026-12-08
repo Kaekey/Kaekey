@@ -39,6 +39,8 @@ export class EpomakerContext {
 
   private queue: Promise<unknown> = Promise.resolve();
   private readonly comboKey: string;
+  /** Key used before the rename to Kaekey; read once and migrated. */
+  private readonly legacyComboKey: string;
   private combos: Record<number, number[]> | null = null;
   /**
    * True when the firmware's global SUBOP 252 write-staging RAM buffer is known to match the last
@@ -61,7 +63,8 @@ export class EpomakerContext {
     this.flashCommitMs = timing.flashCommitMs ?? 250;
     this.livePacketDelayMs = timing.livePacketDelayMs ?? 2;
     this.connectionLabel = timing.connectionLabel;
-    this.comboKey = `viber.epomaker.comboBurst.${definition.id}`;
+    this.comboKey = `kaekey.epomaker.comboBurst.${definition.id}`;
+    this.legacyComboKey = `viber.epomaker.comboBurst.${definition.id}`;
 
     for (const k of definition.layout.flat()) {
       if (typeof k.slot !== "number" || k.slot < 0 || k.slot >= TOTAL_MATRIX_SLOTS) {
@@ -161,7 +164,12 @@ export class EpomakerContext {
     if (!this.combos) {
       this.combos = {};
       try {
-        const raw = globalThis.localStorage?.getItem(this.comboKey);
+        const ls = globalThis.localStorage;
+        let raw = ls?.getItem(this.comboKey);
+        if (raw == null) {
+          raw = ls?.getItem(this.legacyComboKey);
+          if (raw != null) { ls?.setItem(this.comboKey, raw); ls?.removeItem(this.legacyComboKey); }
+        }
         if (raw) this.combos = JSON.parse(raw) as Record<number, number[]>;
       } catch { /* storage unavailable or corrupt: start empty */ }
     }

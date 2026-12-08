@@ -1,4 +1,4 @@
-/* Viber UI. Global styles; tokens first, everything else uses them. */
+/* Kaekey UI. Global styles; tokens first, everything else uses them. */
 
 :root {
   color-scheme: dark;
@@ -76,6 +76,7 @@ code { font: 12.5px/1.4 ui-monospace, "JetBrains Mono", monospace; }
   background: var(--bg-elev); border-right: 1px solid var(--line); position: sticky; top: 0; height: 100vh; }
 .logo { width: 42px; height: 42px; border-radius: 12px; display: grid; place-items: center; margin-bottom: 14px;
   background: linear-gradient(135deg, var(--accent), var(--accent-2)); color: #fff; font-weight: 800; font-size: 20px; }
+.logo svg { width: 28px; height: 28px; display: block; }
 .rail-btn { width: 60px; padding: 8px 0 6px; border-radius: 12px; display: grid; justify-items: center; gap: 3px;
   color: var(--muted); font-size: 11px; transition: background .15s, color .15s; }
 .rail-btn:hover { background: var(--panel); color: var(--text); }
