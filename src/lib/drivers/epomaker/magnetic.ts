@@ -127,24 +127,29 @@ export async function setSwitchType(ctx: EpomakerContext, keyIds: string[], swit
     // staging buffer that starts all-zeros after boot/deep sleep and is never pre-loaded from flash.
     // On commit (save=1), firmware flashes the ENTIRE staging buffer and reloads the active table —
     // so writing only a subset of keys wipes every other key back to preset #0 (Outemu).
-    // Read the active table first and re-stage EVERY slot before committing: staging may also
-    // hold the last table committed for a different profile (switch types are per profile and
-    // profiles can change from the board's own hotkeys), or bytes left by an aborted batch, so
-    // skipping slots that are 0 in the active table could leak stale values.
+    // Read the active table first and re-stage every non-zero (and target) slot before committing.
+    // Zero slots can only be skipped when staging is known to hold this profile's table: it may
+    // otherwise hold another profile's last commit (profiles also change from the board's own
+    // hotkeys, so ask the board) or bytes from a batch that didn't finish.
+    const active = ctx.core.decodeProfile(await ctx.queryRaw(ctx.core.getProfile()));
     const updates: [number, number][] = [];
     if (targets.size === ctx.slot.size) {
       for (const s of ctx.slot.values()) updates.push([s, val]);
     } else {
       const existing = await ctx.readMagneticBulkRaw(SUBOP.switchType);
+      const resyncZeros = ctx.switchStagingProfile !== active;
       for (const s of ctx.slot.values()) {
-        updates.push([s, targets.has(s) ? val : clamp(existing[s] ?? 0, 0, EPOMAKER_SWITCH_TYPES.length - 1)]);
+        const next = targets.has(s) ? val : clamp(existing[s] ?? 0, 0, EPOMAKER_SWITCH_TYPES.length - 1);
+        if (resyncZeros || targets.has(s) || next !== 0) updates.push([s, next]);
       }
     }
 
+    ctx.switchStagingProfile = null;
     for (let i = 0; i < updates.length; i++) {
       const [slot, nextVal] = updates[i];
       await ctx.sendRaw(ctx.core.setMagneticU8(SUBOP.switchType, slot, nextVal, i === updates.length - 1));
     }
+    ctx.switchStagingProfile = active;
     // SUBOP 252 uses a two-stage firmware timer before erasing/flashing the switch-type sector
     // and reloading the active table, so allow extra settle time when flashCommitMs is enabled.
     await sleep(ctx.flashCommitMs > 0 ? Math.max(ctx.flashCommitMs, 350) : 0);

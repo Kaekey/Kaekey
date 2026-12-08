@@ -15,6 +15,8 @@ interface HistoryEntry {
   label: string;
   undo: (d: Driver) => Promise<unknown>;
   redo: (d: Driver) => Promise<unknown>;
+  /** Only touches browser storage, so undo/redo isn't a keyboard write either. */
+  local?: boolean;
 }
 
 interface ApplyOptions {
@@ -617,7 +619,7 @@ class AppState {
       if (reload) await this.loadSettings({ keepOnError: true });
       this.refreshInfo();
       if (inverse) {
-        this.past = [...this.past.slice(-HISTORY_LIMIT + 1), { label: label ?? "change", undo: inverse, redo: fn }];
+        this.past = [...this.past.slice(-HISTORY_LIMIT + 1), { label: label ?? "change", undo: inverse, redo: fn, local }];
         this.future = [];
       }
       if (label) toast(label, "ok", 1600);
@@ -699,10 +701,11 @@ class AppState {
     const entry = from.at(-1);
     if (!this.driver || !entry) return;
     const label = `${dir === "undo" ? "Undid" : "Redid"}: ${entry.label}`;
-    this.beginWrite(label);
+    if (!entry.local) this.beginWrite(label);
+    let ended = !!entry.local;
     try {
       await entry[dir](this.driver);
-      this.endWrite(label);
+      if (!ended) { ended = true; this.endWrite(label); }
       if (dir === "undo") { this.past = this.past.slice(0, -1); this.future = [...this.future, entry]; }
       else { this.future = this.future.slice(0, -1); this.past = [...this.past, entry]; }
       await Promise.all([this.loadSettings(), this.loadAdvanced()]);
@@ -710,7 +713,7 @@ class AppState {
       this.revision++;
       toast(label, "ok", 1600);
     } catch (e) {
-      this.endWrite(label, { error: e, retry: () => this.step(dir) });
+      if (!ended) this.endWrite(label, { error: e, retry: () => this.step(dir) });
       toast(`Couldn't ${dir}: ${(e as Error).message}`, "error");
     }
   }

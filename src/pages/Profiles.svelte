@@ -43,7 +43,10 @@
       const result = await app.trackWrite(
         `Cloned ${srcLabel} → ${dstLabel}`,
         () => cloneProfile(app.driver!, src, dst, (s) => (cloneStatus = s)),
-        () => doCloneProfile(src, dst),
+        async () => {
+          if (busy) { toast("Wait for the current backup or clone to finish, then retry.", "info"); return; }
+          await doCloneProfile(src, dst);
+        },
       );
       warnings = result.warnings;
       app.liveColors = {};

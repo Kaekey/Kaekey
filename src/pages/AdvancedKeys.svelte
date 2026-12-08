@@ -193,11 +193,11 @@
 
         {#if type === "mod_tap"}
           <div class="fields">
-            <label class="field"><span>Tap</span><KeyPicker filter={keyFilter} label="Tap action" value={tap} onpick={(c) => (tap = c)} /></label>
-            <label class="field"><span>Hold</span><KeyPicker filter={keyFilter} label="Hold action" value={hold} onpick={(c) => (hold = c)} /></label>
+            <div class="field"><span>Tap</span><KeyPicker filter={keyFilter} label="Tap action" value={tap} onpick={(c) => (tap = c)} /></div>
+            <div class="field"><span>Hold</span><KeyPicker filter={keyFilter} label="Hold action" value={hold} onpick={(c) => (hold = c)} /></div>
           </div>
         {:else if type === "toggle" || type === "release"}
-          <label class="field"><span>Action</span><KeyPicker filter={keyFilter} label="Action" value={code} onpick={(c) => (code = c)} /></label>
+          <div class="field"><span>Action</span><KeyPicker filter={keyFilter} label="Action" value={code} onpick={(c) => (code = c)} /></div>
         {:else if type === "dks"}
           <div class="field"><span>Press depth</span>
             <Slider min={isEpomaker ? 0.5 : t.min} max={isEpomaker ? 2.5 : t.max} step={t.step} value={depth} label="Press depth" onchange={(v) => (depth = v)} /></div>
@@ -215,15 +215,15 @@
         {:else if type === "multi_point"}
           {#each [0, 1, 2] as i}
             <div class="fields">
-              <label class="field"><span>Action {i + 1}</span><KeyPicker filter={keyFilter} label="Action {i + 1}" value={codes[i]} onpick={(v) => (codes[i] = v)} /></label>
+              <div class="field"><span>Action {i + 1}</span><KeyPicker filter={keyFilter} label="Action {i + 1}" value={codes[i]} onpick={(v) => (codes[i] = v)} /></div>
               <div class="field"><span>Depth</span>
                 <Slider min={t.min} max={t.max} step={t.step} value={depths[i]} label="Depth {i + 1}" onchange={(v) => (depths[i] = v)} /></div>
             </div>
           {/each}
         {:else if type === "combo_burst"}
           <div class="fields">
-            <label class="field"><span>Key 1</span><KeyPicker filter={keyFilter} label="Combo key 1" value={codes[0]} onpick={(v) => (codes[0] = v)} /></label>
-            <label class="field"><span>Key 2</span><KeyPicker filter={keyFilter} label="Combo key 2" value={codes[1]} onpick={(v) => (codes[1] = v)} /></label>
+            <div class="field"><span>Key 1</span><KeyPicker filter={keyFilter} label="Combo key 1" value={codes[0]} onpick={(v) => (codes[0] = v)} /></div>
+            <div class="field"><span>Key 2</span><KeyPicker filter={keyFilter} label="Combo key 2" value={codes[1]} onpick={(v) => (codes[1] = v)} /></div>
           </div>
           <div class="field">
             <div class="row between">

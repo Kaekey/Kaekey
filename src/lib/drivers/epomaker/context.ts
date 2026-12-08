@@ -40,6 +40,13 @@ export class EpomakerContext {
   private queue: Promise<unknown> = Promise.resolve();
   private readonly comboKey: string;
   private combos: Record<number, number[]> | null = null;
+  /**
+   * Profile whose switch-type table the firmware's write-staging buffer is known to hold (it
+   * keeps the last committed table; deep sleep zeroes it, which is harmless). null = unknown:
+   * new session, or a batch that didn't finish. Partial writes re-stage every slot unless this
+   * matches the active profile.
+   */
+  switchStagingProfile: number | null = null;
 
   constructor(
     definition: KeyboardDefinition,

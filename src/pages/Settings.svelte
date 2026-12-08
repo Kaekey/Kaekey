@@ -289,8 +289,8 @@
         {/if}
         {#if switchTypes.length > 0}
           <div class="field">
-            <span class="row" style="gap: 6px" id="switch-profile-label">
-              Magnetic switch profile (all keys)
+            <span class="row" style="gap: 6px">
+              <span id="switch-profile-label">Magnetic switch profile (all keys)</span>
               <HelpTip term="Switch calibration curve (LUT)" diagram="lut"
                 text="Each magnetic switch has its own magnet strength and travel curve. Choosing the matching curve tells the keyboard how to turn Hall-sensor Gauss readings into accurate millimetres."
                 tip="Use the Switches tab if you have different switches on WASD vs the rest of the board." />

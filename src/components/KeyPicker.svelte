@@ -49,8 +49,8 @@
       if (e.repeat) { e.preventDefault(); e.stopPropagation(); return; }
       e.preventDefault();
       e.stopPropagation();
-      // Plain Esc backs out; Shift+Esc binds Escape itself.
-      if (e.code === "Escape" && !e.shiftKey) { listening = false; return; }
+      // Esc backs out (Escape itself can still be picked from the list).
+      if (e.code === "Escape") { listening = false; return; }
       const match = resolveDomCodeKeycode(e.code, app.keycodes, filter);
       if (match) {
         pick(match);
@@ -70,7 +70,9 @@
 <svelte:window
   onclick={(e) => {
     if (!root) return;
-    if (!root.contains(e.target as Node)) {
+    // composedPath() is fixed at dispatch; by now Svelte may already have swapped out the clicked
+    // button (e.g. trigger → "Press any key…"), so root.contains(e.target) would be false.
+    if (!e.composedPath().includes(root)) {
       if (open) open = false;
       if (listening) listening = false;
     }
@@ -81,7 +83,7 @@
   {#if listening}
     <div class="kp-listen" role="status" aria-live="polite">
       <span class="kp-listen-dot" aria-hidden="true"></span>
-      <span class="kp-listen-text" title="Esc cancels · Shift+Esc binds Esc">Press any key…</span>
+      <span class="kp-listen-text" title="Esc cancels — pick Escape from the list to bind it">Press any key…</span>
       <button type="button" class="kp-listen-cancel" onclick={() => (listening = false)}>Cancel</button>
     </div>
   {:else}

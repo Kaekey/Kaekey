@@ -1487,14 +1487,23 @@ eq("Short 3.2mm S-down custom switch emits deadzoneHint & polarityWarning", [Boo
     ksAfterRecover.esc.switchType,
   ], [true, 0, 3, 2]);
 
-  // Staging left holding another profile's committed table (no error, no deep sleep): a zero slot
-  // in the active table must still be re-staged so the stale byte isn't committed.
+  // Profile changed from the board's hotkey (no error, no deep sleep): staging still holds the
+  // previous profile's committed table, so zero slots must be re-staged before the commit.
+  trSw.profile = 1;
   trSw.switchTypeStaging[wSlot] = 2;
   await drv2.setSwitchType(["esc"], 1);
   const ksAfterStale = await drv2.getKeySettings();
-  eq("partial setSwitchType re-stages zero slots even without a prior error", [
+  eq("partial setSwitchType re-stages zero slots after the active profile changed", [
     ksAfterStale.w.switchType, ksAfterStale.esc.switchType, ksAfterStale.space.switchType,
   ], [0, 1, 3]);
+
+  // Same profile, staging in sync: only non-zero and target slots are re-sent.
+  const before = trSw.sent.length;
+  await drv2.setSwitchType(["esc"], 1);
+  const staged = trSw.sent.slice(before).filter((p) => p[0] === 0x65 && p[1] === SUBOP.switchType).length;
+  const nonZero = Object.values(await drv2.getKeySettings()).filter((k) => k.switchType !== 0).length;
+  eq("partial setSwitchType on a synced profile skips zero slots", staged, nonZero);
+  trSw.profile = 0;
 
   // Transient busy 0xE5 echo on sub_op=252 retries and succeeds
   let echoLeft = 2;
