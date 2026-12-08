@@ -2108,6 +2108,7 @@ version = "0.1.0"
 dependencies = [
  "ashpd",
  "hidapi",
+ "libc",
  "pipewire",
  "realfft",
  "serde",
@@ -2117,6 +2118,7 @@ dependencies = [
  "tauri-plugin-dialog",
  "tauri-plugin-single-instance",
  "tokio",
+ "webkit2gtk",
  "windows",
 ]
 

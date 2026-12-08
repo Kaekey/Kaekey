@@ -8,7 +8,7 @@
   import { isAbortError } from "./lib/drivers/base";
   import { DRIVERS, watchHidPlugIn } from "./lib/drivers/registry";
   import { keyGroupsFor, matchingSettingKeys, type MatchScope } from "./lib/key-groups";
-  import { desktop } from "./lib/platform";
+  import { desktop, setCloseToTray, setTrayStatus } from "./lib/platform";
   import { pwa } from "./lib/pwa.svelte";
   import { route } from "./lib/router.svelte";
   import { app } from "./lib/state.svelte";
@@ -69,6 +69,10 @@
   $effect(() => {
     void app.loadDefinitions().then(() => app.autoConnectPaired(DRIVERS, { reason: "boot" }));
   });
+
+  // Desktop: tray behaviour and the tray menu's status line follow the app state.
+  $effect(() => setCloseToTray(app.closeToTray));
+  $effect(() => setTrayStatus(app.connected && app.def ? app.def.name : "No keyboard connected"));
 
   // Auto-connect when a keyboard is plugged in (in the browser: one granted before).
   $effect(() => {

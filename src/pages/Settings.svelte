@@ -113,7 +113,7 @@
 <div class="page">
   <div class="grid two">
     <Card title="App & appearance" desc={desktop
-      ? "Theme, accent & background colours, and auto-connect."
+      ? "Theme, accent & background colours, auto-connect, and the system tray."
       : "Theme, accent & background colours, auto-connect, and offline desktop install."}>
       {#snippet actions()}
         {#if !isDefaultAppearance(app.appearance)}
@@ -181,6 +181,13 @@
           ? "Auto-connect the keyboard on start and when it's plugged in"
           : "Auto-connect previously granted keyboard on page load and plug-in"}</span>
       </label>
+      {#if desktop}
+        <label class="row gap">
+          <Toggle label="Keep running in the system tray" checked={app.closeToTray}
+            onchange={(on) => app.setCloseToTray(on)} />
+          <span>Keep running in the system tray when the window is closed (live lighting keeps going; quit from the tray icon)</span>
+        </label>
+      {/if}
       <!-- The desktop app is already installed and offline: the web app's install / offline cache doesn't apply. -->
       {#if !desktop}
       <div class="row between wrap gap" style="padding-top: 4px; border-top: 1px solid var(--line)">

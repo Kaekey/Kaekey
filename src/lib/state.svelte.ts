@@ -110,6 +110,8 @@ class AppState {
   private autoConnectBusy = false;
   /** Connect to an already-granted keyboard on load / plug-in without opening the picker. */
   autoConnect = $state(store.get("autoConnect") !== "0");
+  /** Desktop app: closing the window keeps it running in the system tray. Off by default. */
+  closeToTray = $state(store.get("closeToTray") === "1");
   save = $state.raw<SaveStatus>({ state: "idle", label: null, at: 0 });
   /** Keyboard writes still running (the page warns before closing while > 0). */
   writesInFlight = $state(0);
@@ -196,6 +198,11 @@ class AppState {
   setAutoConnect(on: boolean) {
     this.autoConnect = on;
     store.set("autoConnect", on ? null : "0");
+  }
+
+  setCloseToTray(on: boolean) {
+    this.closeToTray = on;
+    store.set("closeToTray", on ? "1" : null);
   }
 
   /**

@@ -17,7 +17,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "~2.7.5", features = [] }
 
 [dependencies]
-tauri = { version = "~2.12.6", features = [] }
+tauri = { version = "~2.12.6", features = ["tray-icon"] }
 tauri-plugin-dialog = "~2.8.4"
 tauri-plugin-single-instance = "~2.5.5"
 hidapi = "2.6.7"
@@ -30,6 +30,9 @@ realfft = "3.5.1"
 pipewire = "0.10.1"
 ashpd = { version = "0.14.0", default-features = false, features = ["tokio", "screencast"] }
 tokio = { version = "1", features = ["sync"] }
+# Same webkit2gtk as Tauri's wry; see src/webview_linux.rs.
+webkit2gtk = "2.0.2"
+libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
 # Same version Tauri uses, so it's compiled once.

@@ -30,6 +30,16 @@ export async function saveFile(name: string, text: string, type = "application/j
   return true;
 }
 
+/** Desktop: keep running in the system tray when the window is closed. No-op on the web. */
+export function setCloseToTray(enabled: boolean) {
+  if (desktop) void invoke("tray_set_close_to_tray", { enabled }).catch(() => {});
+}
+
+/** Desktop: the first line of the tray menu (e.g. the connected keyboard). No-op on the web. */
+export function setTrayStatus(text: string) {
+  if (desktop) void invoke("tray_set_status", { text }).catch(() => {});
+}
+
 /** Ask OK / Cancel. A native dialog on desktop (webviews differ on window.confirm). */
 export async function confirmDialog(message: string): Promise<boolean> {
   if (desktop) return invoke<boolean>("confirm_dialog", { message });
