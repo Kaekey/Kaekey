@@ -3,10 +3,14 @@
 //!
 //! Each stream runs its own PipeWire main loop on a dedicated thread; `Stopper::stop` quits it.
 
+use std::cell::Cell;
 use std::os::fd::OwnedFd;
+use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
 
 use ashpd::desktop::screencast::{CursorMode, Screencast, SelectSourcesOptions, SourceType};
 use ashpd::desktop::PersistMode;
@@ -24,6 +28,8 @@ use super::{Shared, Stopper, GRID_H, GRID_W};
 /// Quits a stream's PipeWire loop and waits for its thread.
 struct LoopStopper {
     quit: pw::channel::Sender<()>,
+    /// Tells a reconnecting stream that this quit is final.
+    stopping: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
     /// Screen only: closes the portal session.
     portal: Option<tokio::sync::oneshot::Sender<()>>,
@@ -31,6 +37,7 @@ struct LoopStopper {
 
 impl Stopper for LoopStopper {
     fn stop(mut self: Box<Self>) {
+        self.stopping.store(true, Ordering::SeqCst);
         let _ = self.quit.send(());
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
@@ -42,14 +49,19 @@ impl Stopper for LoopStopper {
 }
 
 /// Run `body` (which builds and connects a stream) on a new thread with its own main loop.
-/// Returns once the stream is connected, or with the error that prevented it.
+/// Returns once the stream is connected, or with the error that prevented it. `body` gets a flag
+/// that is set when the capture is being stopped for good (vs. its loop quitting to reconnect).
 fn spawn_loop(
     name: &str,
     shared: Arc<Shared>,
-    body: impl FnOnce(&pw::main_loop::MainLoopRc, Arc<Shared>, &mut dyn FnMut()) -> Result<(), pw::Error> + Send + 'static,
+    body: impl FnOnce(&pw::main_loop::MainLoopRc, Arc<Shared>, &mut dyn FnMut(), &AtomicBool) -> Result<(), pw::Error>
+        + Send
+        + 'static,
 ) -> Result<LoopStopper, String> {
     let (ready_tx, ready_rx) = mpsc::channel::<Result<(), String>>();
     let (quit_tx, quit_rx) = pw::channel::channel::<()>();
+    let stopping = Arc::new(AtomicBool::new(false));
+    let stopping_thread = stopping.clone();
     let thread = thread::Builder::new()
         .name(name.into())
         .spawn(move || {
@@ -63,7 +75,7 @@ fn spawn_loop(
                 let mut started = || {
                     let _ = ready_tx.send(Ok(()));
                 };
-                body(&mainloop, shared.clone(), &mut started)
+                body(&mainloop, shared.clone(), &mut started, &stopping_thread)
             })();
             if let Err(e) = result {
                 let msg = e.to_string();
@@ -73,7 +85,7 @@ fn spawn_loop(
         })
         .map_err(|e| e.to_string())?;
     match ready_rx.recv() {
-        Ok(Ok(())) => Ok(LoopStopper { quit: quit_tx, thread: Some(thread), portal: None }),
+        Ok(Ok(())) => Ok(LoopStopper { quit: quit_tx, stopping, thread: Some(thread), portal: None }),
         Ok(Err(e)) => {
             let _ = thread.join();
             Err(e)
@@ -92,7 +104,7 @@ fn serialize(obj: pw::spa::pod::Object) -> Vec<u8> {
         .into_inner()
 }
 
-/// A stream that leaves the graph (device gone, sharing stopped from the system) ends the session.
+/// A screen stream that leaves the graph (sharing stopped from the system) ends the session.
 fn watch_state(shared: &Shared, old: &StreamState, new: &StreamState) {
     match new {
         StreamState::Error(e) => shared.end(Some(e.clone())),
@@ -103,79 +115,146 @@ fn watch_state(shared: &Shared, old: &StreamState, new: &StreamState) {
 
 // ---- audio ------------------------------------------------------------------------------------
 
+/// How long a dropped audio stream keeps trying to come back before the capture ends.
+const RECONNECT_FOR: Duration = Duration::from_secs(10);
+const RECONNECT_DELAY: Duration = Duration::from_millis(500);
+
 struct AudioData {
     format: spa::param::audio::AudioInfoRaw,
     shared: Arc<Shared>,
+    mainloop: pw::main_loop::MainLoopRc,
+    streaming: Rc<Cell<Option<Instant>>>,
+}
+
+/// Connect one capture stream and run the loop until it quits: stopped for good, or the stream
+/// dropped (its device went away, profile change, PipeWire restart) and should be reconnected.
+fn run_audio_stream(
+    mainloop: &pw::main_loop::MainLoopRc,
+    system: bool,
+    shared: &Arc<Shared>,
+    streaming: &Rc<Cell<Option<Instant>>>,
+    connected: &mut dyn FnMut(),
+) -> Result<(), pw::Error> {
+    let context = pw::context::ContextRc::new(mainloop, None)?;
+    let core = context.connect_rc(None)?;
+    // PipeWire itself went away (restart): leave the loop and reconnect.
+    let _core_listener = core
+        .add_listener_local()
+        .error({
+            let mainloop = mainloop.clone();
+            move |id, _seq, _res, _msg| {
+                if id == pw::core::PW_ID_CORE {
+                    mainloop.quit();
+                }
+            }
+        })
+        .register();
+    let mut props = properties! {
+        *pw::keys::MEDIA_TYPE => "Audio",
+        *pw::keys::MEDIA_CATEGORY => "Capture",
+        *pw::keys::MEDIA_ROLE => "Music",
+        *pw::keys::APP_NAME => "Kaekey",
+        *pw::keys::NODE_NAME => "kaekey-audio-visualizer",
+        *pw::keys::NODE_DESCRIPTION => "Kaekey audio visualizer",
+    };
+    if system {
+        props.insert(*pw::keys::STREAM_CAPTURE_SINK, "true");
+    }
+    let stream = StreamBox::new(&core, "kaekey-audio-visualizer", props)?;
+    let data = AudioData { format: Default::default(), shared: shared.clone(), mainloop: mainloop.clone(), streaming: streaming.clone() };
+    let _listener = stream
+        .add_local_listener_with_user_data(data)
+        .state_changed(|_, data, old, new| match new {
+            StreamState::Streaming => data.streaming.set(Some(Instant::now())),
+            StreamState::Error(_) => data.mainloop.quit(),
+            StreamState::Unconnected if !matches!(old, StreamState::Unconnected) => data.mainloop.quit(),
+            _ => {}
+        })
+        .param_changed(|_, data, id, param| {
+            let Some(param) = param else { return };
+            if id != pw::spa::param::ParamType::Format.as_raw() {
+                return;
+            }
+            if let Ok((MediaType::Audio, MediaSubtype::Raw)) = pw::spa::param::format_utils::parse_format(param) {
+                let _ = data.format.parse(param);
+            }
+        })
+        .process(|stream, data| {
+            let Some(mut buffer) = stream.dequeue_buffer() else { return };
+            let datas = buffer.datas_mut();
+            let Some(d) = datas.first_mut() else { return };
+            let channels = data.format.channels().max(1) as usize;
+            let size = d.chunk().size() as usize;
+            let offset = d.chunk().offset() as usize;
+            let Some(bytes) = d.data() else { return };
+            let Some(bytes) = bytes.get(offset..offset + size) else { return };
+            let Ok(mut ring) = data.shared.ring.lock() else { return };
+            let Some(ring) = ring.as_mut() else { return };
+            for frame in bytes.chunks_exact(4 * channels) {
+                let sum: f32 = frame
+                    .chunks_exact(4)
+                    .map(|s| f32::from_le_bytes([s[0], s[1], s[2], s[3]]))
+                    .sum();
+                ring.push(sum / channels as f32);
+            }
+        })
+        .register()?;
+
+    // F32 interleaved; rate and channels left open to take the graph's native ones.
+    let mut info = spa::param::audio::AudioInfoRaw::new();
+    info.set_format(spa::param::audio::AudioFormat::F32LE);
+    let values = serialize(pw::spa::pod::Object {
+        type_: pw::spa::utils::SpaTypes::ObjectParamFormat.as_raw(),
+        id: pw::spa::param::ParamType::EnumFormat.as_raw(),
+        properties: info.into(),
+    });
+    let mut params = [Pod::from_bytes(&values).expect("format pod")];
+    stream.connect(
+        spa::utils::Direction::Input,
+        None,
+        StreamFlags::AUTOCONNECT | StreamFlags::MAP_BUFFERS,
+        &mut params,
+    )?;
+    connected();
+    mainloop.run();
+    Ok(())
 }
 
 /// `system`: capture what's playing on the default output (its monitor); otherwise the default mic.
+/// A dropped stream is reconnected for up to RECONNECT_FOR before the capture ends.
 pub fn start_audio(system: bool, shared: Arc<Shared>) -> Result<Box<dyn Stopper>, String> {
-    let stopper = spawn_loop("capture-audio", shared, move |mainloop, shared, started| {
-        let context = pw::context::ContextRc::new(mainloop, None)?;
-        let core = context.connect_rc(None)?;
-        let mut props = properties! {
-            *pw::keys::MEDIA_TYPE => "Audio",
-            *pw::keys::MEDIA_CATEGORY => "Capture",
-            *pw::keys::MEDIA_ROLE => "Music",
-            *pw::keys::APP_NAME => "Kaekey",
-            *pw::keys::NODE_NAME => "kaekey-audio-visualizer",
-            *pw::keys::NODE_DESCRIPTION => "Kaekey audio visualizer",
-        };
-        if system {
-            props.insert(*pw::keys::STREAM_CAPTURE_SINK, "true");
+    let stopper = spawn_loop("capture-audio", shared, move |mainloop, shared, started, stopping| {
+        let streaming = Rc::new(Cell::new(None::<Instant>));
+        let mut first = true;
+        let mut since = Instant::now(); // when the stream was last known healthy
+        loop {
+            let mut connected = || {
+                if first {
+                    first = false;
+                    started();
+                }
+            };
+            let result = run_audio_stream(mainloop, system, &shared, &streaming, &mut connected);
+            if first {
+                return result; // never connected: report the error to the caller
+            }
+            if stopping.load(Ordering::SeqCst) {
+                return Ok(());
+            }
+            // It was streaming until it dropped just now: start the reconnect window from here.
+            if streaming.take().is_some() {
+                since = Instant::now();
+            }
+            if since.elapsed() > RECONNECT_FOR {
+                let why = result.err().map(|e| e.to_string()).unwrap_or_else(|| "the audio device went away".into());
+                shared.end(Some(why));
+                return Ok(());
+            }
+            thread::sleep(RECONNECT_DELAY);
+            if stopping.load(Ordering::SeqCst) {
+                return Ok(());
+            }
         }
-        let stream = StreamBox::new(&core, "kaekey-audio-visualizer", props)?;
-        let _listener = stream
-            .add_local_listener_with_user_data(AudioData { format: Default::default(), shared })
-            .state_changed(|_, data, old, new| watch_state(&data.shared, &old, &new))
-            .param_changed(|_, data, id, param| {
-                let Some(param) = param else { return };
-                if id != pw::spa::param::ParamType::Format.as_raw() {
-                    return;
-                }
-                if let Ok((MediaType::Audio, MediaSubtype::Raw)) = pw::spa::param::format_utils::parse_format(param) {
-                    let _ = data.format.parse(param);
-                }
-            })
-            .process(|stream, data| {
-                let Some(mut buffer) = stream.dequeue_buffer() else { return };
-                let datas = buffer.datas_mut();
-                let Some(d) = datas.first_mut() else { return };
-                let channels = data.format.channels().max(1) as usize;
-                let size = d.chunk().size() as usize;
-                let offset = d.chunk().offset() as usize;
-                let Some(bytes) = d.data() else { return };
-                let Some(bytes) = bytes.get(offset..offset + size) else { return };
-                let Ok(mut ring) = data.shared.ring.lock() else { return };
-                let Some(ring) = ring.as_mut() else { return };
-                for frame in bytes.chunks_exact(4 * channels) {
-                    let sum: f32 = frame
-                        .chunks_exact(4)
-                        .map(|s| f32::from_le_bytes([s[0], s[1], s[2], s[3]]))
-                        .sum();
-                    ring.push(sum / channels as f32);
-                }
-            })
-            .register()?;
-
-        // F32 interleaved; rate and channels left open to take the graph's native ones.
-        let mut info = spa::param::audio::AudioInfoRaw::new();
-        info.set_format(spa::param::audio::AudioFormat::F32LE);
-        let values = serialize(pw::spa::pod::Object {
-            type_: pw::spa::utils::SpaTypes::ObjectParamFormat.as_raw(),
-            id: pw::spa::param::ParamType::EnumFormat.as_raw(),
-            properties: info.into(),
-        });
-        let mut params = [Pod::from_bytes(&values).expect("format pod")];
-        stream.connect(
-            spa::utils::Direction::Input,
-            None,
-            StreamFlags::AUTOCONNECT | StreamFlags::MAP_BUFFERS,
-            &mut params,
-        )?;
-        started();
-        mainloop.run();
-        Ok(())
     })?;
     Ok(Box::new(stopper))
 }
@@ -233,7 +312,7 @@ pub fn thumbnail(bytes: &[u8], width: usize, height: usize, stride: usize, rgb: 
 }
 
 fn screen_stream(fd: OwnedFd, node: u32, shared: Arc<Shared>) -> Result<LoopStopper, String> {
-    spawn_loop("capture-screen", shared, move |mainloop, shared, started| {
+    spawn_loop("capture-screen", shared, move |mainloop, shared, started, _stopping| {
         let context = pw::context::ContextRc::new(mainloop, None)?;
         let core = context.connect_fd_rc(fd, None)?;
         let stream = StreamBox::new(

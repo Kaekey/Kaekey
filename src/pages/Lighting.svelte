@@ -222,9 +222,35 @@
   async function releaseAfterFailure(drv: Driver, what: string, err: unknown) {
     app.liveColors = {};
     toast(`${what} stopped: ${err instanceof Error ? err.message : String(err)}`, "error");
-    if (app.driver !== drv) return; // disconnected or switched: the page cleanup handles it
-    try { await drv.rgbLiveRelease(); } catch { /* still in live mode; "Stop painting" retries */ }
+    // Give the keyboard its own lighting back, or it stays frozen on the last live frame. Retried:
+    // whatever made the stream fail (a busy or briefly unresponsive keyboard) may still be passing.
+    for (let attempt = 0; attempt < 3 && app.driver === drv; attempt++) {
+      try { await drv.rgbLiveRelease(); return; } catch { await new Promise((r) => setTimeout(r, 400)); }
+    }
   }
+
+  /** Live frames tolerate a few failed writes in a row (a busy keyboard, a USB hiccup); only a
+   *  run of failures ends the effect. */
+  const MAX_FRAME_FAILURES = 8;
+  function frameSender(drv: Driver) {
+    let failures = 0;
+    return async (frame: KeyMap<Rgb>) => {
+      try {
+        await drv.rgbLiveSet(frame);
+        failures = 0;
+      } catch (e) {
+        if (++failures >= MAX_FRAME_FAILURES) throw e;
+        await new Promise((r) => setTimeout(r, 100));
+      }
+    };
+  }
+
+  // Lets the app stop the live effect before it quits (see App.svelte).
+  $effect(() => {
+    const stop = () => stopLive(false);
+    app.liveStop = stop;
+    return () => { if (app.liveStop === stop) app.liveStop = null; };
+  });
 
   async function startWave() {
     const drv = app.driver;
@@ -236,6 +262,7 @@
     let phase = 0;
     let lastTs = performance.now();
 
+    const sendFrame = frameSender(drv);
     liveLoop = (async () => {
       try {
         while (liveMode === "wave" && liveToken === myToken && app.driver === drv) {
@@ -252,7 +279,7 @@
             brightness: waveBrightness / 100,
           });
           app.liveColors = frame;
-          await drv.rgbLiveSet(frame);
+          await sendFrame(frame);
 
           const elapsed = performance.now() - now;
           await new Promise<void>((r) => setTimeout(r, Math.max(10, frameIntervalMs - elapsed)));
@@ -287,6 +314,7 @@
     const screenIntervalMs = drv.wireless ? 180 : 50;
     const { width: w, height: h } = SCREEN_GRID;
 
+    const sendFrame = frameSender(drv);
     liveLoop = (async () => {
       try {
         while (liveMode === "screen" && liveToken === myToken && app.driver === drv) {
@@ -305,7 +333,7 @@
               saturation: screenSaturation,
             });
             app.liveColors = frame;
-            await drv.rgbLiveSet(frame);
+            await sendFrame(frame);
           }
           const elapsed = performance.now() - now;
           await new Promise<void>((r) => setTimeout(r, Math.max(15, screenIntervalMs - elapsed)));
@@ -343,6 +371,7 @@
 
     let phase = 0;
     let lastTs = performance.now();
+    const sendFrame = frameSender(drv);
     liveLoop = (async () => {
       try {
         while (liveMode === "audio" && liveToken === myToken && app.driver === drv) {
@@ -368,7 +397,7 @@
             phase,
           });
           app.liveColors = frame;
-          await drv.rgbLiveSet(frame);
+          await sendFrame(frame);
 
           const elapsed = performance.now() - now;
           await new Promise<void>((r) => setTimeout(r, Math.max(12, audioIntervalMs - elapsed)));

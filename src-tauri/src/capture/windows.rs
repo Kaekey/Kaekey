@@ -165,10 +165,8 @@ fn audio_thread(system: bool, shared: Arc<Shared>, stop: &AtomicBool, started: &
         client.Start().map_err(err)?;
         started();
 
-        let mut last_data = Instant::now();
         while !stop.load(Ordering::SeqCst) {
             thread::sleep(Duration::from_millis(10));
-            let mut got = false;
             loop {
                 let packet = capture.GetNextPacketSize().map_err(err)?;
                 if packet == 0 {
@@ -192,19 +190,8 @@ fn audio_thread(system: bool, shared: Arc<Shared>, stop: &AtomicBool, started: &
                     }
                 }
                 capture.ReleaseBuffer(frames).map_err(err)?;
-                got = true;
             }
-            // Loopback delivers nothing while nothing plays: don't leave the last sound frozen.
-            if got {
-                last_data = Instant::now();
-            } else if last_data.elapsed() > Duration::from_millis(100) {
-                if let Ok(mut ring) = shared.ring.lock() {
-                    if let Some(ring) = ring.as_mut() {
-                        (0..super::analyser::FFT_SIZE).for_each(|_| ring.push(0.0));
-                    }
-                }
-                last_data = Instant::now();
-            }
+            // Loopback delivers nothing while nothing plays; the ring then reads as silence.
         }
         let _ = client.Stop();
     }

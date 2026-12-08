@@ -4,12 +4,45 @@
 //!
 //! Close-to-tray is off by default: on desktops without a tray host (e.g. GNOME without the
 //! AppIndicator extension) a hidden window would otherwise be unreachable.
+//!
+//! Quitting (closing the window, or Quit in the tray) first asks the page to hand the keyboard's
+//! lighting back: a live effect (visualizer, screen sync, wave, painting) left running would keep
+//! the keys frozen on its last frame, Caps Lock indicator included. The page answers with
+//! `app_quit_ready`; if it doesn't within QUIT_GRACE the app exits anyway.
 
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+use tauri::Emitter;
 
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{App, AppHandle, Manager, Runtime, State, Window, WindowEvent};
+
+/// How long the page gets to restore the keyboard's lighting before the app exits regardless.
+const QUIT_GRACE: Duration = Duration::from_secs(2);
+const QUIT_EVENT: &str = "kaekey://quit-requested";
+
+static QUITTING: AtomicBool = AtomicBool::new(false);
+
+/// Ask the page to clean up, then exit (see the module docs). A second request exits at once.
+pub fn request_quit<R: Runtime>(app: &AppHandle<R>) {
+    if QUITTING.swap(true, Ordering::SeqCst) || app.emit_to("main", QUIT_EVENT, ()).is_err() {
+        app.exit(0);
+        return;
+    }
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(QUIT_GRACE);
+        app.exit(0);
+    });
+}
+
+/// The page finished its quit cleanup.
+#[tauri::command]
+pub fn app_quit_ready(app: AppHandle) {
+    app.exit(0);
+}
 
 pub struct TrayState<R: Runtime> {
     close_to_tray: AtomicBool,
@@ -61,7 +94,7 @@ pub fn setup<R: Runtime>(app: &App<R>) -> tauri::Result<()> {
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id.as_ref() {
             "toggle" => toggle_window(app),
-            "quit" => app.exit(0),
+            "quit" => request_quit(app),
             _ => {}
         })
         .on_tray_icon_event(|tray, event| {
@@ -83,11 +116,13 @@ pub fn on_window_event<R: Runtime>(window: &Window<R>, event: &WindowEvent) {
     let app = window.app_handle();
     match event {
         WindowEvent::CloseRequested { api, .. } if window.label() == "main" => {
+            api.prevent_close();
             let keep = app.try_state::<TrayState<R>>().is_some_and(|s| s.close_to_tray.load(Ordering::SeqCst));
-            if keep {
-                api.prevent_close();
+            if keep && !QUITTING.load(Ordering::SeqCst) {
                 let _ = window.hide();
                 refresh_toggle(app);
+            } else {
+                request_quit(app);
             }
         }
         WindowEvent::Focused(_) => refresh_toggle(app),

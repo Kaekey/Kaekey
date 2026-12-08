@@ -110,6 +110,8 @@ class AppState {
   private autoConnectBusy = false;
   /** Connect to an already-granted keyboard on load / plug-in without opening the picker. */
   autoConnect = $state(store.get("autoConnect") !== "0");
+  /** Stops the running live lighting effect (registered by the Lighting page while it's open). */
+  liveStop: (() => Promise<void>) | null = null;
   /** Desktop app: closing the window keeps it running in the system tray. Off by default. */
   closeToTray = $state(store.get("closeToTray") === "1");
   save = $state.raw<SaveStatus>({ state: "idle", label: null, at: 0 });

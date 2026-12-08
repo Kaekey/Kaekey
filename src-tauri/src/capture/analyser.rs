@@ -4,6 +4,7 @@
 //! bytes between `MIN_DB` and `MAX_DB`. See https://webaudio.github.io/web-audio-api/#AnalyserNode.
 
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use realfft::{RealFftPlanner, RealToComplex};
 
@@ -62,24 +63,34 @@ impl Analyser {
     }
 }
 
+/// Audio older than this reads as silence: backends stop delivering buffers when nothing plays
+/// (WASAPI loopback) or while a stream reconnects, and the last sound must not stay frozen.
+const STALE: Duration = Duration::from_millis(250);
+
 /// The last `FFT_SIZE` mono samples of a stream.
 pub struct SampleRing {
     buf: Vec<f32>,
     pos: usize,
+    last_push: Option<Instant>,
 }
 
 impl SampleRing {
     pub fn new() -> Self {
-        Self { buf: vec![0.0; FFT_SIZE], pos: 0 }
+        Self { buf: vec![0.0; FFT_SIZE], pos: 0, last_push: None }
     }
 
     pub fn push(&mut self, sample: f32) {
         self.buf[self.pos] = sample;
         self.pos = (self.pos + 1) % FFT_SIZE;
+        self.last_push = Some(Instant::now());
     }
 
-    /// Oldest first.
+    /// Oldest first. Silence if nothing arrived recently.
     pub fn snapshot(&self) -> Vec<f32> {
+        match self.last_push {
+            Some(t) if t.elapsed() <= STALE => {}
+            _ => return vec![0.0; FFT_SIZE],
+        }
         let mut out = Vec::with_capacity(FFT_SIZE);
         out.extend_from_slice(&self.buf[self.pos..]);
         out.extend_from_slice(&self.buf[..self.pos]);
@@ -113,6 +124,15 @@ mod tests {
         assert_eq!(peak, bin);
         assert!((120..230).contains(&bytes[bin]), "about -54 dB maps to ~170: {}", bytes[bin]);
         assert!(bytes[bin + 10] < bytes[bin] / 2, "energy stays near its bin");
+    }
+
+    #[test]
+    fn stale_ring_reads_as_silence() {
+        let mut r = SampleRing::new();
+        (0..FFT_SIZE).for_each(|_| r.push(0.5));
+        assert!(r.snapshot().iter().all(|&s| s == 0.5));
+        r.last_push = Some(Instant::now() - STALE * 2);
+        assert!(r.snapshot().iter().all(|&s| s == 0.0));
     }
 
     #[test]

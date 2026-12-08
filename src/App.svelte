@@ -8,7 +8,7 @@
   import { isAbortError } from "./lib/drivers/base";
   import { DRIVERS, watchHidPlugIn } from "./lib/drivers/registry";
   import { keyGroupsFor, matchingSettingKeys, type MatchScope } from "./lib/key-groups";
-  import { desktop, setCloseToTray, setTrayStatus } from "./lib/platform";
+  import { desktop, onQuitRequested, setCloseToTray, setTrayStatus } from "./lib/platform";
   import { pwa } from "./lib/pwa.svelte";
   import { route } from "./lib/router.svelte";
   import { app } from "./lib/state.svelte";
@@ -69,6 +69,14 @@
   $effect(() => {
     void app.loadDefinitions().then(() => app.autoConnectPaired(DRIVERS, { reason: "boot" }));
   });
+
+  // Desktop: before quitting, stop any live effect and give the keyboard its own lighting back,
+  // or it stays frozen on the last live frame (Caps Lock indicator included).
+  $effect(() => onQuitRequested(async () => {
+    await app.liveStop?.().catch(() => undefined);
+    const d = app.driver;
+    if (d?.has("rgb_live")) await d.rgbLiveRelease().catch(() => undefined);
+  }));
 
   // Desktop: tray behaviour and the tray menu's status line follow the app state.
   $effect(() => setCloseToTray(app.closeToTray));

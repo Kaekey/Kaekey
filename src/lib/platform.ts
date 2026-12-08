@@ -3,6 +3,7 @@
 // one codebase serves both. `npm run check:platform` keeps it that way.
 
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { nativeHidBackend } from "./transport/native-hid.ts";
 import { webHidBackend } from "./transport/webhid.ts";
 
@@ -38,6 +39,21 @@ export function setCloseToTray(enabled: boolean) {
 /** Desktop: the first line of the tray menu (e.g. the connected keyboard). No-op on the web. */
 export function setTrayStatus(text: string) {
   if (desktop) void invoke("tray_set_status", { text }).catch(() => {});
+}
+
+const QUIT_CLEANUP_MS = 1500;
+
+/** Desktop: run `cleanup` when the app is about to quit (window closed, or Quit in the tray), then
+ *  let it exit. The app exits anyway after a short grace period. Returns an unsubscribe. */
+export function onQuitRequested(cleanup: () => Promise<void>): () => void {
+  if (!desktop) return () => {};
+  const unlisten = listen("kaekey://quit-requested", async () => {
+    try {
+      await Promise.race([cleanup(), new Promise((r) => setTimeout(r, QUIT_CLEANUP_MS))]);
+    } catch { /* quit regardless */ }
+    await invoke("app_quit_ready").catch(() => {});
+  });
+  return () => { void unlisten.then((off) => off()); };
 }
 
 /** Ask OK / Cancel. A native dialog on desktop (webviews differ on window.confirm). */

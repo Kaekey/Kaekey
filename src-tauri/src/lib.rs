@@ -54,6 +54,7 @@ pub fn run() {
             capture::capture_stop,
             tray::tray_set_close_to_tray,
             tray::tray_set_status,
+            tray::app_quit_ready,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Kaekey");
