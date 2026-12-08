@@ -1,13 +1,13 @@
 // Every driver the UI can offer.
 //
-// Demo drivers are plain classes. Hardware drivers provide `request` (pick a device,
-// needs a user click) and `paired` (devices already granted, for reconnecting).
+// Demo drivers are plain classes. Hardware drivers provide `request` (pick a device; in the
+// browser this needs a user click) and `paired` (devices usable now, for reconnecting).
 
 import type { KeyboardDefinition } from "../types.ts";
 import type { Driver, DriverClass } from "./base.ts";
+import { desktop, hid } from "../platform.ts";
 import { DemoDriver } from "./demo.ts";
-import * as aulaWebHid from "./aula-webhid.ts";
-import * as epomakerWebHid from "./epomaker-webhid.ts";
+import * as hidDevices from "./hid-devices.ts";
 import { LocalServerDriver, serverDevices } from "./local-server.ts";
 
 export interface Connection {
@@ -31,13 +31,11 @@ export interface DriverEntry {
   demo?: DriverClass;
   /** Ask the user for a device. Resolves null if they cancel. */
   request?: (defs: KeyboardDefinition[]) => Promise<Connection | null>;
-  /** Devices already granted. */
+  /** Devices usable without asking: granted earlier (browser) or plugged in (desktop). */
   paired?: (defs: KeyboardDefinition[]) => Promise<PairedDevice[]>;
   /** False when this browser can't use the driver. */
   supported: () => boolean;
 }
-
-export const webHidSupported = (): boolean => "hid" in navigator;
 
 /** Where the Python backend's API is: same origin (server.py serves the UI, or Vite proxies /api). */
 const SERVER_API = `${import.meta.env.BASE_URL}api/`;
@@ -50,51 +48,59 @@ async function connectServer(device: { id: string; keyboard: string }, defs: Key
   return { driver, def };
 }
 
-const fromAula = (c: aulaWebHid.Connected): Connection => ({
-  driver: c.driver, def: c.def, watchLost: (onLost) => aulaWebHid.watchDisconnect(c.device, onLost),
+const fromHid = (c: hidDevices.HidConnection): Connection => ({
+  driver: c.driver, def: c.def, watchLost: (onLost) => hid.watchDisconnect(c.device, onLost),
 });
 
-const fromEpomaker = (c: epomakerWebHid.Connected): Connection => ({
-  driver: c.driver, def: c.def, watchLost: (onLost) => epomakerWebHid.watchDisconnect(c.device, onLost),
+/** One entry per keyboard family, over WebHID in the browser or native HID in the desktop app. */
+const hidEntry = (family: hidDevices.HidFamily): DriverEntry => ({
+  id: `${family.driver}-${hid.id}`,
+  label: desktop ? family.label : `${family.label} (WebHID)`,
+  description: desktop
+    ? `Connect a plugged-in ${family.label} HE keyboard.`
+    : `Connect an ${family.label} HE keyboard directly from the browser.`,
+  supported: () => hid.supported(),
+  request: async (defs) => {
+    const c = await hidDevices.request(family, hid, defs);
+    return c && fromHid(c);
+  },
+  paired: async (defs) => (await hidDevices.available(family, hid, defs)).map((device) => ({
+    label: hidDevices.deviceLabel(family, device, defs),
+    def: hidDevices.match(family, device, defs)!.def,
+    connect: async () => fromHid(await hidDevices.connect(family, hid, device, defs)),
+  })),
 });
+
+const localServer: DriverEntry = {
+  id: "local-server", label: "Local server (Python)", supported: () => true,
+  description: "Use the Python drivers (Viber-Drivers) through their local server (http://127.0.0.1:8765).",
+  request: async (defs) => {
+    const [first] = await serverDevices(SERVER_API);
+    if (!first) throw new Error("the local server doesn't see a keyboard. Is it plugged in?");
+    return connectServer(first, defs);
+  },
+  paired: async (defs) => {
+    const devices = await serverDevices(SERVER_API, { probe: true }).catch(() => []); // server not running: nothing to list
+    return devices.filter((d) => defs.some((x) => x.id === d.keyboard)).map((d) => ({
+      label: `${d.name} · ${d.target ?? "server"}`,
+      def: defs.find((x) => x.id === d.keyboard)!,
+      connect: () => connectServer(d, defs),
+    }));
+  },
+};
 
 export const DRIVERS: DriverEntry[] = [
   { id: "demo", label: "Demo", demo: DemoDriver, supported: () => true,
     description: "Simulated keyboard for trying the app." },
-  { id: "aula-webhid", label: "AULA (WebHID)", supported: webHidSupported,
-    description: "Connect an AULA HE keyboard directly from the browser.",
-    request: async (defs) => { const c = await aulaWebHid.requestDevice(defs); return c && fromAula(c); },
-    paired: async (defs) => (await aulaWebHid.pairedDevices(defs)).map((device) => {
-      const def = aulaWebHid.definitionFor(device, defs)!;
-      return { label: device.productName || def.name, def, connect: async () => fromAula(await aulaWebHid.connectDevice(device, defs)) };
-    }) },
-  { id: "epomaker-webhid", label: "Epomaker (WebHID)", supported: webHidSupported,
-    description: "Connect an Epomaker HE keyboard directly from the browser.",
-    request: async (defs) => { const c = await epomakerWebHid.requestDevice(defs); return c && fromEpomaker(c); },
-    paired: async (defs) => (await epomakerWebHid.pairedDevices(defs)).map((device) => {
-      const def = epomakerWebHid.definitionFor(device, defs)!;
-      const mode = epomakerWebHid.isDongleDevice(device, defs) ? "2.4 GHz dongle" : "USB";
-      return {
-        label: `${device.productName || def.name} · ${mode}`,
-        def,
-        connect: async () => fromEpomaker(await epomakerWebHid.connectDevice(device, defs)),
-      };
-    }) },
-  { id: "local-server", label: "Local server (Python)", supported: () => true,
-    description: "Use the Python drivers (Viber-Drivers) through their local server (http://127.0.0.1:8765).",
-    request: async (defs) => {
-      const [first] = await serverDevices(SERVER_API);
-      if (!first) throw new Error("the local server doesn't see a keyboard. Is it plugged in?");
-      return connectServer(first, defs);
-    },
-    paired: async (defs) => {
-      const devices = await serverDevices(SERVER_API, { probe: true }).catch(() => []); // server not running: nothing to list
-      return devices.filter((d) => defs.some((x) => x.id === d.keyboard)).map((d) => ({
-        label: `${d.name} · ${d.target ?? "server"}`,
-        def: defs.find((x) => x.id === d.keyboard)!,
-        connect: () => connectServer(d, defs),
-      }));
-    } },
+  ...hidDevices.HID_FAMILIES.map(hidEntry),
+  // The Python backend is reached through the dev/preview server's /api proxy, which the desktop app doesn't have.
+  ...(desktop ? [] : [localServer]),
 ];
 
 export const isHardware = (e: DriverEntry) => !!e.request;
+
+/** Call `onPlug` when a supported keyboard is plugged in (in the browser: one granted before). */
+export function watchHidPlugIn(defs: () => KeyboardDefinition[], onPlug: () => void): () => void {
+  if (!hid.supported()) return () => {};
+  return hid.watchConnect(() => hidDevices.HID_FAMILIES.flatMap((f) => hidDevices.filters(f, defs())), onPlug);
+}

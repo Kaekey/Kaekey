@@ -13,15 +13,23 @@
     "prebuild": "npm run build:wasm",
     "build": "vite build",
     "preview": "vite preview",
-    "check": "svelte-check --tsconfig ./tsconfig.json",
+    "tauri": "tauri",
+    "desktop:dev": "tauri dev",
+    "desktop:build": "tauri build",
+    "check": "svelte-check --tsconfig ./tsconfig.json && npm run check:platform",
+    "check:platform": "node scripts/check-platform.ts",
     "test:core:aula": "npm run build:wasm:aula && node wasm/test-core.ts",
     "test:core:epomaker": "npm run build:wasm:epomaker && node wasm/test-epomaker-core.ts",
     "test:driver:epomaker": "npm run build:wasm:epomaker && node wasm/test-epomaker-driver.ts",
     "test:core": "npm run build:wasm && node wasm/test-core.ts && node wasm/test-epomaker-core.ts && node wasm/test-epomaker-driver.ts",
     "test:hw": "npm run build:wasm:aula && node wasm/test-driver-hw.ts"
   },
+  "dependencies": {
+    "@tauri-apps/api": "2.12.5"
+  },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "7.3.2",
+    "@tauri-apps/cli": "2.12.5",
     "@tsconfig/svelte": "5.0.9",
     "assemblyscript": "0.28.21",
     "svelte": "5.59.2",

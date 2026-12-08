@@ -1,0 +1,12 @@
+# Kaekey: let the logged-in user talk to supported keyboards' HID interfaces (no root needed).
+# Installed by the .deb/.rpm packages to /usr/lib/udev/rules.d/. For other installs, copy it to
+# /etc/udev/rules.d/ and run: sudo udevadm control --reload && sudo udevadm trigger
+# Keep in sync with the "usb" entries in public/keyboards/*.json.
+
+# AULA WIN 68 HE MAX
+KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1ca2", ATTRS{idProduct}=="1901", TAG+="uaccess"
+
+# Epomaker G84 HE JIS: wired, 2.4 GHz dongle (SPI), 2.4 GHz dongle (relay)
+KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="39ab", ATTRS{idProduct}=="9016", TAG+="uaccess"
+KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="3151", ATTRS{idProduct}=="5038", TAG+="uaccess"
+KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="39ab", ATTRS{idProduct}=="9019", TAG+="uaccess"

@@ -59,18 +59,49 @@ the first time it appears under **Paired keyboards** and reconnects automaticall
 On Linux, Chromium needs read/write access to the keyboard's `/dev/hidraw*` node (usually a udev
 `uaccess` rule; it already works if the vendor's web driver works).
 
+## Desktop app (Tauri)
+
+The same UI also ships as a desktop app. Desktop webviews have no WebHID, so there HID runs in
+Rust (`src-tauri/src/hid.rs`, via hidapi) and everything else (pages, drivers, wasm cores) is
+shared code.
+
+```bash
+npm run desktop:dev     # app window with hot reload (starts Vite)
+npm run desktop:build   # installers in src-tauri/target/release/bundle/
+```
+
+Needs Rust and the [Tauri prerequisites](https://tauri.app/start/prerequisites/). On Fedora:
+`webkit2gtk4.1-devel libsoup3-devel gtk3-devel librsvg2-devel openssl-devel systemd-devel`
+(on Atomic/Bazzite, use a toolbox or distrobox). `cargo test -- --ignored` in `src-tauri/` runs a
+read-only HID check against a plugged-in AULA keyboard.
+
+On Linux the app needs access to the keyboard's `/dev/hidraw*` node: the .deb and .rpm install
+`src-tauri/udev/70-kaekey.rules`; otherwise copy it to `/etc/udev/rules.d/`. Add new keyboards'
+VID/PID there too.
+
+**Keeping web and desktop in step.** Shared code never calls platform APIs directly:
+
+- HID goes through `HidBackend` (`src/lib/transport/hid-backend.ts`); device glue for every
+  family is in `src/lib/drivers/hid-devices.ts` and works over WebHID and native HID alike.
+  A new keyboard family is one `HidFamily` entry there.
+- Saving files, OK/Cancel prompts and "is this the desktop app" live in `src/lib/platform.ts`
+  (`saveFile`, `confirmDialog`, `desktop`, `here`).
+- `npm run check` (and CI) runs `check:platform`, which fails if `navigator.hid`, `@tauri-apps/*`,
+  downloads or `confirm()`/`alert()` appear outside those wrappers.
+
 ## Architecture
 
 ```
 UI (Svelte)  →  Driver interface (base.ts)  →  AulaDriver (aula.ts) · EpomakerDriver (epomaker.ts)
                                                  ├─ protocol cores: public/wasm/{aula,epomaker}_core.wasm
-                                                 └─ Transport: WebHID (browser) · hidraw/mock (tests)
+                                                 └─ Transport: WebHID (browser) · Rust/hidapi (desktop) · hidraw/mock (tests)
 ```
 
 - **Protocol core (WebAssembly):** builds and parses the keyboard's reports, plus rules such as
   keeping the advanced-key type when switching modes. It is sans-I/O with zero imports, and its
   ABI is plain `i32`s and fixed buffers, so another language can replace it file-for-file.
-- **Transport:** moves 64-byte reports. WebHID in the app; Linux hidraw for Node tests.
+- **Transport:** moves 64-byte reports. WebHID in the browser, native HID in the desktop app;
+  Linux hidraw for Node tests.
 - **Driver:** turns UI actions into core requests and transport exchanges. It knows no bytes and
   no WebHID.
 
@@ -97,9 +128,11 @@ src/pages/index.ts       page registry: nav, keyboard mode, live polling, key ov
 src/pages/*.svelte       one component per page
 src/components/          keyboard view, cards, sliders, pickers, dialogs, ...
 src/lib/types.ts         keyboard definition + settings types
-src/lib/drivers/         driver interface (base.ts), demo, AULA and Epomaker drivers, WebHID glue, registry
+src/lib/drivers/         driver interface (base.ts), demo, AULA and Epomaker drivers, HID glue, registry
+src/lib/platform.ts      web/desktop differences (HID backend, saving files, confirm)
 src/lib/core/            typed wrapper around the wasm protocol core (only place that knows the ABI)
-src/lib/transport/       ReportTransport interface + WebHID implementation
+src/lib/transport/       ReportTransport interface, HidBackend, WebHID and native (Tauri) implementations
+src-tauri/               desktop app: native HID, dialogs, packaging, udev rule
 src/lib/state.svelte.ts  app state (runes) and actions (connect, apply, undo, ...)
 src/app.css              global styles and theme tokens (dark / light)
 wasm/ABI.md              protocol core ABI (the contract for any implementation)
@@ -134,8 +167,10 @@ It shows up under **Demo devices** right away. Talking to the real hardware also
 ## Add a driver
 
 Extend `Driver` in `src/lib/drivers/<name>.ts` and implement the methods for the features it
-supports. List those features in `capabilities`, then add it to `DRIVERS` in `registry.ts`. Pages
-enable a feature only when the connected driver lists it; the rest show as not available.
+supports. List those features in `capabilities`. For a HID keyboard, add a `HidFamily` to
+`HID_FAMILIES` in `hid-devices.ts` (it then works in the browser and the desktop app); other
+drivers go in `DRIVERS` in `registry.ts`. Pages enable a feature only when the connected driver
+lists it; the rest show as not available.
 
 The AULA and Epomaker drivers share one layout: `<name>.ts` is a thin class (capabilities, `open`,
 one-line delegations), and `<name>/` holds the work: `constants.ts` (tables and limits),

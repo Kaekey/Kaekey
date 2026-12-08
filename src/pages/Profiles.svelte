@@ -3,6 +3,7 @@
   import Card from "../components/Card.svelte";
   import FeatureGate from "../components/FeatureGate.svelte";
   import { cloneProfile, exportBackup, importBackup, validateBackup } from "../lib/backup";
+  import { here, saveFile } from "../lib/platform";
   import { app } from "../lib/state.svelte";
   import { toast } from "../lib/toasts.svelte";
 
@@ -91,16 +92,10 @@
     try {
       const backup = await exportBackup(app.driver, (s) => (status = s));
       const json = JSON.stringify(backup, null, 2);
-      const blob = new Blob([json], { type: "application/json" });
-      const url = URL.createObjectURL(blob);
       const date = new Date().toISOString().slice(0, 10);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `${app.def.id}-backup-${date}.json`;
-      a.click();
-      URL.revokeObjectURL(url);
+      const saved = await saveFile(`${app.def.id}-backup-${date}.json`, json);
       status = "";
-      toast("Backup exported", "ok", 2000);
+      if (saved) toast("Backup exported", "ok", 2000);
     } catch (e) {
       status = "";
       toast(`Export failed: ${(e as Error).message}`, "error");
@@ -189,7 +184,7 @@
           {/if}
           <p class="note">{canRename
             ? "Names are stored on the keyboard. The keyboard can also switch profiles with its own key combo."
-            : "This keyboard stores numbered profiles only, so custom names are saved locally in this browser. You can also switch profiles with the keyboard's own key combo."}</p>
+            : `This keyboard stores numbered profiles only, so custom names are saved locally ${here}. You can also switch profiles with the keyboard's own key combo.`}</p>
         {:else}
           <p class="muted">Reading profiles…</p>
         {/if}

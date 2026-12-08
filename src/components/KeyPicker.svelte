@@ -1,6 +1,7 @@
 <!-- Searchable picker with press-to-bind capture for an action keycode (catalogue: app.keycodes). -->
 <script lang="ts">
   import { resolveDomCodeKeycode } from "../lib/epomaker-macro";
+  import { confirmDialog } from "../lib/platform";
   import { app } from "../lib/state.svelte";
   import { toast } from "../lib/toasts.svelte";
   import type { Keycode } from "../lib/types";
@@ -28,8 +29,8 @@
     return [...out];
   });
 
-  function pick(k: Keycode) {
-    if (k.warn && !confirm(`${k.name}: ${k.warn}. Assign it anyway?`)) return;
+  async function pick(k: Keycode) {
+    if (k.warn && !(await confirmDialog(`${k.name}: ${k.warn}. Assign it anyway?`))) return;
     open = false;
     listening = false;
     q = "";

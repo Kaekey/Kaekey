@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Main window. Kaekey's own commands (HID, save, confirm) are defined in src/ and need no plugin permissions.",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

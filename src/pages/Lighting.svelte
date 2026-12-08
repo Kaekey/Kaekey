@@ -8,6 +8,7 @@
   import { buildZoneTemplate, type ZoneTemplateId } from "../lib/key-groups";
   import { type AudioVisMode, renderAudioVisualizer, sampleScreenToKeys } from "../lib/live-fx";
   import { app } from "../lib/state.svelte";
+  import { here, saveFile } from "../lib/platform";
   import { toast } from "../lib/toasts.svelte";
   import type {
     EffectDirectionControl, KeyMap, LightingInfo, LightingSettings, Rgb, SideLightingInfo, SideLightingSettings,
@@ -266,7 +267,7 @@
     const drv = app.driver;
     if (!drv?.has("rgb_live") || screenRunning) return;
     if (!navigator.mediaDevices?.getDisplayMedia) {
-      toast("Screen capture is not supported in this browser", "error");
+      toast(`Screen capture is not supported ${here}`, "error");
       return;
     }
     if (liveMode !== "none") await stopLive(false);
@@ -352,7 +353,7 @@
     const drv = app.driver;
     if (!drv?.has("rgb_live") || audioRunning) return;
     if (!navigator.mediaDevices) {
-      toast("Audio capture is not supported in this browser", "error");
+      toast(`Audio capture is not supported ${here}`, "error");
       return;
     }
     if (liveMode !== "none") await stopLive(false);
@@ -363,7 +364,7 @@
         stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
       } else {
         if (!navigator.mediaDevices.getDisplayMedia) {
-          toast("Tab / system audio capture is not supported in this browser", "error");
+          toast(`Tab / system audio capture is not supported ${here}`, "error");
           return;
         }
         stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
@@ -564,14 +565,9 @@
         exportedAt: new Date().toISOString(),
         colors,
       };
-      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `kaekey-rgb-slot-${customSlot + 1}.json`;
-      a.click();
-      URL.revokeObjectURL(url);
-      toast(`Exported per-key RGB (Slot ${customSlot + 1})`, "ok", 1800);
+      if (await saveFile(`kaekey-rgb-slot-${customSlot + 1}.json`, JSON.stringify(payload, null, 2))) {
+        toast(`Exported per-key RGB (Slot ${customSlot + 1})`, "ok", 1800);
+      }
     } catch (e) {
       toast(`Export failed: ${(e as Error).message}`, "error");
     }
@@ -941,7 +937,7 @@
             <Slider min={0.5} max={2.0} step={0.1} value={screenSaturation} label="Screen sync saturation" unit="×"
               oninput={(v) => (screenSaturation = v)} onchange={(v) => (screenSaturation = v)} /></div>
         </div>
-        <p class="note">Processed locally in your browser — no video ever leaves your machine. Stopping restores your saved effect.{#if app.driver?.wireless} In 2.4 GHz mode, live frame rate is paced for wireless stability — plug in USB for ~20 FPS.{/if}</p>
+        <p class="note">Processed locally on your computer — no video ever leaves your machine. Stopping restores your saved effect.{#if app.driver?.wireless} In 2.4 GHz mode, live frame rate is paced for wireless stability — plug in USB for ~20 FPS.{/if}</p>
       </Card>
     </FeatureGate>
 

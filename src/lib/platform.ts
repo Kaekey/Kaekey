@@ -1,0 +1,37 @@
+// The few things that differ between the web app and the desktop (Tauri) app, behind one API.
+// Pages and drivers call these instead of browser-only APIs (downloads, confirm(), WebHID), so
+// one codebase serves both. `npm run check:platform` keeps it that way.
+
+import { invoke, isTauri } from "@tauri-apps/api/core";
+import { nativeHidBackend } from "./transport/native-hid.ts";
+import { webHidBackend } from "./transport/webhid.ts";
+
+/** Running inside the desktop app. */
+export const desktop = isTauri();
+
+/** HID devices: the Rust side in the desktop app, WebHID in the browser. */
+export const hid = desktop ? nativeHidBackend : webHidBackend;
+
+/** "in this browser" / "in this app", for user-facing text. */
+export const here = desktop ? "in this app" : "in this browser";
+
+/** Save a text file: a save dialog on desktop, a download in the browser. False if cancelled. */
+export async function saveFile(name: string, text: string, type = "application/json"): Promise<boolean> {
+  if (desktop) return invoke<boolean>("save_file", { name, contents: text });
+  const url = URL.createObjectURL(new Blob([text], { type }));
+  try {
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = name;
+    a.click();
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+  return true;
+}
+
+/** Ask OK / Cancel. A native dialog on desktop (webviews differ on window.confirm). */
+export async function confirmDialog(message: string): Promise<boolean> {
+  if (desktop) return invoke<boolean>("confirm_dialog", { message });
+  return window.confirm(message);
+}

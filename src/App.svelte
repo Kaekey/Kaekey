@@ -6,8 +6,9 @@
   import Toasts from "./components/Toasts.svelte";
   import { APPEARANCE_CSS_KEYS, computeAppearance } from "./lib/appearance";
   import { isAbortError } from "./lib/drivers/base";
-  import { DRIVERS } from "./lib/drivers/registry";
+  import { DRIVERS, watchHidPlugIn } from "./lib/drivers/registry";
   import { keyGroupsFor, matchingSettingKeys, type MatchScope } from "./lib/key-groups";
+  import { desktop } from "./lib/platform";
   import { pwa } from "./lib/pwa.svelte";
   import { route } from "./lib/router.svelte";
   import { app } from "./lib/state.svelte";
@@ -69,10 +70,8 @@
     void app.loadDefinitions().then(() => app.autoConnectPaired(DRIVERS, { reason: "boot" }));
   });
 
-  // Auto-connect when an already-granted WebHID keyboard is plugged back in.
+  // Auto-connect when a keyboard is plugged in (in the browser: one granted before).
   $effect(() => {
-    const hid = navigator.hid;
-    if (!hid) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const onConnect = () => {
       if (timer !== undefined) clearTimeout(timer);
@@ -81,10 +80,10 @@
         if (app.defs.length) void app.autoConnectPaired(DRIVERS, { reason: "plug" });
       }, 300);
     };
-    hid.addEventListener("connect", onConnect);
+    const stop = watchHidPlugIn(() => app.defs, onConnect);
     return () => {
       if (timer !== undefined) clearTimeout(timer);
-      hid.removeEventListener("connect", onConnect);
+      stop();
     };
   });
 
@@ -171,7 +170,7 @@
   });
 
   // Gentle periodic battery/charging refresh for 2.4 GHz wireless receivers (dongle-local 0xF7,
-  // zero RF traffic to the keyboard) every 45 s and when returning to the browser tab.
+  // zero RF traffic to the keyboard) every 45 s and when returning to the tab or window.
   $effect(() => {
     const driver = app.driver;
     if (!driver || app.connecting || !driver.wireless) return;
@@ -368,7 +367,9 @@
       <EmptyState icon="info" title="Couldn't load keyboard definitions" text={app.defsError} />
     {:else if !app.connected && page.keyboard !== "hidden"}
       <EmptyState icon="keyboard" title="No keyboard connected"
-        text="Connect your keyboard (Chrome, Edge or another Chromium browser), or pick a demo device to explore.">
+        text={desktop
+          ? "Plug in your keyboard and choose it, or pick a demo device to explore."
+          : "Connect your keyboard (Chrome, Edge or another Chromium browser), or pick a demo device to explore."}>
         <button class="btn primary" onclick={() => (app.deviceDialogOpen = true)}>Choose a device</button>
       </EmptyState>
     {:else}

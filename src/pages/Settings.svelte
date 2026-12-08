@@ -7,6 +7,7 @@
   import Toggle from "../components/Toggle.svelte";
   import { ACCENT_PRESETS, isDefaultAppearance, SURFACE_PRESETS } from "../lib/appearance";
   import { isAbortError } from "../lib/drivers/base";
+  import { desktop } from "../lib/platform";
   import { pwa } from "../lib/pwa.svelte";
   import { app, type Theme } from "../lib/state.svelte";
   import { NATIVE_SWITCH_PRESETS } from "../lib/switch-catalog";
@@ -111,7 +112,9 @@
 
 <div class="page">
   <div class="grid two">
-    <Card title="App & appearance" desc="Theme, accent & background colours, auto-connect, and offline desktop install.">
+    <Card title="App & appearance" desc={desktop
+      ? "Theme, accent & background colours, and auto-connect."
+      : "Theme, accent & background colours, auto-connect, and offline desktop install."}>
       {#snippet actions()}
         {#if !isDefaultAppearance(app.appearance)}
           <button type="button" class="btn small ghost" onclick={() => app.resetAppearance()}>Reset colours</button>
@@ -174,8 +177,12 @@
       <label class="row gap">
         <Toggle label="Auto-connect granted keyboard" checked={app.autoConnect}
           onchange={(on) => app.setAutoConnect(on)} />
-        <span>Auto-connect previously granted keyboard on page load and plug-in</span>
+        <span>{desktop
+          ? "Auto-connect the keyboard on start and when it's plugged in"
+          : "Auto-connect previously granted keyboard on page load and plug-in"}</span>
       </label>
+      <!-- The desktop app is already installed and offline: the web app's install / offline cache doesn't apply. -->
+      {#if !desktop}
       <div class="row between wrap gap" style="padding-top: 4px; border-top: 1px solid var(--line)">
         <div class="stack" style="gap: 2px">
           <span class="small">
@@ -204,6 +211,7 @@
           </button>
         {/if}
       </div>
+      {/if}
     </Card>
     <Card title="Device" desc={app.connected ? `${app.def?.name} via ${app.driverEntry?.label}` : "No keyboard connected."}>
       {#if app.driver}
