@@ -465,11 +465,12 @@ dialog::backdrop { background: rgb(5 6 10 / .6); backdrop-filter: blur(3px); }
   cursor: pointer; transition: border-color .15s, color .15s, background .15s; }
 .theme-chip:hover { border-color: var(--accent); color: var(--text); }
 .theme-chip.active { border-color: var(--accent); background: var(--accent-soft); color: var(--text); font-weight: 650; }
-.theme-dot { width: 14px; height: 14px; border-radius: 50%; border: 1px solid rgb(255 255 255 / .22); flex: none; }
+.theme-dot { width: 14px; height: 14px; border-radius: 50%; border: 1px solid color-mix(in oklab, var(--text) 24%, transparent); flex: none; }
 .theme-custom input[type=color] { width: 16px; height: 16px; padding: 0; border: 1px solid var(--line); border-radius: 50%;
   background: none; cursor: pointer; overflow: hidden; flex: none; }
 .theme-custom input[type=color]::-webkit-color-swatch-wrapper { padding: 0; }
 .theme-custom input[type=color]::-webkit-color-swatch { border: 0; border-radius: 50%; }
+.theme-custom input[type=color]::-moz-color-swatch { border: 0; border-radius: 50%; }
 
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 

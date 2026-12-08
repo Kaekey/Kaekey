@@ -152,10 +152,12 @@
         <span>Background surface</span>
         <div class="theme-swatches" role="radiogroup" aria-label="Background surface">
           {#each SURFACE_PRESETS as s (s.id)}
+            {@const bgA = app.effectiveTheme === "light" ? s.lightBg : s.darkBg}
+            {@const bgB = app.effectiveTheme === "light" ? s.lightSwatch : s.darkSwatch}
             <button type="button" class="theme-chip" class:active={app.appearance.surfaceId === s.id}
               role="radio" aria-checked={app.appearance.surfaceId === s.id} title={s.name}
               onclick={() => app.setAppearance({ surfaceId: s.id })}>
-              <span class="theme-dot" style:background="linear-gradient(135deg, {s.darkBg} 50%, {s.lightBg} 50%)"></span>
+              <span class="theme-dot" style:background="linear-gradient(135deg, {bgA}, {bgB})"></span>
               <span>{s.name.split(" ").at(-1)}</span>
             </button>
           {/each}

@@ -119,6 +119,7 @@
     else root.dataset.theme = app.theme;
 
     const effectiveMode: "dark" | "light" = app.theme === "system" ? (systemLight ? "light" : "dark") : app.theme;
+    app.effectiveTheme = effectiveMode;
     const resolved = computeAppearance(app.appearance, effectiveMode);
     for (const key of APPEARANCE_CSS_KEYS) {
       const val = resolved.vars[key];

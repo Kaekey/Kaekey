@@ -65,6 +65,7 @@ class AppState {
   /** Per-session UI choices that should survive page switches. */
   ui = $state({ split: false, color: "#7c5cff" });
   theme = $state<Theme>((store.get("theme") as Theme) ?? "system");
+  effectiveTheme = $state<"dark" | "light">("dark");
   appearance = $state<AppearancePrefs>(AppState.readAppearance());
   navCollapsed = $state(store.get("navCollapsed") === "1");
   deviceDialogOpen = $state(false);

@@ -18,6 +18,9 @@ export interface SurfacePreset {
   name: string;
   darkBg: string;
   lightBg: string;
+  /** Secondary elevated tone used in the settings swatch preview so each surface hue is distinct. */
+  darkSwatch: string;
+  lightSwatch: string;
 }
 
 export interface AppearancePrefs {
@@ -44,11 +47,11 @@ export const ACCENT_PRESETS: readonly AccentPreset[] = [
 ];
 
 export const SURFACE_PRESETS: readonly SurfacePreset[] = [
-  { id: "default", name: "Default Slate", darkBg: "#121318", lightBg: "#f3f4f8" },
-  { id: "oled", name: "Midnight OLED", darkBg: "#07080c", lightBg: "#f8f9fc" },
-  { id: "nord", name: "Cool Nord", darkBg: "#171c26", lightBg: "#edf2f7" },
-  { id: "warm", name: "Warm Charcoal", darkBg: "#181513", lightBg: "#f6f2ed" },
-  { id: "forest", name: "Deep Forest", darkBg: "#0f1714", lightBg: "#edf5f1" },
+  { id: "default", name: "Default Slate", darkBg: "#121318", lightBg: "#f3f4f8", darkSwatch: "#363a4d", lightSwatch: "#cfd5e3" },
+  { id: "oled", name: "Midnight OLED", darkBg: "#07080c", lightBg: "#f8f9fc", darkSwatch: "#171922", lightSwatch: "#e2e6f0" },
+  { id: "nord", name: "Cool Nord", darkBg: "#171c26", lightBg: "#edf2f7", darkSwatch: "#3e557c", lightSwatch: "#b7cde6" },
+  { id: "warm", name: "Warm Charcoal", darkBg: "#181513", lightBg: "#f6f2ed", darkSwatch: "#524236", lightSwatch: "#dccab6" },
+  { id: "forest", name: "Deep Forest", darkBg: "#0f1714", lightBg: "#edf5f1", darkSwatch: "#255742", lightSwatch: "#b3dac7" },
 ];
 
 const HEX_RE = /^#[0-9a-f]{6}$/i;
