@@ -2,7 +2,7 @@
 // Framework-free so it can be unit-tested in Node alongside the drivers.
 
 export type SwitchOrigin = "native" | "third-party" | "custom";
-export type SoundProfile = "thocky" | "clacky" | "muted" | "silent";
+export type SoundProfile = "thocky" | "creamy" | "clacky" | "muted" | "silent";
 export type FluxTier = "low" | "medium" | "high";
 export type TravelTier = "short" | "standard" | "long";
 export type ForceTier = "light" | "medium" | "heavy" | "unknown";
@@ -37,14 +37,24 @@ export interface CatalogSwitch {
   origin: SwitchOrigin;
   /** Non-null only for the 6 factory LUT profiles stored directly in RY5088 flash (0..5). */
   nativePresetId?: number;
-  /** Accent hex color for the switch card and keyboard overlay. */
+  /** Stem hex color (used as the switch accent color and center cross stem in SwitchIcon). */
   color: string;
+  /** Outer top-housing hex color for the top-down SwitchIcon view. */
+  housingColor?: string;
+  /** True for clear / frosted polycarbonate top housings (adds glass highlight in SwitchIcon). */
+  translucent?: boolean;
+  /** True for dustproof box-wall stems (renders protective collar around the MX + cross). */
+  boxStem?: boolean;
   /** Nominal total travel in mm. */
   travelMm: number;
   /** Nominal top-out (rest) magnetic flux in Gauss (Gs). */
   initFluxGs: number;
   /** Nominal bottom-out magnetic flux in Gauss (Gs). */
   bottomFluxGs: number;
+  /** Datasheet reference PCB thickness in mm (defaults to STANDARD_PCB_MM = 1.6 mm). */
+  measuredPcbMm?: number;
+  /** Keyboard definition IDs that ship with this switch as stock. */
+  stockFor?: readonly string[];
   /** Optional spring force range label (e.g. "36–50 gf"). */
   forceRange?: string;
   sound: SoundProfile;
@@ -59,8 +69,57 @@ export interface SwitchMatchResult {
   quality: "native" | "close" | "approx";
   travelDiffMm: number;
   bottomFluxDiffGs: number;
+  /** PCB-adjusted initial flux at the Hall sensor (Gs). */
+  effectiveInitFluxGs: number;
+  /** PCB-adjusted bottom-out flux at the Hall sensor (Gs). */
+  effectiveBottomFluxGs: number;
+  /** Flux multiplier applied for the active PCB thickness relative to the switch's datasheet PCB. */
+  pcbScale: number;
   deadzoneHint?: string;
   polarityWarning?: string;
+}
+
+export interface PcbThicknessPreset {
+  mm: number;
+  label: string;
+  hint: string;
+}
+
+export interface PcbDepthEstimate {
+  status: "need-press" | "saturated" | "ok" | "too-low";
+  estimatedPcbMm?: number;
+  fluxRatio?: number;
+  fluxPct?: number;
+  recommendedPresetId?: number;
+  message: string;
+}
+
+/** Standard Hall-effect keyboard PCB thickness used by most switch datasheets (mm). */
+export const STANDARD_PCB_MM = 1.6;
+export const MIN_PCB_MM = 1.0;
+export const MAX_PCB_MM = 2.2;
+
+export const PCB_THICKNESS_PRESETS: readonly PcbThicknessPreset[] = [
+  { mm: 1.2, label: "1.2 mm (Thin)", hint: "Sensor sits closer to magnet (~+24% flux)" },
+  { mm: 1.6, label: "1.6 mm (Standard)", hint: "Datasheet reference thickness (0% offset)" },
+  { mm: 2.0, label: "2.0 mm (Thick)", hint: "Sensor sits farther from magnet (~−20% flux)" },
+];
+
+export function clampPcbThickness(mm: number): number {
+  if (!Number.isFinite(mm)) return STANDARD_PCB_MM;
+  return Math.round(Math.max(MIN_PCB_MM, Math.min(MAX_PCB_MM, mm)) * 20) / 20;
+}
+
+/**
+ * Flux attenuation factor when a switch rated on `refPcbMm` (typically 1.6 mm) is mounted on a
+ * board with effective PCB/sensor depth `pcbThicknessMm`.
+ *
+ * Magnetic flux falls rapidly with magnet-to-sensor distance; empirically across 1.2–2.0 mm HE
+ * boards, each +0.4 mm of extra depth reduces peak Hall-sensor Gauss by ~20% (0.58^Δmm).
+ */
+export function fluxScaleForPcb(pcbThicknessMm: number, refPcbMm = STANDARD_PCB_MM): number {
+  const delta = clampPcbThickness(pcbThicknessMm) - refPcbMm;
+  return Math.pow(0.58, delta);
 }
 
 /** Visual accent colors for the 6 RY5088 firmware LUT presets (0..5). */
@@ -75,6 +134,7 @@ export const SWITCH_PRESET_COLORS: readonly string[] = [
 
 export const SOUND_LABELS: Record<SoundProfile, string> = {
   thocky: "Thocky / Deep",
+  creamy: "Creamy / Marbly",
   clacky: "Clacky / Crisp",
   muted: "Muted / Pop",
   silent: "Silent / Damped",
@@ -148,6 +208,9 @@ export const NATIVE_SWITCH_PRESETS: readonly CatalogSwitch[] = [
     origin: "native",
     nativePresetId: 0,
     color: SWITCH_PRESET_COLORS[0],
+    housingColor: "#e2e8f0",
+    translucent: true,
+    boxStem: true,
     travelMm: 3.8,
     initFluxGs: 120,
     bottomFluxGs: 700,
@@ -163,6 +226,9 @@ export const NATIVE_SWITCH_PRESETS: readonly CatalogSwitch[] = [
     origin: "native",
     nativePresetId: 1,
     color: SWITCH_PRESET_COLORS[1],
+    housingColor: "#d1fae5",
+    translucent: true,
+    boxStem: true,
     travelMm: 3.5,
     initFluxGs: 120,
     bottomFluxGs: 750,
@@ -178,6 +244,9 @@ export const NATIVE_SWITCH_PRESETS: readonly CatalogSwitch[] = [
     origin: "native",
     nativePresetId: 2,
     color: SWITCH_PRESET_COLORS[2],
+    housingColor: "#cffafe",
+    translucent: true,
+    boxStem: true,
     travelMm: 3.5,
     initFluxGs: 120,
     bottomFluxGs: 700,
@@ -193,6 +262,9 @@ export const NATIVE_SWITCH_PRESETS: readonly CatalogSwitch[] = [
     origin: "native",
     nativePresetId: 3,
     color: SWITCH_PRESET_COLORS[3],
+    housingColor: "#dbeafe",
+    translucent: true,
+    boxStem: true,
     travelMm: 3.5,
     initFluxGs: 120,
     bottomFluxGs: 700,
@@ -208,6 +280,9 @@ export const NATIVE_SWITCH_PRESETS: readonly CatalogSwitch[] = [
     origin: "native",
     nativePresetId: 4,
     color: SWITCH_PRESET_COLORS[4],
+    housingColor: "#ede9fe",
+    translucent: false,
+    boxStem: true,
     travelMm: 3.5,
     initFluxGs: 90,
     bottomFluxGs: 480,
@@ -223,6 +298,9 @@ export const NATIVE_SWITCH_PRESETS: readonly CatalogSwitch[] = [
     origin: "native",
     nativePresetId: 5,
     color: SWITCH_PRESET_COLORS[5],
+    housingColor: "#fef3c7",
+    translucent: true,
+    boxStem: true,
     travelMm: 3.45,
     initFluxGs: 95,
     bottomFluxGs: 560,
@@ -233,205 +311,8 @@ export const NATIVE_SWITCH_PRESETS: readonly CatalogSwitch[] = [
   },
 ];
 
-/** Popular third-party Hall-effect switches with published specs, funneled to the closest firmware preset. */
-export const THIRD_PARTY_SWITCHES: readonly CatalogSwitch[] = [
-  {
-    id: "gateron-jade-air",
-    name: "Gateron Magnetic Jade Air",
-    brand: "Gateron",
-    origin: "third-party",
-    color: "#67e8f9",
-    travelMm: 3.5,
-    initFluxGs: 120,
-    bottomFluxGs: 700,
-    forceRange: "36–50 gf",
-    sound: "clacky",
-    polarity: "N-down",
-    notes: "Fully clear RGB housing with dual-rail stem. Matches Jade Pro flux specs.",
-  },
-  {
-    id: "gateron-jade-silent",
-    name: "Gateron Magnetic Jade Silent",
-    brand: "Gateron",
-    origin: "third-party",
-    color: "#86efac",
-    travelMm: 3.2,
-    initFluxGs: 120,
-    bottomFluxGs: 700,
-    forceRange: "33–50 gf",
-    sound: "silent",
-    polarity: "N-down",
-    notes: "Silicone-damped downstroke & return with shorter 3.2 mm travel.",
-  },
-  {
-    id: "gateron-jade-ultra",
-    name: "Gateron Magnetic Jade Ultra",
-    brand: "Gateron",
-    origin: "third-party",
-    color: "#7dd3fc",
-    travelMm: 3.2,
-    initFluxGs: 120,
-    bottomFluxGs: 700,
-    forceRange: "33–45 gf",
-    sound: "clacky",
-    polarity: "N-down",
-    notes: "Short-throw 3.2 mm speed variant of the Jade family.",
-  },
-  {
-    id: "gateron-dual-rail-orange",
-    name: "Gateron Dual-Rail Magnetic Orange",
-    brand: "Gateron",
-    origin: "third-party",
-    color: "#f97316",
-    travelMm: 4.0,
-    initFluxGs: 75,
-    bottomFluxGs: 700,
-    forceRange: "35–52 gf",
-    sound: "muted",
-    polarity: "N-down",
-    notes: "Full 4.0 mm KS-20U travel with muted rail bottom-out.",
-  },
-  {
-    id: "owlab-ti-he",
-    name: "Owlab Ti HE",
-    brand: "Owlab",
-    origin: "third-party",
-    color: "#94a3b8",
-    travelMm: 3.4,
-    initFluxGs: 120,
-    bottomFluxGs: 750,
-    forceRange: "40 / 50 gf",
-    sound: "thocky",
-    polarity: "N-down",
-    notes: "PC top + closed nylon bottom with POM stem; deep thocky acoustics.",
-  },
-  {
-    id: "geon-raw-he",
-    name: "Geon RAW HE",
-    brand: "Geonworks",
-    origin: "third-party",
-    color: "#cbd5e1",
-    travelMm: 3.4,
-    initFluxGs: 115,
-    bottomFluxGs: 720,
-    forceRange: "40 / 50 / 60 gf",
-    sound: "clacky",
-    polarity: "N-down",
-    notes: "Low-cavity mold with MX-like stem-pole bottom-out and 3.4 mm travel.",
-  },
-  {
-    id: "akko-astrolink",
-    name: "Akko Astrolink Magnetic",
-    brand: "Akko",
-    origin: "third-party",
-    color: "#818cf8",
-    travelMm: 3.4,
-    initFluxGs: 95,
-    bottomFluxGs: 560,
-    forceRange: "36–50 gf",
-    sound: "thocky",
-    polarity: "N-down",
-    notes: "PC top + nylon bottom with integrated LED diffuser (90–100 → 480–640 Gs).",
-  },
-  {
-    id: "akko-flash",
-    name: "Akko Flash Magnetic",
-    brand: "Akko",
-    origin: "third-party",
-    color: "#facc15",
-    travelMm: 3.5,
-    initFluxGs: 95,
-    bottomFluxGs: 540,
-    forceRange: "25–45 gf",
-    sound: "clacky",
-    polarity: "N-down",
-    notes: "Featherweight 25 gf initial force with light diffuser.",
-  },
-  {
-    id: "ttc-flip-king-kom",
-    name: "TTC Flip King KOM",
-    brand: "TTC",
-    origin: "third-party",
-    color: "#f59e0b",
-    travelMm: 3.5,
-    initFluxGs: 90,
-    bottomFluxGs: 480,
-    forceRange: "35–48 gf",
-    sound: "thocky",
-    polarity: "N-down",
-    notes: "Encased reversed-magnet split stem for pure plastic-on-plastic sound.",
-  },
-  {
-    id: "ws-flux-tears",
-    name: "WS Flux Tears of the Sun",
-    brand: "Wuque Studio",
-    origin: "third-party",
-    color: "#fbbf24",
-    travelMm: 3.5,
-    initFluxGs: 105,
-    bottomFluxGs: 635,
-    forceRange: "35–45 gf",
-    sound: "clacky",
-    polarity: "N-down",
-    notes: "Faceted PC housing + perforated ring N52H magnet (~635±50 Gs).",
-  },
-  {
-    id: "ws-flux-ocean",
-    name: "WS Flux Heart of the Ocean",
-    brand: "Wuque Studio",
-    origin: "third-party",
-    color: "#60a5fa",
-    travelMm: 3.5,
-    initFluxGs: 105,
-    bottomFluxGs: 635,
-    forceRange: "35–45 gf",
-    sound: "thocky",
-    polarity: "N-down",
-    notes: "Deep thocky POM-stem Wuque Diamond series variant (~635 Gs).",
-  },
-  {
-    id: "esptiger-focus",
-    name: "ESPTiger FOCUS HE",
-    brand: "ESPTiger",
-    origin: "third-party",
-    color: "#f43f5e",
-    travelMm: 3.5,
-    initFluxGs: 110,
-    bottomFluxGs: 680,
-    forceRange: "33–50 gf",
-    sound: "clacky",
-    polarity: "N-down",
-    notes: "Stem-pole bottom-out tuned for mechanical-like acoustics and low wobble.",
-  },
-  {
-    id: "kailh-magnetic-god",
-    name: "Kailh Magnetic God",
-    brand: "Kailh",
-    origin: "third-party",
-    color: "#34d399",
-    travelMm: 3.5,
-    initFluxGs: 115,
-    bottomFluxGs: 700,
-    forceRange: "35–50 gf",
-    sound: "clacky",
-    polarity: "N-down",
-    notes: "Post-assembly magnetized ice-transparent PC housing for maximum RGB.",
-  },
-  {
-    id: "gravastar-ufo",
-    name: "GravaStar UFO Magnetic",
-    brand: "GravaStar",
-    origin: "third-party",
-    color: "#c084fc",
-    travelMm: 3.5,
-    initFluxGs: 125,
-    bottomFluxGs: 800,
-    forceRange: "35–50 gf",
-    sound: "thocky",
-    polarity: "N-down",
-    notes: "High-density 800 Gs N52H magnet with circular-rail stem stabilization.",
-  },
-];
+import { THIRD_PARTY_SWITCHES } from "./switch-database.ts";
+export { THIRD_PARTY_SWITCHES };
 
 export const BUILTIN_SWITCH_CATALOG: readonly CatalogSwitch[] = [
   ...NATIVE_SWITCH_PRESETS,
@@ -440,15 +321,28 @@ export const BUILTIN_SWITCH_CATALOG: readonly CatalogSwitch[] = [
 
 /**
  * Funnel any switch's specs (travel, initial flux, bottom-out flux) to the closest
- * of the 6 factory RY5088 firmware LUT presets (0..5).
+ * of the 6 factory RY5088 firmware LUT presets (0..5), compensating for the keyboard's
+ * effective PCB / sensor depth.
  */
 export function matchFirmwarePreset(
-  spec: { travelMm: number; initFluxGs: number; bottomFluxGs: number; polarity?: MagnetPolarity },
+  spec: {
+    travelMm: number;
+    initFluxGs: number;
+    bottomFluxGs: number;
+    polarity?: MagnetPolarity;
+    measuredPcbMm?: number;
+  },
   nativePresetId?: number,
+  pcbThicknessMm = STANDARD_PCB_MM,
 ): SwitchMatchResult {
   const polarityWarning = spec.polarity === "S-down"
     ? "S-pole down magnets are inverted relative to RY5088 (N-pole down) sensors and will not read accurately."
     : undefined;
+
+  const refPcb = spec.measuredPcbMm ?? STANDARD_PCB_MM;
+  const pcbScale = fluxScaleForPcb(pcbThicknessMm, refPcb);
+  const effInit = spec.initFluxGs * pcbScale;
+  const effBottom = spec.bottomFluxGs * pcbScale;
 
   if (nativePresetId != null && nativePresetId >= 0 && nativePresetId < NATIVE_SWITCH_PRESETS.length) {
     const p = NATIVE_SWITCH_PRESETS[nativePresetId];
@@ -459,6 +353,9 @@ export function matchFirmwarePreset(
       quality: "native",
       travelDiffMm: 0,
       bottomFluxDiffGs: 0,
+      effectiveInitFluxGs: Math.round(p.initFluxGs * pcbScale),
+      effectiveBottomFluxGs: Math.round(p.bottomFluxGs * pcbScale),
+      pcbScale,
       polarityWarning,
     };
   }
@@ -468,8 +365,8 @@ export function matchFirmwarePreset(
   let bestDist = Infinity;
 
   for (const preset of NATIVE_SWITCH_PRESETS) {
-    const dBottom = (spec.bottomFluxGs - preset.bottomFluxGs) / 180;
-    const dInit = (spec.initFluxGs - preset.initFluxGs) / 45;
+    const dBottom = (effBottom - preset.bottomFluxGs) / 180;
+    const dInit = (effInit - preset.initFluxGs) / 45;
     const dTravel = (spec.travelMm - preset.travelMm) / 0.4;
     const dist = Math.sqrt(0.55 * dBottom * dBottom + 0.25 * dInit * dInit + 0.20 * dTravel * dTravel);
     if (dist < bestDist - 1e-6) {
@@ -480,7 +377,7 @@ export function matchFirmwarePreset(
 
   const score = Math.max(25, Math.min(99, Math.round(100 * Math.exp(-0.55 * bestDist))));
   const travelDiffMm = Math.round((spec.travelMm - best.travelMm) * 100) / 100;
-  const bottomFluxDiffGs = Math.round(spec.bottomFluxGs - best.bottomFluxGs);
+  const bottomFluxDiffGs = Math.round(effBottom - best.bottomFluxGs);
 
   let deadzoneHint: string | undefined;
   if (spec.travelMm < 3.35) {
@@ -489,8 +386,8 @@ export function matchFirmwarePreset(
     deadzoneHint = `Longer ${spec.travelMm.toFixed(1)} mm travel — verify full press in the live fit-check below.`;
   } else if (Math.abs(bottomFluxDiffGs) >= 90) {
     deadzoneHint = bottomFluxDiffGs > 0
-      ? "Higher bottom flux than preset — check live travel to confirm it doesn't saturate early."
-      : "Lower bottom flux than preset — check live travel to confirm full bottom-out range.";
+      ? "Higher effective bottom flux than preset — check live travel to confirm it doesn't saturate early."
+      : "Lower effective bottom flux than preset — check live travel to confirm full bottom-out range.";
   }
 
   return {
@@ -500,8 +397,80 @@ export function matchFirmwarePreset(
     quality: score >= 82 ? "close" : "approx",
     travelDiffMm,
     bottomFluxDiffGs,
+    effectiveInitFluxGs: Math.round(effInit),
+    effectiveBottomFluxGs: Math.round(effBottom),
+    pcbScale,
     deadzoneHint,
     polarityWarning,
+  };
+}
+
+/**
+ * Estimate a keyboard's effective PCB / sensor depth (mm) from a live full-stroke peak reading
+ * on a key with a known physical switch and active firmware LUT preset (#0..#5).
+ *
+ * When the reported peak sits below full-scale saturation (e.g. testing a 640 Gs switch on the
+ * 750 Gs `#1 Gateron Jade` preset), the shortfall directly reveals the sensor-to-magnet distance.
+ */
+export function estimatePcbDepthFromPeak(params: {
+  peakMm: number;
+  maxTravelMm: number;
+  activePresetId: number;
+  switchSpec: {
+    name?: string;
+    travelMm: number;
+    initFluxGs: number;
+    bottomFluxGs: number;
+    measuredPcbMm?: number;
+  };
+}): PcbDepthEstimate {
+  const { peakMm, maxTravelMm, activePresetId, switchSpec } = params;
+  const preset = NATIVE_SWITCH_PRESETS[activePresetId] ?? NATIVE_SWITCH_PRESETS[0];
+
+  if (!Number.isFinite(peakMm) || peakMm < 0.25) {
+    return {
+      status: "need-press",
+      message: "Press the inspected key all the way down to bottom-out to measure effective PCB depth.",
+    };
+  }
+
+  const maxT = Math.max(1.0, maxTravelMm);
+  const frac = peakMm / maxT;
+
+  if (peakMm >= maxT - 0.04) {
+    const tip = activePresetId !== 1
+      ? "Temporarily switch this key to #1 Gateron Jade (750 Gs) and press again so the sensor has headroom to measure exact depth."
+      : "Your sensor sees ≥750 Gs at bottom-out — your PCB is likely 1.2–1.5 mm (thin) or this switch has very high flux.";
+    return {
+      status: "saturated",
+      message: `Peak saturated at ${peakMm.toFixed(2)} / ${maxT.toFixed(2)} mm on Preset #${preset.nativePresetId}. ${tip}`,
+    };
+  }
+
+  if (frac < 0.45) {
+    return {
+      status: "too-low",
+      message: `Peak (${peakMm.toFixed(2)} / ${maxT.toFixed(2)} mm) is too low to estimate reliably — press fully to bottom-out and verify the switch is N-pole down.`,
+    };
+  }
+
+  // Approximate the sensor's actual bottom-out Gauss from the unsaturated LUT travel fraction.
+  const measuredBottomGs = preset.initFluxGs + (preset.bottomFluxGs - preset.initFluxGs) * Math.pow(frac, 1.45);
+  const refPcb = switchSpec.measuredPcbMm ?? STANDARD_PCB_MM;
+  const fluxRatio = measuredBottomGs / Math.max(100, switchSpec.bottomFluxGs);
+  const rawPcbMm = refPcb + Math.log(fluxRatio) / Math.log(0.58);
+  const estimatedPcbMm = clampPcbThickness(rawPcbMm);
+  const fluxPct = Math.round((fluxScaleForPcb(estimatedPcbMm) - 1) * 100);
+  const rec = matchFirmwarePreset(switchSpec, undefined, estimatedPcbMm);
+  const pctStr = fluxPct === 0 ? "0%" : fluxPct > 0 ? `+${fluxPct}%` : `${fluxPct}%`;
+
+  return {
+    status: "ok",
+    estimatedPcbMm,
+    fluxRatio,
+    fluxPct,
+    recommendedPresetId: rec.presetId,
+    message: `Estimated effective PCB depth: ~${estimatedPcbMm.toFixed(2)} mm (${pctStr} flux, ~${Math.round(measuredBottomGs)} Gs at sensor) → best LUT for ${switchSpec.name ?? "this switch"} is #${rec.presetId} ${rec.presetName.replace("Gateron Magnetic ", "")}.`,
   };
 }
 
@@ -511,6 +480,7 @@ const toSet = <T>(items?: Iterable<T>): Set<T> => new Set(items ?? []);
 export function filterSwitches(
   switches: readonly CatalogSwitch[],
   criteria: SwitchFilterCriteria,
+  pcbThicknessMm = STANDARD_PCB_MM,
 ): CatalogSwitch[] {
   const origin = criteria.origin ?? "all";
   const q = (criteria.search ?? "").trim().toLowerCase();
@@ -531,7 +501,7 @@ export function filterSwitches(
     if (forceTiers.size > 0 && !forceTiers.has(forceTierOf(sw.forceRange))) return false;
     if (polarities.size > 0 && !polarities.has(sw.polarity)) return false;
 
-    const match = presetIds.size > 0 || q ? matchFirmwarePreset(sw, sw.nativePresetId) : null;
+    const match = presetIds.size > 0 || q ? matchFirmwarePreset(sw, sw.nativePresetId, pcbThicknessMm) : null;
     if (presetIds.size > 0 && !presetIds.has(match!.presetId)) return false;
 
     if (q) {
@@ -545,6 +515,7 @@ export function filterSwitches(
         `${sw.bottomFluxGs}gs`,
         `#${match!.presetId}`,
         match!.presetName,
+        sw.stockFor?.length ? "stock default" : "",
         sw.notes ?? "",
       ].join(" ").toLowerCase();
       if (!hay.includes(q)) return false;
@@ -556,8 +527,15 @@ export function filterSwitches(
 export function sortSwitches(
   switches: readonly CatalogSwitch[],
   sortBy: SwitchSortBy,
+  boardId?: string,
 ): CatalogSwitch[] {
-  const originRank = (o: CatalogSwitch["origin"]) => (o === "native" ? 0 : o === "custom" ? 1 : 2);
+  const isBoardStock = (s: CatalogSwitch) => Boolean(boardId && s.stockFor?.includes(boardId));
+  const recommendedRank = (s: CatalogSwitch) => {
+    if (s.origin === "native") return 0;
+    if (isBoardStock(s)) return 1;
+    if (s.origin === "custom") return 2;
+    return 3;
+  };
   return [...switches].sort((a, b) => {
     switch (sortBy) {
       case "name":
@@ -574,7 +552,7 @@ export function sortSwitches(
         return fa - fb || a.name.localeCompare(b.name);
       }
       default: {
-        const r = originRank(a.origin) - originRank(b.origin);
+        const r = recommendedRank(a) - recommendedRank(b);
         if (r !== 0) return r;
         if (a.nativePresetId != null && b.nativePresetId != null) return a.nativePresetId - b.nativePresetId;
         return a.name.localeCompare(b.name);
@@ -586,11 +564,12 @@ export function sortSwitches(
 const ORIGIN_META: readonly { key: SwitchOrigin; title: string; subtitle: string; accent: string }[] = [
   { key: "native", title: "Native Firmware Presets", subtitle: "Direct factory LUT curves stored in keyboard flash (#0–#5)", accent: "#3ddc97" },
   { key: "custom", title: "Custom Switches", subtitle: "Your saved specs auto-matched to the closest firmware curve", accent: "#ffb547" },
-  { key: "third-party", title: "3rd-Party Magnetic Switches", subtitle: "Community switches funneled to their closest factory curve", accent: "#8b6cff" },
+  { key: "third-party", title: "3rd-Party Magnetic Switches", subtitle: "Community & stock switches funneled to their closest factory curve", accent: "#8b6cff" },
 ];
 
 const SOUND_META: readonly { key: SoundProfile; title: string; subtitle: string; accent: string }[] = [
   { key: "thocky", title: "Thocky / Deep", subtitle: "Lower-pitched, full-bodied bottom-out acoustics", accent: "#8b6cff" },
+  { key: "creamy", title: "Creamy / Marbly", subtitle: "Smooth, buttery, mid-pitched poppy bottom-out", accent: "#f472b6" },
   { key: "clacky", title: "Clacky / Crisp", subtitle: "Bright, snappy stem-pole or hard-housing acoustics", accent: "#22d3ee" },
   { key: "muted", title: "Muted / Pop", subtitle: "Softened, rounded acoustic profile", accent: "#a78bfa" },
   { key: "silent", title: "Silent / Damped", subtitle: "Silicone-damped downstroke and return", accent: "#3ddc97" },
@@ -598,8 +577,8 @@ const SOUND_META: readonly { key: SoundProfile; title: string; subtitle: string;
 
 const FLUX_META: readonly { key: FluxTier; title: string; subtitle: string; accent: string }[] = [
   { key: "high", title: "High Flux (>680 Gs)", subtitle: "Strong bottom-out magnetic field (Jade / RAW / UFO class)", accent: "#22d3ee" },
-  { key: "medium", title: "Medium Flux (550–680 Gs)", subtitle: "Balanced mid-strength field (Magneto / WS Flux / FOCUS class)", accent: "#fb923c" },
-  { key: "low", title: "Low Flux (<550 Gs)", subtitle: "Lower end flux (TTC Uranus / Akko Flash class)", accent: "#a78bfa" },
+  { key: "medium", title: "Medium Flux (550–680 Gs)", subtitle: "Balanced mid-strength field (Magneto / Six Realms / Creamy Jade class)", accent: "#fb923c" },
+  { key: "low", title: "Low Flux (<550 Gs)", subtitle: "Lower end flux (TTC Uranus / Wing Chun / Akko Flash class)", accent: "#a78bfa" },
 ];
 
 const TRAVEL_META: readonly { key: TravelTier; title: string; subtitle: string; accent: string }[] = [
@@ -619,6 +598,7 @@ const FORCE_META: readonly { key: ForceTier; title: string; subtitle: string; ac
 export function groupSwitches(
   switches: readonly CatalogSwitch[],
   groupBy: SwitchGroupBy,
+  pcbThicknessMm = STANDARD_PCB_MM,
 ): SwitchGroup[] {
   if (groupBy === "none") {
     return switches.length ? [{ id: "all", title: "All switches", switches: [...switches] }] : [];
@@ -645,7 +625,7 @@ export function groupSwitches(
           title: `Preset #${pid} · ${p.name}`,
           subtitle: `${p.travelMm.toFixed(2)} mm · ${p.initFluxGs}→${p.bottomFluxGs} Gs`,
           accent: SWITCH_PRESET_COLORS[pid],
-          switches: switches.filter((s) => matchFirmwarePreset(s, s.nativePresetId).presetId === pid),
+          switches: switches.filter((s) => matchFirmwarePreset(s, s.nativePresetId, pcbThicknessMm).presetId === pid),
         };
       })
       .filter((g) => g.switches.length > 0);
@@ -717,4 +697,5 @@ export function groupSwitches(
       switches: list,
     }));
 }
+
 

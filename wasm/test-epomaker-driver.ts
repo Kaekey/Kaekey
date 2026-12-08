@@ -25,7 +25,10 @@ import { renderAudioVisualizer, sampleScreenToKeys } from "../src/lib/live-fx.ts
 import { buildQuickPresetPlan, QUICK_PRESETS } from "../src/lib/quick-presets.ts";
 import {
   BUILTIN_SWITCH_CATALOG,
+  THIRD_PARTY_SWITCHES,
+  estimatePcbDepthFromPeak,
   filterSwitches,
+  fluxScaleForPcb,
   fluxTierOf,
   forceTierOf,
   groupSwitches,
@@ -1058,6 +1061,71 @@ eq("Short 3.2mm S-down custom switch emits deadzoneHint & polarityWarning", [Boo
   const byNone = groupSwitches(BUILTIN_SWITCH_CATALOG, "none");
   eq("groupSwitches('none') returns a single ungrouped section", byNone.length, 1);
   eq("groupSwitches on empty list returns []", groupSwitches([], "sound").length, 0);
+
+  // Expanded 150+ HE switch database integrity, stock switches, Six Realms trio & PCB depth calibration
+  const hexRe = /^#[0-9a-f]{6}$/i;
+  const uniqueIds = new Set(BUILTIN_SWITCH_CATALOG.map((s) => s.id));
+  eq("third-party HE switch database has >= 150 unique switches with valid stem & housing hex colours", [
+    THIRD_PARTY_SWITCHES.length >= 150,
+    uniqueIds.size === BUILTIN_SWITCH_CATALOG.length,
+    BUILTIN_SWITCH_CATALOG.every((s) => hexRe.test(s.color) && hexRe.test(s.housingColor ?? "")),
+  ], [true, true, true]);
+
+  // Every sound profile (incl. creamy) is populated and filterable
+  for (const sp of ["thocky", "creamy", "clacky", "muted", "silent"] as const) {
+    const list = filterSwitches(BUILTIN_SWITCH_CATALOG, { sounds: [sp] });
+    eq(`sound profile "${sp}" is populated in switch catalog`, list.length > 0, true);
+  }
+
+  // Stock switches for each supported keyboard + board-aware recommended sort order
+  const creamyJade = BUILTIN_SWITCH_CATALOG.find((s) => s.id === "epomaker-creamy-jade");
+  const duskrise = BUILTIN_SWITCH_CATALOG.find((s) => s.id === "epomaker-duskrise");
+  const wingChun = BUILTIN_SWITCH_CATALOG.find((s) => s.id === "leobog-wing-chun");
+  eq("board stock switches (Creamy Jade, Duskrise, Wing Chun) are tagged for their keyboards", [
+    Boolean(creamyJade?.stockFor?.includes("epomaker-g84-he-jis")),
+    Boolean(duskrise?.stockFor?.includes("epomaker-g84-he-jis")),
+    Boolean(wingChun?.stockFor?.includes("aula-win68-he-max")),
+  ], [true, true, true]);
+  const g84Sorted = sortSwitches(BUILTIN_SWITCH_CATALOG, "recommended", "epomaker-g84-he-jis");
+  eq("sortSwitches('recommended', boardId) surfaces board stock switches right after native presets", [
+    g84Sorted[6]?.id,
+    g84Sorted[7]?.id,
+  ], ["epomaker-creamy-jade", "epomaker-duskrise"]);
+
+  // OFF Studio x TNT Six Realms trio + PCB thickness flux scaling
+  const srSilent = BUILTIN_SWITCH_CATALOG.find((s) => s.id === "off-tnt-six-realms-silent")!;
+  const srSilentPro = BUILTIN_SWITCH_CATALOG.find((s) => s.id === "off-tnt-six-realms-silent-pro")!;
+  const srHifi = BUILTIN_SWITCH_CATALOG.find((s) => s.id === "off-tnt-six-realms-hifi")!;
+  eq("Six Realms trio exists and maps to KOM (#5) or Jade Pro (#2) at standard 1.6 mm PCB", [
+    matchFirmwarePreset(srSilent, undefined, 1.6).presetId,
+    matchFirmwarePreset(srSilentPro, undefined, 1.6).presetId,
+    matchFirmwarePreset(srHifi, undefined, 1.6).presetId,
+  ], [5, 2, 5]);
+  eq("Six Realms Silent Pro shifts from #2 Jade Pro (1.6 mm) to #5 KOM on a thicker 1.85 mm PCB and #1 Jade on thin 1.2 mm PCB", [
+    matchFirmwarePreset(srSilentPro, undefined, 1.2).presetId,
+    matchFirmwarePreset(srSilentPro, undefined, 1.6).presetId,
+    matchFirmwarePreset(srSilentPro, undefined, 1.85).presetId,
+  ], [1, 2, 5]);
+  eq("fluxScaleForPcb scales >1 for thin 1.2 mm, 1.0 at 1.6 mm, <1 for thick 2.0 mm", [
+    fluxScaleForPcb(1.2) > 1.2,
+    Math.abs(fluxScaleForPcb(1.6) - 1.0) < 1e-6,
+    fluxScaleForPcb(2.0) < 0.85,
+  ], [true, true, true]);
+
+  // Live peak PCB depth estimator
+  const estNeed = estimatePcbDepthFromPeak({ peakMm: 0.05, maxTravelMm: 3.3, activePresetId: 1, switchSpec: srSilentPro });
+  const estSat = estimatePcbDepthFromPeak({ peakMm: 3.3, maxTravelMm: 3.3, activePresetId: 5, switchSpec: srSilentPro });
+  const estStd = estimatePcbDepthFromPeak({ peakMm: 2.89, maxTravelMm: 3.3, activePresetId: 1, switchSpec: srSilentPro });
+  const estThick = estimatePcbDepthFromPeak({ peakMm: 2.45, maxTravelMm: 3.3, activePresetId: 1, switchSpec: srSilentPro });
+  eq("estimatePcbDepthFromPeak distinguishes need-press, saturated, standard 1.6 mm, and thick ~1.95 mm PCBs", [
+    estNeed.status,
+    estSat.status,
+    estStd.status,
+    Math.abs((estStd.estimatedPcbMm ?? 0) - 1.6) <= 0.05,
+    estThick.status,
+    (estThick.estimatedPcbMm ?? 0) >= 1.85 && (estThick.estimatedPcbMm ?? 0) <= 2.05,
+    estThick.recommendedPresetId,
+  ], ["need-press", "saturated", "ok", true, "ok", true, 5]);
 }
 
 

@@ -6,16 +6,23 @@
   import HelpTip from "../components/HelpTip.svelte";
   import Meter from "../components/Meter.svelte";
   import SelectionHint from "../components/SelectionHint.svelte";
+  import SwitchIcon from "../components/SwitchIcon.svelte";
   import { app } from "../lib/state.svelte";
   import {
     FLUX_TIER_LABELS,
     FORCE_TIER_LABELS,
     GROUP_BY_LABELS,
+    MAX_PCB_MM,
+    MIN_PCB_MM,
     NATIVE_SWITCH_PRESETS,
+    PCB_THICKNESS_PRESETS,
     SOUND_LABELS,
+    STANDARD_PCB_MM,
     SWITCH_PRESET_COLORS,
     TRAVEL_TIER_LABELS,
+    estimatePcbDepthFromPeak,
     filterSwitches,
+    fluxScaleForPcb,
     fluxTierOf,
     forceTierOf,
     groupSwitches,
@@ -36,7 +43,8 @@
 
   type OriginFilter = "all" | "native" | "third-party" | "custom";
 
-  const CUSTOM_SWATCHES = ["#3ddc97", "#22d3ee", "#8b6cff", "#f43f5e", "#fb923c", "#facc15", "#e2e8f0"];
+  const STEM_SWATCHES = ["#3ddc97", "#22d3ee", "#8b6cff", "#f43f5e", "#fb923c", "#facc15", "#f8fafc", "#1e293b"];
+  const HOUSING_SWATCHES = ["#e2e8f0", "#efe7d6", "#1e293b", "#d1fae5", "#fce7f3", "#dbeafe", "#fef3c7", "#dc2626"];
   const GROUP_STORAGE_KEY = "viber.switches.groupBy";
   const VALID_GROUP_KEYS = new Set<string>(Object.keys(GROUP_BY_LABELS));
 
@@ -50,9 +58,13 @@
 
   const switchTypes = $derived(app.driver?.switchTypes ?? []);
   const supported = $derived(switchTypes.length > 0);
+  const hasCatalog = $derived(app.driver?.switchCatalog ?? false);
+  const boardId = $derived(app.def?.id);
   const selected = $derived([...app.selection]);
   const allKeyIds = $derived(app.driver?.keyIds ?? []);
   const maxTravel = $derived(app.def?.travel.max ?? 3.3);
+  const pcbScalePct = $derived(Math.round((fluxScaleForPcb(app.pcbThicknessMm) - 1) * 100));
+  const pcbNonDefault = $derived(Math.abs(app.pcbThicknessMm - STANDARD_PCB_MM) > 0.005);
 
   // Category, search, multi-facet filters, sorting & physical grouping
   let originFilter = $state<OriginFilter>("all");
@@ -98,21 +110,31 @@
   let customInitFlux = $state(110);
   let customBottomFlux = $state(680);
   let customForce = $state("");
-  let customSound = $state<SoundProfile>("thocky");
+  let customSound = $state<SoundProfile>("creamy");
   let customPolarity = $state<MagnetPolarity>("N-down");
   let customColor = $state("#8b6cff");
+  let customHousingColor = $state("#e2e8f0");
+  let customTranslucent = $state(true);
+  let customBoxStem = $state(true);
   let customNotes = $state("");
 
-  const customMatch = $derived(matchFirmwarePreset({
-    travelMm: Number(customTravel) || 3.5,
-    initFluxGs: Number(customInitFlux) || 100,
-    bottomFluxGs: Number(customBottomFlux) || 650,
-    polarity: customPolarity,
-  }));
+  const customMatch = $derived(matchFirmwarePreset(
+    {
+      travelMm: Number(customTravel) || 3.5,
+      initFluxGs: Number(customInitFlux) || 100,
+      bottomFluxGs: Number(customBottomFlux) || 650,
+      polarity: customPolarity,
+    },
+    undefined,
+    app.pcbThicknessMm,
+  ));
 
   // Live hardware fit-check for the first selected key (or most recently pressed key)
   let fitKeyId = $state<string | null>(null);
   let fitPeak = $state(0);
+  let pcbProbeOpen = $state(false);
+  /** Optional explicit physical switch ID for PCB depth estimation (empty = use inspected key's assigned switch). */
+  let pcbRefSwitchId = $state("");
 
   $effect(() => {
     const first = selected[0] ?? null;
@@ -157,10 +179,52 @@
     if (fitPeak < maxTravel - 0.35) {
       return {
         tone: "warn",
-        text: `Peaked short at ${fmt(fitPeak)} / ${fmt(maxTravel)} mm — bottom flux may be weaker than Preset #${fitPresetId}. Try TTC Magneto (#5) or TTC Uranus (#4).`,
+        text: `Peaked short at ${fmt(fitPeak)} / ${fmt(maxTravel)} mm — bottom flux may be weaker than Preset #${fitPresetId}. Try TTC Magneto (#5), TTC Uranus (#4), or adjust PCB depth below.`,
       };
     }
     return { tone: "ok", text: `Good range (${fmt(fitPeak)} / ${fmt(maxTravel)} mm) on Preset #${fitPresetId}.` };
+  });
+
+  /** Reference switches shown in the PCB depth probe selector (stock + Six Realms + popular anchors). */
+  const pcbProbeCandidates = $derived.by(() => {
+    const pinnedIds = [
+      "epomaker-creamy-jade",
+      "epomaker-duskrise",
+      "leobog-wing-chun",
+      "off-tnt-six-realms-silent",
+      "off-tnt-six-realms-silent-pro",
+      "off-tnt-six-realms-hifi",
+      "native-1",
+      "native-2",
+      "native-5",
+      "native-4",
+      "geon-raw-he",
+      "owlab-ti-he",
+    ];
+    const byId = new Map(app.allSwitches.map((s) => [s.id, s]));
+    const list: CatalogSwitch[] = [];
+    for (const id of pinnedIds) {
+      const s = byId.get(id);
+      if (s) list.push(s);
+    }
+    for (const s of app.customSwitches) {
+      if (!list.some((x) => x.id === s.id)) list.push(s);
+    }
+    return list;
+  });
+
+  const pcbRefSwitch = $derived(
+    (pcbRefSwitchId ? app.allSwitches.find((s) => s.id === pcbRefSwitchId) : null) ?? fitSwitch,
+  );
+
+  const pcbEstimate = $derived.by(() => {
+    if (!hasCatalog || !fitKeyId || !pcbRefSwitch) return null;
+    return estimatePcbDepthFromPeak({
+      peakMm: fitPeak,
+      maxTravelMm: maxTravel,
+      activePresetId: fitPresetId,
+      switchSpec: pcbRefSwitch,
+    });
   });
 
   // Currently selected keys' assigned switch IDs
@@ -213,7 +277,7 @@
       travel.set(tt, (travel.get(tt) ?? 0) + 1);
       const wf = forceTierOf(sw.forceRange);
       force.set(wf, (force.get(wf) ?? 0) + 1);
-      const pid = matchFirmwarePreset(sw, sw.nativePresetId).presetId;
+      const pid = matchFirmwarePreset(sw, sw.nativePresetId, app.pcbThicknessMm).presetId;
       preset.set(pid, (preset.get(pid) ?? 0) + 1);
       polarity.set(sw.polarity, (polarity.get(sw.polarity) ?? 0) + 1);
     }
@@ -267,22 +331,27 @@
 
   const filteredSwitches = $derived(
     sortSwitches(
-      filterSwitches(app.allSwitches, {
-        origin: originFilter,
-        search,
-        brands: selectedBrands,
-        sounds: selectedSounds,
-        fluxTiers: selectedFlux,
-        travelTiers: selectedTravel,
-        forceTiers: selectedForce,
-        presetIds: selectedPresets,
-        polarities: selectedPolarities,
-      }),
+      filterSwitches(
+        app.allSwitches,
+        {
+          origin: originFilter,
+          search,
+          brands: selectedBrands,
+          sounds: selectedSounds,
+          fluxTiers: selectedFlux,
+          travelTiers: selectedTravel,
+          forceTiers: selectedForce,
+          presetIds: selectedPresets,
+          polarities: selectedPolarities,
+        },
+        app.pcbThicknessMm,
+      ),
       sortBy,
+      boardId,
     ),
   );
 
-  const groupedSwitches = $derived(groupSwitches(filteredSwitches, groupBy));
+  const groupedSwitches = $derived(groupSwitches(filteredSwitches, groupBy, app.pcbThicknessMm));
   const allGroupsCollapsed = $derived(
     groupedSwitches.length > 0 && groupedSwitches.every((g) => collapsedGroups.has(g.id)),
   );
@@ -346,6 +415,19 @@
     }
   }
 
+  async function testHeadroomOnJade() {
+    if (!fitKeyId || applyingId) return;
+    const jade = NATIVE_SWITCH_PRESETS[1];
+    applyingId = jade.id;
+    try {
+      await app.assignCatalogSwitch([fitKeyId], jade);
+      fitPeak = 0;
+      toast(`Set ${app.keyName(fitKeyId)} to #1 Gateron Jade — press it all the way down to measure PCB depth`, "info", 3000);
+    } finally {
+      applyingId = null;
+    }
+  }
+
   async function saveCustomSwitch(applyNow: boolean) {
     const name = customName.trim();
     if (!name) {
@@ -356,6 +438,9 @@
       name,
       brand: customBrand.trim() || "Custom",
       color: customColor,
+      housingColor: customHousingColor,
+      translucent: customTranslucent,
+      boxStem: customBoxStem,
       travelMm: Math.max(2.0, Math.min(4.5, Number(customTravel) || 3.5)),
       initFluxGs: Math.max(20, Math.min(400, Math.round(Number(customInitFlux) || 100))),
       bottomFluxGs: Math.max(200, Math.min(1500, Math.round(Number(customBottomFlux) || 650))),
@@ -389,59 +474,73 @@
 </script>
 
 {#snippet switchCard(sw: CatalogSwitch)}
-  {@const match = matchFirmwarePreset(sw, sw.nativePresetId)}
+  {@const match = matchFirmwarePreset(sw, sw.nativePresetId, app.pcbThicknessMm)}
   {@const isActive = activeSwitchId === sw.id}
-  <div class="sw-card" class:active={isActive}>
+  {@const isStockForBoard = Boolean(boardId && sw.stockFor?.includes(boardId))}
+  <div class="sw-card" class:active={isActive} class:stock-card={isStockForBoard}>
     <div class="sw-card-head">
       <div class="row gap" style="min-width: 0">
-        <span class="sw-stem" style:--sw-col={sw.color} aria-hidden="true"></span>
+        <SwitchIcon stem={sw.color} housing={sw.housingColor} translucent={sw.translucent} boxStem={sw.boxStem} size={38} />
         <div class="grow" style="min-width: 0">
           <div class="sw-name" title={sw.name}>{sw.name}</div>
           <div class="muted small">{sw.brand}{#if sw.forceRange} · {sw.forceRange}{/if}</div>
         </div>
       </div>
-      <div class="row" style="gap: 4px">
+      <div class="row" style="gap: 4px; flex: none">
+        {#if isStockForBoard}
+          <span class="badge ok" title="Ships as a stock switch on {app.def?.name}">Stock</span>
+        {/if}
         {#if sw.origin === "native"}
           <span class="badge ok">Native #{sw.nativePresetId}</span>
         {:else if sw.origin === "custom"}
           <span class="badge exp">Custom</span>
           <button type="button" class="btn small ghost" style="padding: 2px 6px" title="Delete custom switch"
             onclick={(e) => removeCustom(e, sw)}>×</button>
-        {:else}
+        {:else if !isStockForBoard}
           <span class="badge off">3rd Party</span>
         {/if}
       </div>
     </div>
 
     <div class="sw-specs">
-      <span class="sw-pill">{sw.travelMm.toFixed(2)} mm</span>
-      <span class="sw-pill">{sw.initFluxGs}→{sw.bottomFluxGs} Gs</span>
+      {#if sw.travelMm > 0}<span class="sw-pill">{sw.travelMm.toFixed(2)} mm</span>{/if}
+      {#if sw.bottomFluxGs > 0}
+        <span class="sw-pill" title={pcbNonDefault && sw.origin !== "native"
+          ? `Nominal ${sw.initFluxGs}→${sw.bottomFluxGs} Gs (1.6 mm PCB) · Effective ~${match.effectiveInitFluxGs}→${match.effectiveBottomFluxGs} Gs at ${app.pcbThicknessMm.toFixed(2)} mm PCB`
+          : undefined}>
+          {sw.initFluxGs}→{sw.bottomFluxGs} Gs{#if pcbNonDefault && sw.origin !== "native"} · ~{match.effectiveBottomFluxGs}{/if}
+        </span>
+      {/if}
       <span class="sw-pill">{SOUND_LABELS[sw.sound].split(" / ")[0]}</span>
-      <span class="sw-pill" class:warn-pill={sw.polarity === "S-down"}>{sw.polarity}</span>
+      {#if hasCatalog}
+        <span class="sw-pill" class:warn-pill={sw.polarity === "S-down"}>{sw.polarity}</span>
+      {/if}
     </div>
 
     {#if sw.notes}
       <p class="sw-notes">{sw.notes}</p>
     {/if}
 
-    <div class="sw-funnel">
-      <span class="sw-dot" style:background={SWITCH_PRESET_COLORS[match.presetId]}></span>
-      <span class="grow small">
-        {#if match.quality === "native"}
-          Direct flash LUT <strong>#{match.presetId}</strong>
-        {:else}
-          Maps to <strong>#{match.presetId} {match.presetName.replace("Gateron Magnetic ", "")}</strong>
-        {/if}
-      </span>
-      {#if match.quality !== "native"}
-        <span class="badge" class:ok={match.quality === "close"} class:todo={match.quality === "approx"}>
-          {match.score}%
+    {#if hasCatalog}
+      <div class="sw-funnel">
+        <span class="sw-dot" style:background={SWITCH_PRESET_COLORS[match.presetId]}></span>
+        <span class="grow small">
+          {#if match.quality === "native"}
+            Direct flash LUT <strong>#{match.presetId}</strong>
+          {:else}
+            Maps to <strong>#{match.presetId} {match.presetName.replace("Gateron Magnetic ", "")}</strong>
+          {/if}
         </span>
-      {/if}
-    </div>
+        {#if match.quality !== "native"}
+          <span class="badge" class:ok={match.quality === "close"} class:todo={match.quality === "approx"}>
+            {match.score}%
+          </span>
+        {/if}
+      </div>
 
-    {#if match.deadzoneHint}
-      <p class="sw-hint">{match.deadzoneHint}</p>
+      {#if match.deadzoneHint}
+        <p class="sw-hint">{match.deadzoneHint}</p>
+      {/if}
     {/if}
 
     <div class="row between gap sw-actions">
@@ -469,9 +568,11 @@
 
     <div class="grid two">
       <Card title="Installed on board"
-        desc={app.driver?.switchesGlobal
-          ? "The keyboard flash stores 6 native LUT curves (#0–#5) globally across all onboard profiles. Third-party and custom switches automatically map to their closest calibration curve."
-          : "The keyboard flash stores 6 native LUT curves (#0–#5). Third-party and custom switches automatically map to their closest calibration curve."}>
+        desc={!hasCatalog
+          ? "Click any installed switch below to select all keys currently assigned to it."
+          : app.driver?.switchesGlobal
+            ? "The keyboard flash stores 6 native LUT curves (#0–#5) globally across all onboard profiles. Third-party and custom switches automatically map to their closest calibration curve."
+            : "The keyboard flash stores 6 native LUT curves (#0–#5). Third-party and custom switches automatically map to their closest calibration curve."}>
         {#snippet help()}
           <HelpTip term="Firmware LUT curves" diagram="lut"
             text="Hall-effect sensors read magnetic strength in Gauss (Gs), not millimetres. A Look-Up Table (LUT) converts each switch's magnetic field into exact travel distance. Picking the closest LUT ensures 1.00 mm really means 1.00 mm."
@@ -484,7 +585,7 @@
               <button type="button" class="sw-legend-chip" class:active aria-pressed={active}
                 onclick={() => selectKeys(item.keys)}
                 title={active ? `Click to deselect ${item.keys.length} keys` : `Click to select all ${item.keys.length} keys using ${item.sw.name}`}>
-                <span class="sw-dot" style:background={item.sw.color}></span>
+                <SwitchIcon stem={item.sw.color} housing={item.sw.housingColor} translucent={item.sw.translucent} boxStem={item.sw.boxStem} size={18} />
                 <span class="sw-legend-name">{item.sw.name}</span>
                 <span class="muted small">#{item.presetId} · {item.keys.length}</span>
               </button>
@@ -493,7 +594,9 @@
         {:else}
           <p class="muted">Reading switch assignments…</p>
         {/if}
-        <p class="note"><strong>Polarity note:</strong> RY5088 boards require <strong>N-pole down</strong> magnets. S-pole down switches will read inverted regardless of preset.</p>
+        {#if hasCatalog}
+          <p class="note"><strong>Polarity note:</strong> RY5088 boards require <strong>N-pole down</strong> magnets. S-pole down switches will read inverted regardless of preset.</p>
+        {/if}
       </Card>
 
       <Card title="Live calibration fit-check"
@@ -503,10 +606,12 @@
         {/snippet}
         {#if fitKeyId}
           <div class="row between wrap small">
-            <span>
-              Inspecting <strong>{app.keyName(fitKeyId)}</strong>
+            <span class="row" style="gap: 6px">
+              <span>Inspecting <strong>{app.keyName(fitKeyId)}</strong></span>
               {#if fitSwitch}
-                · <span class="sw-dot inline" style:background={fitSwitch.color}></span> {fitSwitch.name}
+                <span>·</span>
+                <SwitchIcon stem={fitSwitch.color} housing={fitSwitch.housingColor} translucent={fitSwitch.translucent} boxStem={fitSwitch.boxStem} size={18} />
+                <span>{fitSwitch.name}</span>
               {/if}
             </span>
             <span class="muted">Preset #{fitPresetId} · Peak {fmt(fitPeak)} mm</span>
@@ -515,6 +620,91 @@
           <Meter label="Peak" value={fitPeak} max={maxTravel} />
         {/if}
         <p class="sw-diag {fitDiagnosis.tone}">{fitDiagnosis.text}</p>
+
+        {#if hasCatalog}
+          <div class="sw-pcb-box">
+            <div class="row between wrap gap">
+              <div class="row" style="gap: 6px">
+                <strong class="small">PCB / sensor depth</strong>
+                <HelpTip term="PCB thickness & magnetic flux"
+                  text="Hall-effect sensors sit on the underside of the PCB. A thicker PCB (e.g. 2.0 mm) or deeper switch mount puts the magnet farther from the sensor, weakening measured Gauss by ~15–20%; a thinner flex-cut 1.2 mm PCB boosts flux by ~20–24%."
+                  tip="Switch datasheets quote Gauss at 1.6 mm. Adjust this depth—or use Auto-detect from a live key press—so Viber maps switches like Six Realms accurately between #5 KOM and #2 Jade Pro." />
+              </div>
+              <div class="row" style="gap: 6px">
+                <span class="badge" class:ok={!pcbNonDefault} class:exp={pcbNonDefault}>
+                  {app.pcbThicknessMm.toFixed(2)} mm · {pcbScalePct === 0 ? "0%" : pcbScalePct > 0 ? `+${pcbScalePct}%` : `${pcbScalePct}%`} flux
+                </span>
+                <button type="button" class="btn small ghost" onclick={() => (pcbProbeOpen = !pcbProbeOpen)}>
+                  {pcbProbeOpen ? "Hide probe" : "Detect depth"}
+                </button>
+              </div>
+            </div>
+
+            <div class="sw-pcb-controls">
+              <div class="sw-pcb-presets">
+                {#each PCB_THICKNESS_PRESETS as p (p.mm)}
+                  <button type="button" class="sw-fchip"
+                    class:active={Math.abs(app.pcbThicknessMm - p.mm) < 0.01}
+                    title={p.hint}
+                    onclick={() => app.setPcbThicknessMm(p.mm)}>
+                    {p.mm.toFixed(1)} mm
+                  </button>
+                {/each}
+              </div>
+              <input
+                class="sw-pcb-slider"
+                type="range"
+                min={MIN_PCB_MM}
+                max={MAX_PCB_MM}
+                step="0.05"
+                aria-label="Effective PCB thickness in millimetres"
+                value={app.pcbThicknessMm}
+                oninput={(e) => app.setPcbThicknessMm(Number((e.currentTarget as HTMLInputElement).value))}
+              />
+            </div>
+
+            {#if pcbProbeOpen}
+              <div class="sw-pcb-probe">
+                <div class="row between wrap gap">
+                  <label class="row small" style="gap: 6px; min-width: 0">
+                    <span class="muted">Physical switch on {fitKeyId ? app.keyName(fitKeyId) : "key"}:</span>
+                    <select class="input sw-probe-select" aria-label="Physical switch installed on inspected key" bind:value={pcbRefSwitchId}>
+                      <option value="">Assigned ({fitSwitch?.name ?? "None"})</option>
+                      {#each pcbProbeCandidates as sw (sw.id)}
+                        <option value={sw.id}>{sw.name} ({sw.bottomFluxGs} Gs)</option>
+                      {/each}
+                    </select>
+                  </label>
+                </div>
+
+                {#if pcbEstimate}
+                  <p class="sw-diag {pcbEstimate.status === 'ok' ? 'ok' : pcbEstimate.status === 'need-press' ? 'muted' : 'warn'}">
+                    {pcbEstimate.message}
+                  </p>
+                  <div class="row gap wrap">
+                    {#if pcbEstimate.status === "ok" && pcbEstimate.estimatedPcbMm != null}
+                      <button type="button" class="btn small primary"
+                        disabled={Math.abs(app.pcbThicknessMm - pcbEstimate.estimatedPcbMm) < 0.01}
+                        onclick={() => {
+                          app.setPcbThicknessMm(pcbEstimate.estimatedPcbMm!);
+                          toast(`Set board PCB depth to ${pcbEstimate.estimatedPcbMm!.toFixed(2)} mm`, "ok", 2200);
+                        }}>
+                        Apply {pcbEstimate.estimatedPcbMm.toFixed(2)} mm
+                      </button>
+                    {:else if pcbEstimate.status === "saturated" && fitKeyId && fitPresetId !== 1}
+                      <button type="button" class="btn small" disabled={applyingId !== null} onclick={testHeadroomOnJade}>
+                        Test on #1 Jade (750 Gs)
+                      </button>
+                    {/if}
+                    <button type="button" class="btn small ghost" onclick={() => (fitPeak = 0)}>Re-measure press</button>
+                  </div>
+                {:else}
+                  <p class="muted small" style="margin: 0">Select or press a key to measure its bottom-out peak.</p>
+                {/if}
+              </div>
+            {/if}
+          </div>
+        {/if}
       </Card>
     </div>
 
@@ -525,81 +715,91 @@
           <span class="muted small">
             {selected.length ? `${plural(selected.length, "key")} selected` : "No keys selected"}
           </span>
-          <button type="button" class="btn small" onclick={() => (addingCustom = !addingCustom)}>
-            {addingCustom ? "Close builder" : "+ Custom switch"}
-          </button>
+          {#if hasCatalog}
+            <button type="button" class="btn small" onclick={() => (addingCustom = !addingCustom)}>
+              {addingCustom ? "Close builder" : "+ Custom switch"}
+            </button>
+          {/if}
         </div>
       {/snippet}
 
       <!-- Category pills -->
-      <div class="row between wrap gap">
-        <div class="segmented wrap" role="tablist" aria-label="Switch category">
-          <button class:active={originFilter === "all"} role="tab" aria-selected={originFilter === "all"}
-            onclick={() => (originFilter = "all")}>All ({app.allSwitches.length})</button>
-          <button class:active={originFilter === "native"} role="tab" aria-selected={originFilter === "native"}
-            onclick={() => (originFilter = "native")}>Native ({NATIVE_SWITCH_PRESETS.length})</button>
-          <button class:active={originFilter === "third-party"} role="tab" aria-selected={originFilter === "third-party"}
-            onclick={() => (originFilter = "third-party")}>3rd Party ({thirdPartyCount})</button>
-          <button class:active={originFilter === "custom"} role="tab" aria-selected={originFilter === "custom"}
-            onclick={() => (originFilter = "custom")}>Custom ({app.customSwitches.length})</button>
-        </div>
+      {#if hasCatalog}
+        <div class="row between wrap gap">
+          <div class="segmented wrap" role="tablist" aria-label="Switch category">
+            <button class:active={originFilter === "all"} role="tab" aria-selected={originFilter === "all"}
+              onclick={() => (originFilter = "all")}>All ({app.allSwitches.length})</button>
+            <button class:active={originFilter === "native"} role="tab" aria-selected={originFilter === "native"}
+              onclick={() => (originFilter = "native")}>Native ({NATIVE_SWITCH_PRESETS.length})</button>
+            <button class:active={originFilter === "third-party"} role="tab" aria-selected={originFilter === "third-party"}
+              onclick={() => (originFilter = "third-party")}>3rd Party ({thirdPartyCount})</button>
+            <button class:active={originFilter === "custom"} role="tab" aria-selected={originFilter === "custom"}
+              onclick={() => (originFilter = "custom")}>Custom ({app.customSwitches.length})</button>
+          </div>
 
-        <div class="row gap wrap">
-          {#if groupBy !== "none" && groupedSwitches.length > 1}
-            <button type="button" class="btn small ghost"
-              onclick={() => setAllGroupsCollapsed(!allGroupsCollapsed)}>
-              {allGroupsCollapsed ? "Expand all sections" : "Collapse all sections"}
-            </button>
-          {/if}
-          {#if hasActiveFilters}
-            <button type="button" class="btn small ghost" onclick={resetFilters}>Reset all</button>
-          {/if}
+          <div class="row gap wrap">
+            {#if groupBy !== "none" && groupedSwitches.length > 1}
+              <button type="button" class="btn small ghost"
+                onclick={() => setAllGroupsCollapsed(!allGroupsCollapsed)}>
+                {allGroupsCollapsed ? "Expand all sections" : "Collapse all sections"}
+              </button>
+            {/if}
+            {#if hasActiveFilters}
+              <button type="button" class="btn small ghost" onclick={resetFilters}>Reset all</button>
+            {/if}
+          </div>
         </div>
-      </div>
+      {/if}
 
       <!-- Primary toolbar: Search + Separate by + Sort + Multi-facet Filter toggle -->
       <div class="sw-toolbar">
         <div class="sw-search-wrap">
-          <input class="input sw-search" type="search" placeholder="Search switch, brand, sound, #LUT…"
+          <input class="input sw-search" type="search" placeholder="Search switch, brand, sound, stock, #LUT…"
             aria-label="Search switches" bind:value={search} />
           {#if search}
             <button type="button" class="sw-search-clear" aria-label="Clear search" onclick={() => (search = "")}>×</button>
           {/if}
         </div>
 
-        <label class="sw-select-group">
-          <span class="sw-select-label">Separate by</span>
-          <select class="input" aria-label="Separate switches by characteristic" bind:value={groupBy}>
-            {#each Object.entries(GROUP_BY_LABELS) as [k, lbl]}
-              <option value={k}>{lbl}</option>
-            {/each}
-          </select>
-        </label>
+        {#if hasCatalog}
+          <label class="sw-select-group">
+            <span class="sw-select-label">Separate by</span>
+            <select class="input" aria-label="Separate switches by characteristic" bind:value={groupBy}>
+              {#each Object.entries(GROUP_BY_LABELS) as [k, lbl]}
+                <option value={k}>{lbl}</option>
+              {/each}
+            </select>
+          </label>
+        {/if}
 
         <label class="sw-select-group">
           <span class="sw-select-label">Sort</span>
           <select class="input" aria-label="Sort switches" bind:value={sortBy}>
-            <option value="recommended">Native first</option>
+            <option value="recommended">Recommended (Native &amp; Stock)</option>
             <option value="name">Name (A–Z)</option>
-            <option value="flux-desc">Flux (High → Low)</option>
-            <option value="flux-asc">Flux (Low → High)</option>
-            <option value="travel-asc">Travel (Short → Long)</option>
-            <option value="force-asc">Force (Light → Heavy)</option>
+            {#if hasCatalog}
+              <option value="flux-desc">Flux (High → Low)</option>
+              <option value="flux-asc">Flux (Low → High)</option>
+              <option value="travel-asc">Travel (Short → Long)</option>
+              <option value="force-asc">Force (Light → Heavy)</option>
+            {/if}
           </select>
         </label>
 
-        <button type="button" class="btn sw-filter-toggle" class:active={filtersOpen || activeFacetCount > 0}
-          aria-expanded={filtersOpen} onclick={() => (filtersOpen = !filtersOpen)}>
-          <span>Filters</span>
-          {#if activeFacetCount > 0}
-            <span class="sw-filter-count">{activeFacetCount}</span>
-          {/if}
-          <span class="sw-chev" class:open={filtersOpen} aria-hidden="true">▾</span>
-        </button>
+        {#if hasCatalog}
+          <button type="button" class="btn sw-filter-toggle" class:active={filtersOpen || activeFacetCount > 0}
+            aria-expanded={filtersOpen} onclick={() => (filtersOpen = !filtersOpen)}>
+            <span>Filters</span>
+            {#if activeFacetCount > 0}
+              <span class="sw-filter-count">{activeFacetCount}</span>
+            {/if}
+            <span class="sw-chev" class:open={filtersOpen} aria-hidden="true">▾</span>
+          </button>
+        {/if}
       </div>
 
       <!-- Collapsible Multi-Characteristic Filter Drawer -->
-      {#if filtersOpen}
+      {#if hasCatalog && filtersOpen}
         <div class="sw-filter-panel" role="region" aria-label="Switch characteristic filters">
           <div class="sw-filter-row">
             <span class="sw-filter-label">Sound</span>
@@ -677,8 +877,8 @@
           </div>
 
           <div class="sw-filter-row">
-            <span class="sw-filter-label">Brand</span>
-            <div class="sw-chip-group">
+            <span class="sw-filter-label">Brand ({brands.length})</span>
+            <div class="sw-chip-group sw-brand-scroll">
               {#each brands as b (b)}
                 {@const count = facetCounts.brand.get(b) ?? 0}
                 <button type="button" class="sw-fchip" class:active={selectedBrands.has(b)} class:zero={count === 0 && !selectedBrands.has(b)}
@@ -722,8 +922,11 @@
       <div class="sw-status-bar">
         <span class="muted small">
           Showing <strong>{filteredSwitches.length}</strong> of {app.allSwitches.length} switches
-          {#if groupBy !== "none" && groupedSwitches.length > 0}
+          {#if hasCatalog && groupBy !== "none" && groupedSwitches.length > 0}
             · {plural(groupedSwitches.length, "section")} by {GROUP_BY_LABELS[groupBy].toLowerCase()}
+          {/if}
+          {#if hasCatalog && pcbNonDefault}
+            · LUTs matched for <strong>{app.pcbThicknessMm.toFixed(2)} mm PCB</strong>
           {/if}
         </span>
         {#if activeFilterTags.length > 0}
@@ -740,12 +943,15 @@
       </div>
 
       <!-- Custom Switch Builder Form -->
-      {#if addingCustom}
+      {#if hasCatalog && addingCustom}
         <div class="sw-custom-form">
-          <div class="row between wrap">
-            <div>
-              <strong>Add custom switch specifications</strong>
-              <p class="note">Enter your switch's datasheet values and Viber will recommend the best-matching firmware preset.</p>
+          <div class="row between wrap gap">
+            <div class="row gap">
+              <SwitchIcon stem={customColor} housing={customHousingColor} translucent={customTranslucent} boxStem={customBoxStem} size={46} />
+              <div>
+                <strong>Add custom switch specifications</strong>
+                <p class="note">Enter your switch's datasheet values and Viber will recommend the best-matching firmware preset.</p>
+              </div>
             </div>
             <button type="button" class="btn small ghost" onclick={() => (addingCustom = false)}>Cancel</button>
           </div>
@@ -790,18 +996,42 @@
             </label>
           </div>
 
-          <div class="row between wrap gap">
-            <div class="row gap">
-              <span class="muted small">Accent colour</span>
+          <div class="sw-custom-visuals">
+            <div class="row gap wrap">
+              <span class="muted small sw-color-lbl">Stem</span>
               <div class="swatches">
-                {#each CUSTOM_SWATCHES as sw}
+                {#each STEM_SWATCHES as sw}
                   <button type="button" class="swatch" class:active-swatch={customColor === sw}
-                    style:background={sw} aria-label="Pick colour {sw}" onclick={() => (customColor = sw)}></button>
+                    style:background={sw} aria-label="Pick stem colour {sw}" onclick={() => (customColor = sw)}></button>
                 {/each}
+                <input class="sw-color-input" type="color" aria-label="Custom stem colour" bind:value={customColor} />
               </div>
             </div>
-            <input class="input grow" type="text" placeholder="Optional notes (housing, lube, spring)…" bind:value={customNotes} />
+
+            <div class="row gap wrap">
+              <span class="muted small sw-color-lbl">Housing</span>
+              <div class="swatches">
+                {#each HOUSING_SWATCHES as sw}
+                  <button type="button" class="swatch" class:active-swatch={customHousingColor === sw}
+                    style:background={sw} aria-label="Pick housing colour {sw}" onclick={() => (customHousingColor = sw)}></button>
+                {/each}
+                <input class="sw-color-input" type="color" aria-label="Custom housing colour" bind:value={customHousingColor} />
+              </div>
+            </div>
+
+            <div class="row gap wrap">
+              <label class="row small" style="gap: 6px; cursor: pointer">
+                <input type="checkbox" bind:checked={customTranslucent} />
+                <span>Translucent housing</span>
+              </label>
+              <label class="row small" style="gap: 6px; cursor: pointer">
+                <input type="checkbox" bind:checked={customBoxStem} />
+                <span>Dustproof box stem</span>
+              </label>
+            </div>
           </div>
+
+          <input class="input" type="text" placeholder="Optional notes (housing, lube, spring)…" bind:value={customNotes} />
 
           <!-- Live preset match preview -->
           <div class="sw-match-preview">
@@ -809,7 +1039,7 @@
               <div class="row gap">
                 <span class="sw-dot" style:background={SWITCH_PRESET_COLORS[customMatch.presetId]}></span>
                 <span>
-                  Recommended firmware preset:
+                  Recommended firmware preset{pcbNonDefault ? ` (@ ${app.pcbThicknessMm.toFixed(2)} mm PCB)` : ""}:
                   <strong>#{customMatch.presetId} · {customMatch.presetName}</strong>
                 </span>
               </div>
@@ -838,25 +1068,29 @@
       {#if filteredSwitches.length === 0}
         <div class="sw-empty">
           <strong>No switches match your current filters</strong>
-          <p class="muted small">Try clearing one or more filter chips, broadening your search, or adding a custom switch profile.</p>
+          <p class="muted small">Try clearing one or more filter chips, broadening your search{hasCatalog ? ", or adding a custom switch profile" : ""}.</p>
           <div class="row gap wrap" style="justify-content: center">
             {#if hasActiveFilters}
               <button type="button" class="btn primary small" onclick={resetFilters}>Clear all filters</button>
             {/if}
-            <button type="button" class="btn small" onclick={() => (addingCustom = true)}>+ Add custom switch</button>
+            {#if hasCatalog}
+              <button type="button" class="btn small" onclick={() => (addingCustom = true)}>+ Add custom switch</button>
+            {/if}
           </div>
         </div>
-      {:else if groupBy === "none"}
+      {:else if !hasCatalog || groupBy === "none"}
         <div class="sw-grid">
           {#each filteredSwitches as sw (sw.id)}
             {@render switchCard(sw)}
           {/each}
 
-          <button type="button" class="sw-add-card" onclick={() => (addingCustom = true)}>
-            <span class="sw-add-plus" aria-hidden="true">+</span>
-            <strong>Can't find your switch?</strong>
-            <span class="muted small">Add your specs here to auto-match the best firmware calibration preset</span>
-          </button>
+          {#if hasCatalog}
+            <button type="button" class="sw-add-card" onclick={() => (addingCustom = true)}>
+              <span class="sw-add-plus" aria-hidden="true">+</span>
+              <strong>Can't find your switch?</strong>
+              <span class="muted small">Add your specs here to auto-match the best firmware calibration preset</span>
+            </button>
+          {/if}
         </div>
       {:else}
         <div class="sw-sections">
@@ -947,10 +1181,6 @@
     width: 8px;
     height: 8px;
   }
-  .sw-dot.inline {
-    vertical-align: middle;
-    margin-right: 3px;
-  }
   .sw-diag {
     margin: 0;
     font-size: 13px;
@@ -967,6 +1197,45 @@
   .sw-diag.warn {
     border-color: color-mix(in oklab, var(--warn) 50%, transparent);
     color: var(--warn);
+  }
+
+  /* ---- PCB / sensor depth calibration ---- */
+  .sw-pcb-box {
+    display: grid;
+    gap: 8px;
+    margin-top: 2px;
+    padding-top: 10px;
+    border-top: 1px solid var(--line);
+  }
+  .sw-pcb-controls {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  .sw-pcb-presets {
+    display: inline-flex;
+    gap: 5px;
+    flex: none;
+  }
+  .sw-pcb-slider {
+    flex: 1 1 130px;
+    min-width: 110px;
+    accent-color: var(--accent);
+    cursor: pointer;
+  }
+  .sw-pcb-probe {
+    display: grid;
+    gap: 8px;
+    padding: 10px;
+    border-radius: 9px;
+    border: 1px solid var(--line);
+    background: var(--bg);
+  }
+  .sw-probe-select {
+    max-width: 260px;
+    padding: 4px 8px;
+    font-size: 12.5px;
   }
 
   /* ---- Toolbar, grouping selector & filter drawer ---- */
@@ -1090,6 +1359,11 @@
     display: flex;
     flex-wrap: wrap;
     gap: 6px;
+  }
+  .sw-brand-scroll {
+    max-height: 118px;
+    overflow-y: auto;
+    padding-right: 4px;
   }
   .sw-fchip {
     display: inline-flex;
@@ -1256,6 +1530,25 @@
     border: 1px dashed var(--accent);
     background: color-mix(in oklab, var(--accent) 6%, var(--bg));
   }
+  .sw-custom-visuals {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px 20px;
+  }
+  .sw-color-lbl {
+    min-width: 50px;
+    font-weight: 600;
+  }
+  .sw-color-input {
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: transparent;
+    cursor: pointer;
+  }
   .sw-match-preview {
     display: grid;
     gap: 6px;
@@ -1283,6 +1576,9 @@
     background: var(--panel-2);
     transition: border-color .15s, box-shadow .15s;
   }
+  .sw-card.stock-card {
+    border-color: color-mix(in oklab, var(--ok) 45%, var(--line));
+  }
   .sw-card:hover {
     border-color: color-mix(in oklab, var(--accent) 60%, var(--line));
   }
@@ -1295,26 +1591,6 @@
     align-items: flex-start;
     justify-content: space-between;
     gap: 8px;
-  }
-  .sw-stem {
-    width: 28px;
-    height: 28px;
-    border-radius: 8px;
-    flex: none;
-    background: color-mix(in oklab, var(--sw-col) 24%, var(--bg));
-    border: 2px solid var(--sw-col);
-    position: relative;
-  }
-  .sw-stem::after {
-    content: "+";
-    position: absolute;
-    inset: 0;
-    display: grid;
-    place-items: center;
-    font-size: 16px;
-    font-weight: 800;
-    color: var(--sw-col);
-    line-height: 1;
   }
   .sw-name {
     font-weight: 650;

@@ -5,7 +5,13 @@ import { DEFAULT_APPEARANCE, normalizeHex, type AppearancePrefs } from "./appear
 import { type Driver, FeatureNotImplemented } from "./drivers/base";
 import type { Connection, DriverEntry, PairedDevice } from "./drivers/registry";
 import { formatEpomakerKeycode } from "./epomaker-macro";
-import { BUILTIN_SWITCH_CATALOG, matchFirmwarePreset, type CatalogSwitch } from "./switch-catalog";
+import {
+  BUILTIN_SWITCH_CATALOG,
+  STANDARD_PCB_MM,
+  clampPcbThickness,
+  matchFirmwarePreset,
+  type CatalogSwitch,
+} from "./switch-catalog";
 import { toast } from "./toasts.svelte";
 import type { AdvancedKey, Keycode, KeyboardDefinition, KeyMap, KeySettings, ProfileInfo, Rgb } from "./types";
 import { plural } from "./util";
@@ -81,6 +87,8 @@ class AppState {
   deviceInfo = $state<Record<string, string>>({});
   customSwitches = $state<CatalogSwitch[]>(AppState.readCustomSwitches());
   keySwitchLabels = $state<Record<string, string>>({});
+  /** Effective PCB / sensor depth in mm for the connected keyboard (adjusts magnetic flux matching). */
+  pcbThicknessMm = $state(STANDARD_PCB_MM);
   past = $state.raw<HistoryEntry[]>([]);
   future = $state.raw<HistoryEntry[]>([]);
   /** Bumped whenever keyboard state may have changed (undo, profile switch...); pages reload on it. */
@@ -127,7 +135,8 @@ class AppState {
     if (d && !d.switchCatalog) {
       return d.switchTypes.map((s) => ({
         id: `${d.keycodeSet ?? "kb"}-switch-${s.id}`, name: s.name, brand: "", origin: "native" as const,
-        nativePresetId: s.id, color: s.color ?? "#9aa1b2", travelMm: parseFloat(s.travel ?? "") || 0,
+        nativePresetId: s.id, color: s.color ?? "#9aa1b2", housingColor: "#dce3ee", translucent: true, boxStem: true,
+        travelMm: parseFloat(s.travel ?? "") || 0,
         initFluxGs: 0, bottomFluxGs: 0, sound: "thocky" as const, polarity: "N-down" as const,
       }));
     }
@@ -252,6 +261,7 @@ class AppState {
       await this.loadSettings();
       await Promise.all([this.loadProfiles(), this.loadKeycodes(), this.loadAdvanced()]);
       this.loadSwitchLabels();
+      this.loadPcbThickness();
       this.refreshInfo();
       store.set("device", `${entry.id}:${c.def.id}`);
       store.set("manualDisconnect", null);
@@ -390,6 +400,7 @@ class AppState {
     this.advanced = [];
     this.deviceInfo = {};
     this.keySwitchLabels = {};
+    this.pcbThicknessMm = STANDARD_PCB_MM;
     this.past = [];
     this.future = [];
     this.selection.clear();
@@ -397,6 +408,20 @@ class AppState {
     if (forget) store.set("device", null);
     if (forget && !quiet) store.set("manualDisconnect", "1");
     if (!quiet) toast("Disconnected");
+  }
+
+  private loadPcbThickness() {
+    if (!this.def) { this.pcbThicknessMm = STANDARD_PCB_MM; return; }
+    const raw = store.get(`pcbDepth.${this.def.id}`);
+    const parsed = raw != null ? parseFloat(raw) : NaN;
+    this.pcbThicknessMm = Number.isFinite(parsed) ? clampPcbThickness(parsed) : STANDARD_PCB_MM;
+  }
+
+  setPcbThicknessMm(mm: number) {
+    const next = clampPcbThickness(mm);
+    this.pcbThicknessMm = next;
+    if (!this.def) return;
+    store.set(`pcbDepth.${this.def.id}`, Math.abs(next - STANDARD_PCB_MM) < 1e-6 ? null : next.toFixed(2));
   }
 
   private switchLabelsKey(profile = this.profiles?.active ?? 0): string | null {
@@ -487,14 +512,18 @@ class AppState {
     const labelId = this.driver?.switchCatalog ? this.keySwitchLabels[keyId] : undefined;
     if (labelId) {
       const found = this.allSwitches.find((s) => s.id === labelId);
-      if (found && matchFirmwarePreset(found, found.nativePresetId).presetId === presetId) return found;
+      if (found) {
+        const effPid = matchFirmwarePreset(found, found.nativePresetId, this.pcbThicknessMm).presetId;
+        const nomPid = matchFirmwarePreset(found, found.nativePresetId, STANDARD_PCB_MM).presetId;
+        if (effPid === presetId || nomPid === presetId) return found;
+      }
     }
     return this.allSwitches.find((s) => s.nativePresetId === presetId) ?? null;
   }
 
   async assignCatalogSwitch(keyIds: string[], sw: CatalogSwitch) {
     if (!keyIds.length) return false;
-    const match = matchFirmwarePreset(sw, sw.nativePresetId);
+    const match = matchFirmwarePreset(sw, sw.nativePresetId, this.pcbThicknessMm);
     const prevLabels = { ...this.keySwitchLabels };
     const nextLabels = { ...this.keySwitchLabels };
     for (const id of keyIds) {
