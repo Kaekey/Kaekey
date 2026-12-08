@@ -113,6 +113,7 @@ export class LocalServerDriver extends Driver {
   override advancedKeyCode: ((code: number) => boolean) | null = null;
   override switchTypes: readonly SwitchOption[] = [];
   override switchCatalog = false;
+  override switchesGlobal = false;
   override releasePoint = true;
 
   private readonly base: string;
@@ -130,6 +131,7 @@ export class LocalServerDriver extends Driver {
       this.advancedKeyCode = (code) => code > 0 && code <= 0xff; // same limit as the WebHID driver
       this.switchTypes = EPOMAKER_SWITCH_TYPES;
       this.switchCatalog = true;
+      this.switchesGlobal = true;
     }
     if (definition.driver === "aula") this.releasePoint = false; // AULA firmware has no independent release point
   }

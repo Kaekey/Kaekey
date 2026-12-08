@@ -59,6 +59,8 @@ export class EpomakerDriver extends Driver {
   readonly advancedKeyCode = (code: number) => code > 0 && code <= 0xff;
   readonly switchTypes = EPOMAKER_SWITCH_TYPES;
   override readonly switchCatalog = true;
+  /** RY5088 stores SUBOP 252 switch calibration in a single global flash sector shared across profiles. */
+  override readonly switchesGlobal = true;
 
   private readonly ctx: EpomakerContext;
   private readonly lighting: EpomakerLightingController;

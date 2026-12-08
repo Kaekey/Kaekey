@@ -122,34 +122,36 @@ export async function setSwitchType(ctx: EpomakerContext, keyIds: string[], swit
   const val = clamp(Math.round(switchId), 0, EPOMAKER_SWITCH_TYPES.length - 1);
   const targets = new Set(keyIds.map((id) => ctx.slotOf(id)));
   await ctx.serialize(async () => {
-    // RY5088 firmware keeps active switch types in one RAM buffer (loaded from flash on boot /
-    // deep-sleep wake and read by 0xE5 sub_op=252), while 0x65 sub_op=252 writes into a separate
-    // staging buffer that starts all-zeros after boot/deep sleep and is never pre-loaded from flash.
-    // On commit (save=1), firmware flashes the ENTIRE staging buffer and reloads the active table —
-    // so writing only a subset of keys wipes every other key back to preset #0 (Outemu).
-    // Read the active table first and re-stage every non-zero (and target) slot before committing.
-    // Zero slots can only be skipped when staging is known to hold this profile's table: it may
-    // otherwise hold another profile's last commit (profiles also change from the board's own
-    // hotkeys, so ask the board) or bytes from a batch that didn't finish.
-    const active = ctx.core.decodeProfile(await ctx.queryRaw(ctx.core.getProfile()));
+    // RY5088 firmware keeps active switch types in one board-global RAM buffer (loaded from a single
+    // flash sector on boot/deep-sleep wake and read by 0xE5 sub_op=252, shared across all profiles),
+    // while 0x65 sub_op=252 writes into a separate staging buffer that starts all-zeros after boot /
+    // deep sleep and is never pre-loaded from flash. On commit (save=1), firmware flashes the ENTIRE
+    // staging buffer and reloads the active table — so writing only a subset of keys wipes every other
+    // key back to preset #0 (Outemu). Read the active table first and re-stage every non-zero (and
+    // target) slot before committing; also re-stage zero slots until this session has completed a full
+    // commit, in case staging holds uncommitted bytes from an aborted batch.
     const updates: [number, number][] = [];
     if (targets.size === ctx.slot.size) {
       for (const s of ctx.slot.values()) updates.push([s, val]);
     } else {
       const existing = await ctx.readMagneticBulkRaw(SUBOP.switchType);
-      const resyncZeros = ctx.switchStagingProfile !== active;
+      const resyncZeros = !ctx.switchStagingSynced;
       for (const s of ctx.slot.values()) {
         const next = targets.has(s) ? val : clamp(existing[s] ?? 0, 0, EPOMAKER_SWITCH_TYPES.length - 1);
         if (resyncZeros || targets.has(s) || next !== 0) updates.push([s, next]);
       }
     }
 
-    ctx.switchStagingProfile = null;
+    // Stage zero slots before non-zero slots so the final commit packet (save=1) lands on a
+    // non-zero slot whenever one exists.
+    updates.sort((a, b) => (a[1] === 0 ? 0 : 1) - (b[1] === 0 ? 0 : 1));
+
+    ctx.switchStagingSynced = false;
     for (let i = 0; i < updates.length; i++) {
       const [slot, nextVal] = updates[i];
       await ctx.sendRaw(ctx.core.setMagneticU8(SUBOP.switchType, slot, nextVal, i === updates.length - 1));
     }
-    ctx.switchStagingProfile = active;
+    ctx.switchStagingSynced = true;
     // SUBOP 252 uses a two-stage firmware timer before erasing/flashing the switch-type sector
     // and reloading the active table, so allow extra settle time when flashCommitMs is enabled.
     await sleep(ctx.flashCommitMs > 0 ? Math.max(ctx.flashCommitMs, 350) : 0);

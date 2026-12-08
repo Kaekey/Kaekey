@@ -182,7 +182,9 @@
               {#if cloneStatus}
                 <p class="note">{cloneStatus}</p>
               {/if}
-              <p class="note">Copies actuation, deadzones, rapid trigger, switches, keymaps, advanced keys and lighting into the target profile without touching global macros or polling rate.</p>
+              <p class="note">{app.driver?.switchesGlobal
+                ? "Copies actuation, deadzones, rapid trigger, keymaps, advanced keys and lighting into the target profile without touching global switch calibration, macros or polling rate."
+                : "Copies actuation, deadzones, rapid trigger, switches, keymaps, advanced keys and lighting into the target profile without touching global macros or polling rate."}</p>
             </div>
           {/if}
           <p class="note">{canRename

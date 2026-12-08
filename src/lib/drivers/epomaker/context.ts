@@ -41,12 +41,11 @@ export class EpomakerContext {
   private readonly comboKey: string;
   private combos: Record<number, number[]> | null = null;
   /**
-   * Profile whose switch-type table the firmware's write-staging buffer is known to hold (it
-   * keeps the last committed table; deep sleep zeroes it, which is harmless). null = unknown:
-   * new session, or a batch that didn't finish. Partial writes re-stage every slot unless this
-   * matches the active profile.
+   * True when the firmware's global SUBOP 252 write-staging RAM buffer is known to match the last
+   * committed table (deep sleep zeroes it, which is harmless). False on a new session or after an
+   * aborted batch, so partial writes re-stage zero slots too and never leak uncommitted bytes.
    */
-  switchStagingProfile: number | null = null;
+  switchStagingSynced = false;
 
   constructor(
     definition: KeyboardDefinition,

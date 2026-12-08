@@ -239,12 +239,11 @@ export async function setDeviceSettings(ctx: EpomakerContext, change: DeviceSett
     if (change.switchType != null) {
       const val = clamp(Math.round(change.switchType), 0, 5);
       const slots = [...ctx.slot.values()];
-      const active = ctx.core.decodeProfile(await ctx.queryRaw(ctx.core.getProfile()));
-      ctx.switchStagingProfile = null;
+      ctx.switchStagingSynced = false;
       for (let i = 0; i < slots.length; i++) {
         await ctx.sendRaw(ctx.core.setMagneticU8(SUBOP.switchType, slots[i], val, i === slots.length - 1));
       }
-      ctx.switchStagingProfile = active;
+      ctx.switchStagingSynced = true;
       await sleep(ctx.flashCommitMs > 0 ? Math.max(ctx.flashCommitMs, 350) : 0);
     }
     if (pollingCode != null) {

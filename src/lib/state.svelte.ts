@@ -399,15 +399,18 @@ class AppState {
   }
 
   private switchLabelsKey(profile = this.profiles?.active ?? 0): string | null {
-    return this.def ? `switchLabels.${this.def.id}.p${profile}` : null;
+    if (!this.def) return null;
+    return this.driver?.switchesGlobal ? `switchLabels.${this.def.id}` : `switchLabels.${this.def.id}.p${profile}`;
   }
 
   private readSwitchLabelsFor(profile: number): Record<string, string> {
     if (!this.def) return {};
     try {
-      const perProfile = store.get(`switchLabels.${this.def.id}.p${profile}`);
-      // Backwards-compatible fallback to legacy board-wide labels if no per-profile entry exists yet.
-      const raw = perProfile ?? store.get(`switchLabels.${this.def.id}`);
+      const globalKey = `switchLabels.${this.def.id}`;
+      const profileKey = `switchLabels.${this.def.id}.p${profile}`;
+      const raw = this.driver?.switchesGlobal
+        ? (store.get(globalKey) ?? store.get(profileKey) ?? store.get(`switchLabels.${this.def.id}.p0`))
+        : (store.get(profileKey) ?? store.get(globalKey));
       const parsed = raw ? JSON.parse(raw) : {};
       return parsed && typeof parsed === "object" ? parsed : {};
     } catch {
@@ -421,7 +424,7 @@ class AppState {
   }
 
   private saveSwitchLabels(next: Record<string, string>, profile = this.profiles?.active ?? 0) {
-    if (profile === (this.profiles?.active ?? 0)) this.keySwitchLabels = next;
+    if (this.driver?.switchesGlobal || profile === (this.profiles?.active ?? 0)) this.keySwitchLabels = next;
     const key = this.switchLabelsKey(profile);
     if (!key) return;
     store.set(key, JSON.stringify(next));
@@ -429,7 +432,7 @@ class AppState {
 
   /** Copy remembered 3rd-party/custom switch names when cloning one onboard profile onto another. */
   cloneLocalSwitchLabels(srcProfile: number, dstProfile: number) {
-    if (!this.def || srcProfile === dstProfile) return;
+    if (!this.def || this.driver?.switchesGlobal || srcProfile === dstProfile) return;
     const srcLabels = this.readSwitchLabelsFor(srcProfile);
     this.saveSwitchLabels({ ...srcLabels }, dstProfile);
   }

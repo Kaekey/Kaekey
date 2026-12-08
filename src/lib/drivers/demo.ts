@@ -36,6 +36,7 @@ export class DemoDriver extends Driver {
   readonly keycodeSet: string;
   readonly switchTypes: readonly SwitchOption[];
   override readonly switchCatalog: boolean;
+  override readonly switchesGlobal: boolean;
 
   private lighting: LightingSettings = {
     on: true, effect: 1, brightness: 3, speed: 2, direction: false, option: 0, sleepMinutes: 5, staticColor: 0, effectColor: 0,
@@ -67,6 +68,7 @@ export class DemoDriver extends Driver {
     this.keycodeSet = definition.driver || "aula";
     this.switchTypes = isEpomaker ? EPOMAKER_SWITCH_TYPES : [];
     this.switchCatalog = isEpomaker;
+    this.switchesGlobal = isEpomaker;
     this.device = isEpomaker
       ? {
           pollingRate: 1000,

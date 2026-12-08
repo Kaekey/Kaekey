@@ -1487,22 +1487,38 @@ eq("Short 3.2mm S-down custom switch emits deadzoneHint & polarityWarning", [Boo
     ksAfterRecover.esc.switchType,
   ], [true, 0, 3, 2]);
 
-  // Profile changed from the board's hotkey (no error, no deep sleep): staging still holds the
-  // previous profile's committed table, so zero slots must be re-staged before the commit.
-  trSw.profile = 1;
-  trSw.switchTypeStaging[wSlot] = 2;
-  await drv2.setSwitchType(["esc"], 1);
-  const ksAfterStale = await drv2.getKeySettings();
-  eq("partial setSwitchType re-stages zero slots after the active profile changed", [
-    ksAfterStale.w.switchType, ksAfterStale.esc.switchType, ksAfterStale.space.switchType,
-  ], [0, 1, 3]);
-
-  // Same profile, staging in sync: only non-zero and target slots are re-sent.
+  // Switch calibration is stored in one global RY5088 flash sector shared across all profiles:
+  // switching profiles does NOT require re-staging zero slots when staging is already in sync.
   const before = trSw.sent.length;
+  await drv2.setActiveProfile(1);
   await drv2.setSwitchType(["esc"], 1);
   const staged = trSw.sent.slice(before).filter((p) => p[0] === 0x65 && p[1] === SUBOP.switchType).length;
   const nonZero = Object.values(await drv2.getKeySettings()).filter((k) => k.switchType !== 0).length;
-  eq("partial setSwitchType on a synced profile skips zero slots", staged, nonZero);
+  eq("partial setSwitchType skips zero slots once staging is synced (even across profile switch)", staged, nonZero);
+
+  // Fresh session after an uncommitted staging write (e.g. from another host/aborted batch):
+  // first partial write re-stages zero slots so stale staging bytes cannot leak.
+  const drvFresh = makeDrv();
+  await drvFresh.open();
+  trSw.switchTypeStaging[wSlot] = 2; // W is 0 in active flash, dirty in staging RAM
+  const beforeFresh = trSw.sent.length;
+  await drvFresh.setSwitchType(["esc"], 1);
+  const freshWrites = trSw.sent.slice(beforeFresh).filter((p) => p[0] === 0x65 && p[1] === SUBOP.switchType);
+  const ksAfterFresh = await drvFresh.getKeySettings();
+  eq("first partial setSwitchType in a new session resyncs zero slots and commits on a non-zero slot", [
+    ksAfterFresh.w.switchType,
+    ksAfterFresh.esc.switchType,
+    ksAfterFresh.space.switchType,
+    freshWrites.at(-1)?.[4],
+    (freshWrites.at(-1)?.[8] ?? 0) > 0,
+  ], [0, 1, 3, 1, true]);
+  await drvFresh.close();
+
+  // cloneProfile skips redundant SUBOP 252 writes when driver.switchesGlobal is true
+  const beforeClone = trSw.sent.length;
+  await cloneProfile(drv2, 1, 0);
+  const cloneSwitchWrites = trSw.sent.slice(beforeClone).filter((p) => p[0] === 0x65 && p[1] === SUBOP.switchType).length;
+  eq("cloneProfile skips rewriting global switch types on Epomaker", cloneSwitchWrites, 0);
   trSw.profile = 0;
 
   // Transient busy 0xE5 echo on sub_op=252 retries and succeeds

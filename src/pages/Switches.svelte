@@ -308,9 +308,14 @@
     }
   }
 
+  function isLegendSelected(ids: string[]) {
+    return ids.length > 0 && app.selection.size === ids.length && ids.every((id) => app.selection.has(id));
+  }
+
   function selectKeys(ids: string[]) {
+    const exact = isLegendSelected(ids);
     app.selection.clear();
-    for (const id of ids) app.selection.add(id);
+    if (!exact) for (const id of ids) app.selection.add(id);
   }
 
   let applyingId = $state<string | null>(null);
@@ -464,7 +469,9 @@
 
     <div class="grid two">
       <Card title="Installed on board"
-        desc="The keyboard flash stores 6 native LUT curves (#0–#5). Third-party and custom switches automatically map to their closest calibration curve.">
+        desc={app.driver?.switchesGlobal
+          ? "The keyboard flash stores 6 native LUT curves (#0–#5) globally across all onboard profiles. Third-party and custom switches automatically map to their closest calibration curve."
+          : "The keyboard flash stores 6 native LUT curves (#0–#5). Third-party and custom switches automatically map to their closest calibration curve."}>
         {#snippet help()}
           <HelpTip term="Firmware LUT curves" diagram="lut"
             text="Hall-effect sensors read magnetic strength in Gauss (Gs), not millimetres. A Look-Up Table (LUT) converts each switch's magnetic field into exact travel distance. Picking the closest LUT ensures 1.00 mm really means 1.00 mm."
@@ -473,8 +480,10 @@
         {#if boardSummary.length}
           <div class="sw-legend">
             {#each boardSummary as item (item.sw.id)}
-              <button type="button" class="sw-legend-chip" onclick={() => selectKeys(item.keys)}
-                title="Click to select all {item.keys.length} keys using {item.sw.name}">
+              {@const active = isLegendSelected(item.keys)}
+              <button type="button" class="sw-legend-chip" class:active aria-pressed={active}
+                onclick={() => selectKeys(item.keys)}
+                title={active ? `Click to deselect ${item.keys.length} keys` : `Click to select all ${item.keys.length} keys using ${item.sw.name}`}>
                 <span class="sw-dot" style:background={item.sw.color}></span>
                 <span class="sw-legend-name">{item.sw.name}</span>
                 <span class="muted small">#{item.presetId} · {item.keys.length}</span>
@@ -919,6 +928,10 @@
   }
   .sw-legend-chip:hover {
     border-color: var(--accent);
+  }
+  .sw-legend-chip.active {
+    border-color: var(--accent);
+    background: color-mix(in oklab, var(--accent) 16%, var(--panel-2));
   }
   .sw-legend-name {
     font-weight: 600;
