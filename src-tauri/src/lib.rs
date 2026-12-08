@@ -1,6 +1,8 @@
 //! Kaekey desktop app: the shared web UI (../src) in a native window, plus the few native pieces
-//! the browser version gets from the browser: raw HID and file/confirm dialogs.
+//! the browser version gets from the browser (raw HID, file/confirm dialogs), and screen/audio
+//! capture for the live lighting effects, which only the desktop app offers.
 
+mod capture;
 mod dialogs;
 mod hid;
 
@@ -18,6 +20,7 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_dialog::init())
         .manage(hid::HidState::default())
+        .manage(capture::CaptureState::default())
         .invoke_handler(tauri::generate_handler![
             hid::hid_list,
             hid::hid_open,
@@ -29,6 +32,11 @@ pub fn run() {
             hid::hid_close_all,
             dialogs::save_file,
             dialogs::confirm_dialog,
+            capture::capture_support,
+            capture::capture_audio_start,
+            capture::capture_screen_start,
+            capture::capture_read,
+            capture::capture_stop,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Kaekey");

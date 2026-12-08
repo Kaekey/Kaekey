@@ -24,8 +24,14 @@ const RULES: Rule[] = [
   {
     what: "Tauri API",
     pattern: /@tauri-apps\//,
-    allowed: ["src/lib/platform.ts", "src/lib/transport/native-hid.ts"],
+    allowed: ["src/lib/platform.ts", "src/lib/transport/native-hid.ts", "src/lib/native-capture.ts"],
     fix: "add a helper to src/lib/platform.ts",
+  },
+  {
+    what: "browser media capture (navigator.mediaDevices)",
+    pattern: /navigator\.mediaDevices\b/,
+    allowed: [],
+    fix: "screen and audio capture are desktop-only: use src/lib/native-capture.ts",
   },
   {
     what: "file download (a.download / createObjectURL)",

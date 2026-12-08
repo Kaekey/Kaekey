@@ -42,6 +42,6 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev libudev-dev libssl-dev libxdo-dev patchelf build-essential
+          sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev libudev-dev libssl-dev libxdo-dev libpipewire-0.3-dev libclang-dev patchelf build-essential
       - run: npm ci
       - run: npm run tauri -- build --no-bundle

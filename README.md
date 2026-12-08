@@ -71,13 +71,19 @@ npm run desktop:build   # installers in src-tauri/target/release/bundle/
 ```
 
 Needs Rust and the [Tauri prerequisites](https://tauri.app/start/prerequisites/). On Fedora:
-`webkit2gtk4.1-devel libsoup3-devel gtk3-devel librsvg2-devel openssl-devel systemd-devel`
+`webkit2gtk4.1-devel libsoup3-devel gtk3-devel librsvg2-devel openssl-devel systemd-devel pipewire-devel clang-devel`
 (on Atomic/Bazzite, use a toolbox or distrobox). `cargo test -- --ignored` in `src-tauri/` runs a
 read-only HID check against a plugged-in AULA keyboard.
 
 On Linux the app needs access to the keyboard's `/dev/hidraw*` node: the .deb and .rpm install
 `src-tauri/udev/70-kaekey.rules`; otherwise copy it to `/etc/udev/rules.d/`. Add new keyboards'
 VID/PID there too.
+
+**Desktop-only features.** Screen colour sync and the audio visualizer capture natively
+(`src-tauri/src/capture/`, used through `src/lib/native-capture.ts`) and are hidden in the web app.
+On Linux the screen comes from the xdg-desktop-portal ScreenCast (PipeWire) and audio from PipeWire
+(default output's monitor, or the default mic); the FFT matches the Web Audio analyser. Windows and
+macOS show them as not available yet.
 
 **Keeping web and desktop in step.** Shared code never calls platform APIs directly:
 
@@ -87,7 +93,7 @@ VID/PID there too.
 - Saving files, OK/Cancel prompts and "is this the desktop app" live in `src/lib/platform.ts`
   (`saveFile`, `confirmDialog`, `desktop`, `here`).
 - `npm run check` (and CI) runs `check:platform`, which fails if `navigator.hid`, `@tauri-apps/*`,
-  downloads or `confirm()`/`alert()` appear outside those wrappers.
+  downloads, `confirm()`/`alert()` or `navigator.mediaDevices` appear outside those wrappers.
 
 ## Architecture
 
