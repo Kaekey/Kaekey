@@ -249,11 +249,27 @@ export const DOM_CODE_TO_HID: Readonly<Record<string, number>> = {
   NumpadAdd: 0x57, NumpadEnter: 0x58,
   Numpad1: 0x59, Numpad2: 0x5a, Numpad3: 0x5b, Numpad4: 0x5c, Numpad5: 0x5d,
   Numpad6: 0x5e, Numpad7: 0x5f, Numpad8: 0x60, Numpad9: 0x61, Numpad0: 0x62,
-  NumpadDecimal: 0x63, IntlBackslash: 0x64, ContextMenu: 0x65,
+  NumpadDecimal: 0x63, IntlBackslash: 0x64, ContextMenu: 0x65, NumpadEqual: 0x67,
+  F13: 0x68, F14: 0x69, F15: 0x6a, F16: 0x6b, F17: 0x6c, F18: 0x6d,
+  F19: 0x6e, F20: 0x6f, F21: 0x70, F22: 0x71, F23: 0x72, F24: 0x73,
   IntlRo: 0x87, KanaMode: 0x88, IntlYen: 0x89, Convert: 0x8a, NonConvert: 0x8b,
   ControlLeft: 0xe0, ShiftLeft: 0xe1, AltLeft: 0xe2, MetaLeft: 0xe3,
   ControlRight: 0xe4, ShiftRight: 0xe5, AltRight: 0xe6, MetaRight: 0xe7,
 };
+
+/** Resolve a physical KeyboardEvent.code to a catalogue Keycode (respecting optional filter). */
+export function resolveDomCodeKeycode<T extends { code: number }>(
+  domCode: string,
+  keycodes: readonly T[],
+  filter?: (k: T) => boolean,
+): T | null {
+  const hid = DOM_CODE_TO_HID[domCode];
+  if (hid == null) return null;
+  const found = keycodes.find((k) => k.code === hid);
+  if (!found) return null;
+  if (filter && !filter(found)) return null;
+  return found;
+}
 
 export const MACRO_FILE_FORMAT = "viber-macro" as const;
 export const MACRO_FILE_VERSION = 1;

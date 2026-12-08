@@ -48,7 +48,7 @@ export async function connectDevice(device: HIDDevice, defs: KeyboardDefinition[
         sendDelayMs: dongleMode === "spi" ? 35 : 60,
         readDelayMs: dongleMode === "spi" ? 10 : 20,
         vendorSleepMs: 120,
-        flashCommitMs: 300,
+        flashCommitMs: 400,
         livePacketDelayMs: 20,
         connectionLabel: "2.4 GHz wireless dongle",
       }

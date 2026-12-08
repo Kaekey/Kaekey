@@ -33,21 +33,28 @@
     }
   }
 
-  async function doCloneProfile() {
-    if (!app.driver || !app.profiles || busy || cloneSrc === cloneDst) return;
-    const src = cloneSrc;
-    const dst = cloneDst;
+  async function doCloneProfile(src = cloneSrc, dst = cloneDst) {
+    if (!app.driver || !app.profiles || busy || src === dst) return;
     const srcLabel = app.profileName(src);
     const dstLabel = app.profileName(dst);
     busy = true;
     warnings = [];
     try {
-      const result = await cloneProfile(app.driver, src, dst, (s) => (cloneStatus = s));
+      const result = await app.trackWrite(
+        `Cloned ${srcLabel} → ${dstLabel}`,
+        () => cloneProfile(app.driver!, src, dst, (s) => (cloneStatus = s)),
+        async () => {
+          if (busy) { toast("Wait for the current backup or clone to finish, then retry.", "info"); return; }
+          await doCloneProfile(src, dst);
+        },
+      );
       warnings = result.warnings;
       app.liveColors = {};
       app.past = [];
       app.future = [];
       await Promise.all([app.loadSettings(), app.loadProfiles(), app.loadAdvanced()]);
+      app.cloneLocalSwitchLabels(src, dst);
+      app.loadSwitchLabels();
       app.revision++;
       app.refreshInfo();
       cloneStatus = "";
@@ -72,7 +79,7 @@
       await app.apply(
         name ? `Saved local name “${name}”` : "Local name cleared",
         async () => { app.setLocalProfileName(i, name); },
-        { reload: false, undo: async () => { app.setLocalProfileName(i, old); } },
+        { reload: false, local: true, undo: async () => { app.setLocalProfileName(i, old); } },
       );
     }
   }
@@ -112,7 +119,10 @@
     try {
       status = "Reading backup file…";
       const parsed = validateBackup(JSON.parse(await file.text()));
-      const result = await importBackup(app.driver, parsed, (s) => (status = s));
+      const result = await app.trackWrite(
+        "Backup restored",
+        () => importBackup(app.driver!, parsed, (s) => (status = s)),
+      );
       warnings = result.warnings;
       if (result.reconnects) app.expectReconnect();
       await Promise.all([app.loadSettings(), app.loadProfiles()]);
@@ -165,14 +175,16 @@
                     {#if i !== cloneSrc}<option value={i}>{app.profileName(i)}</option>{/if}
                   {/each}
                 </select>
-                <button class="btn" disabled={busy || !app.driver || cloneSrc === cloneDst} onclick={doCloneProfile}>
+                <button class="btn" disabled={busy || !app.driver || cloneSrc === cloneDst} onclick={() => doCloneProfile()}>
                   Clone profile
                 </button>
               </div>
               {#if cloneStatus}
                 <p class="note">{cloneStatus}</p>
               {/if}
-              <p class="note">Copies actuation, deadzones, rapid trigger, switches, keymaps, advanced keys and lighting into the target profile without touching global macros or polling rate.</p>
+              <p class="note">{app.driver?.switchesGlobal
+                ? "Copies actuation, deadzones, rapid trigger, keymaps, advanced keys and lighting into the target profile without touching global switch calibration, macros or polling rate."
+                : "Copies actuation, deadzones, rapid trigger, switches, keymaps, advanced keys and lighting into the target profile without touching global macros or polling rate."}</p>
             </div>
           {/if}
           <p class="note">{canRename

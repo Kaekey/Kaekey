@@ -1,6 +1,7 @@
 <script lang="ts">
   import Card from "../components/Card.svelte";
   import FeatureGate from "../components/FeatureGate.svelte";
+  import HelpTip, { type HelpDiagram } from "../components/HelpTip.svelte";
   import KeyPicker from "../components/KeyPicker.svelte";
   import Slider from "../components/Slider.svelte";
   import { isAbortError } from "../lib/drivers/base";
@@ -8,15 +9,47 @@
   import type { AdvancedKey, AdvancedKeyType, Keycode } from "../lib/types";
 
   type Editable = Exclude<AdvancedKeyType, "macro" | "unknown">;
-  const TYPES: { type: Editable; name: string; desc: string; pair?: boolean }[] = [
-    { type: "mod_tap", name: "Mod-tap", desc: "Tap for one action, hold for another." },
-    { type: "toggle", name: "Toggle", desc: "Tap to latch an action on, tap again to release it." },
-    { type: "release", name: "Release trigger", desc: "Fire an action when the key is released." },
-    { type: "dks", name: "Dynamic keystroke", desc: "Up to 4 actions on press, bottom-out and release stages." },
-    { type: "multi_point", name: "Multi-point", desc: "Different actions at up to 3 press depths." },
-    { type: "combo_burst", name: "Combo burst", desc: "Presses 2 or 3 keys simultaneously from a single keypress." },
-    { type: "socd", name: "SOCD", desc: "Two keys that cancel each other (e.g. A / D strafing).", pair: true },
-    { type: "depth_duel", name: "Depth duel", desc: "Two keys face off: whichever is pressed deeper wins.", pair: true },
+  const TYPES: { type: Editable; name: string; desc: string; help: string; tip?: string; diagram?: HelpDiagram; pair?: boolean }[] = [
+    {
+      type: "mod_tap", name: "Mod-tap", desc: "Tap for one action, hold for another.",
+      help: "A quick tap sends the Tap key; holding past the hold time sends the Hold key instead.",
+      tip: "Popular setup: Caps Lock → tap for Escape, hold for Left Ctrl.",
+    },
+    {
+      type: "toggle", name: "Toggle", desc: "Tap to latch an action on, tap again to release it.",
+      help: "Turns a momentary key into an on/off switch so you don't have to keep holding it down.",
+      tip: "Handy for crouch, sprint, or push-to-talk.",
+    },
+    {
+      type: "release", name: "Release trigger", desc: "Fire an action when the key is released.",
+      help: "Sends a brief keypress only when you lift your finger off the key instead of when pressing it down.",
+    },
+    {
+      type: "dks", name: "Dynamic keystroke", desc: "Up to 4 actions on press, bottom-out and release stages.",
+      help: "Bind different keys to different depths of a single keypress — half-press down, full bottom-out, lifting off bottom, and full release.",
+      tip: "Classic example: half-press W to walk, bottom-out W to hold Shift+W (sprint).",
+      diagram: "dks",
+    },
+    {
+      type: "multi_point", name: "Multi-point", desc: "Different actions at up to 3 press depths.",
+      help: "Fires up to three independent actions as the key passes each chosen depth on the way down.",
+    },
+    {
+      type: "combo_burst", name: "Combo burst", desc: "Presses 2 or 3 keys simultaneously from a single keypress.",
+      help: "Pressing one physical key outputs 2 or 3 normal keys together without needing a timed macro.",
+    },
+    {
+      type: "socd", name: "SOCD", desc: "Two keys that cancel each other (e.g. A / D strafing).",
+      help: "Simultaneous Opposite Cardinal Directions (also called Snap Tap): when you hold both keys at once, the keyboard resolves the conflict automatically instead of stopping movement.",
+      tip: "Note: Counter-Strike 2 bans SOCD / Snap Tap in Valve servers.",
+      diagram: "socd",
+      pair: true,
+    },
+    {
+      type: "depth_duel", name: "Depth duel", desc: "Two keys face off: whichever is pressed deeper wins.",
+      help: "Compares live magnetic travel on two paired keys and only outputs whichever key is currently pressed further down.",
+      pair: true,
+    },
   ];
   const nameOf = (t: string) => TYPES.find((x) => x.type === t)?.name ?? t;
   const SOCD_MODES = ["Last pressed wins", "First key wins", "Second key wins", "Neutral (both cancel)"];
@@ -153,15 +186,18 @@
               onclick={() => (type = x.type)}>{x.name}</button>
           {/each}
         </div>
-        <p class="note">{meta.desc}</p>
+        <div class="row gap" style="align-items: center">
+          <p class="note">{meta.desc}</p>
+          <HelpTip term={meta.name} text={meta.help} tip={meta.tip} diagram={meta.diagram} />
+        </div>
 
         {#if type === "mod_tap"}
           <div class="fields">
-            <label class="field"><span>Tap</span><KeyPicker filter={keyFilter} label="Tap action" value={tap} onpick={(c) => (tap = c)} /></label>
-            <label class="field"><span>Hold</span><KeyPicker filter={keyFilter} label="Hold action" value={hold} onpick={(c) => (hold = c)} /></label>
+            <div class="field"><span>Tap</span><KeyPicker filter={keyFilter} label="Tap action" value={tap} onpick={(c) => (tap = c)} /></div>
+            <div class="field"><span>Hold</span><KeyPicker filter={keyFilter} label="Hold action" value={hold} onpick={(c) => (hold = c)} /></div>
           </div>
         {:else if type === "toggle" || type === "release"}
-          <label class="field"><span>Action</span><KeyPicker filter={keyFilter} label="Action" value={code} onpick={(c) => (code = c)} /></label>
+          <div class="field"><span>Action</span><KeyPicker filter={keyFilter} label="Action" value={code} onpick={(c) => (code = c)} /></div>
         {:else if type === "dks"}
           <div class="field"><span>Press depth</span>
             <Slider min={isEpomaker ? 0.5 : t.min} max={isEpomaker ? 2.5 : t.max} step={t.step} value={depth} label="Press depth" onchange={(v) => (depth = v)} /></div>
@@ -179,15 +215,15 @@
         {:else if type === "multi_point"}
           {#each [0, 1, 2] as i}
             <div class="fields">
-              <label class="field"><span>Action {i + 1}</span><KeyPicker filter={keyFilter} label="Action {i + 1}" value={codes[i]} onpick={(v) => (codes[i] = v)} /></label>
+              <div class="field"><span>Action {i + 1}</span><KeyPicker filter={keyFilter} label="Action {i + 1}" value={codes[i]} onpick={(v) => (codes[i] = v)} /></div>
               <div class="field"><span>Depth</span>
                 <Slider min={t.min} max={t.max} step={t.step} value={depths[i]} label="Depth {i + 1}" onchange={(v) => (depths[i] = v)} /></div>
             </div>
           {/each}
         {:else if type === "combo_burst"}
           <div class="fields">
-            <label class="field"><span>Key 1</span><KeyPicker filter={keyFilter} label="Combo key 1" value={codes[0]} onpick={(v) => (codes[0] = v)} /></label>
-            <label class="field"><span>Key 2</span><KeyPicker filter={keyFilter} label="Combo key 2" value={codes[1]} onpick={(v) => (codes[1] = v)} /></label>
+            <div class="field"><span>Key 1</span><KeyPicker filter={keyFilter} label="Combo key 1" value={codes[0]} onpick={(v) => (codes[0] = v)} /></div>
+            <div class="field"><span>Key 2</span><KeyPicker filter={keyFilter} label="Combo key 2" value={codes[1]} onpick={(v) => (codes[1] = v)} /></div>
           </div>
           <div class="field">
             <div class="row between">

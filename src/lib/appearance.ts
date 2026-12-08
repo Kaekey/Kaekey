@@ -1,0 +1,204 @@
+// Appearance customization: preset accent & background surface themes + custom color slots.
+// Framework-free so it can be unit-tested in Node alongside the drivers.
+
+import { hexToRgb, inkFor } from "./util.ts";
+
+export type AccentPresetId = "violet" | "cyan" | "emerald" | "crimson" | "amber" | "rose" | "custom";
+export type SurfacePresetId = "default" | "oled" | "nord" | "warm" | "forest" | "custom";
+
+export interface AccentPreset {
+  id: Exclude<AccentPresetId, "custom">;
+  name: string;
+  accent: string;
+  accent2: string;
+}
+
+export interface SurfacePreset {
+  id: Exclude<SurfacePresetId, "custom">;
+  name: string;
+  darkBg: string;
+  lightBg: string;
+  /** Secondary elevated tone used in the settings swatch preview so each surface hue is distinct. */
+  darkSwatch: string;
+  lightSwatch: string;
+}
+
+export interface AppearancePrefs {
+  accentId: AccentPresetId;
+  customAccent: string;
+  surfaceId: SurfacePresetId;
+  customBg: string;
+}
+
+export const DEFAULT_APPEARANCE: AppearancePrefs = {
+  accentId: "violet",
+  customAccent: "#8b6cff",
+  surfaceId: "default",
+  customBg: "#121318",
+};
+
+export const ACCENT_PRESETS: readonly AccentPreset[] = [
+  { id: "violet", name: "Viber Violet", accent: "#8b6cff", accent2: "#2fd5b5" },
+  { id: "cyan", name: "Electric Cyan", accent: "#22d3ee", accent2: "#60a5fa" },
+  { id: "emerald", name: "Emerald", accent: "#3ddc97", accent2: "#22d3ee" },
+  { id: "crimson", name: "Crimson", accent: "#f43f5e", accent2: "#fb923c" },
+  { id: "amber", name: "Amber", accent: "#f59e0b", accent2: "#fb7185" },
+  { id: "rose", name: "Sakura", accent: "#ec4899", accent2: "#a78bfa" },
+];
+
+export const SURFACE_PRESETS: readonly SurfacePreset[] = [
+  { id: "default", name: "Default Slate", darkBg: "#121318", lightBg: "#f3f4f8", darkSwatch: "#363a4d", lightSwatch: "#cfd5e3" },
+  { id: "oled", name: "Midnight OLED", darkBg: "#07080c", lightBg: "#f8f9fc", darkSwatch: "#171922", lightSwatch: "#e2e6f0" },
+  { id: "nord", name: "Cool Nord", darkBg: "#171c26", lightBg: "#edf2f7", darkSwatch: "#3e557c", lightSwatch: "#b7cde6" },
+  { id: "warm", name: "Warm Charcoal", darkBg: "#181513", lightBg: "#f6f2ed", darkSwatch: "#524236", lightSwatch: "#dccab6" },
+  { id: "forest", name: "Deep Forest", darkBg: "#0f1714", lightBg: "#edf5f1", darkSwatch: "#255742", lightSwatch: "#b3dac7" },
+];
+
+const HEX_RE = /^#[0-9a-f]{6}$/i;
+
+export function normalizeHex(hex: string | null | undefined, fallback: string): string {
+  const s = (hex ?? "").trim();
+  return HEX_RE.test(s) ? s.toLowerCase() : fallback;
+}
+
+function rgbToHex(r: number, g: number, b: number): string {
+  const c = (n: number) => Math.max(0, Math.min(255, Math.round(n))).toString(16).padStart(2, "0");
+  return `#${c(r)}${c(g)}${c(b)}`;
+}
+
+function mixHex(a: string, b: string, weightB: number): string {
+  const [ar, ag, ab] = hexToRgb(a);
+  const [br, bg, bb] = hexToRgb(b);
+  const t = Math.max(0, Math.min(1, weightB));
+  return rgbToHex(ar + (br - ar) * t, ag + (bg - ag) * t, ab + (bb - ab) * t);
+}
+
+/** Relative sRGB luminance (0 = black, 1 = white). */
+export function hexLuminance(hex: string): number {
+  const [r, g, b] = hexToRgb(hex).map((v) => (v / 255) ** 2.2);
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+/** Shift a hex colour's hue subtly to build a harmonious secondary gradient stop. */
+function shiftCompanion(hex: string): string {
+  const [r, g, b] = hexToRgb(hex).map((v) => v / 255);
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const d = max - min;
+  const l = (max + min) / 2;
+  let h = 0;
+  let s = 0;
+  if (d > 1e-4) {
+    s = d / (1 - Math.abs(2 * l - 1));
+    if (max === r) h = ((g - b) / d + (g < b ? 6 : 0)) * 60;
+    else if (max === g) h = ((b - r) / d + 2) * 60;
+    else h = ((r - g) / d + 4) * 60;
+  }
+  const h2 = (h + 42) % 360;
+  const s2 = Math.max(0.45, Math.min(0.88, s || 0.65));
+  const l2 = Math.max(0.45, Math.min(0.68, l));
+  const c = (1 - Math.abs(2 * l2 - 1)) * s2;
+  const x = c * (1 - Math.abs(((h2 / 60) % 2) - 1));
+  const m = l2 - c / 2;
+  let rp = 0, gp = 0, bp = 0;
+  if (h2 < 60) [rp, gp, bp] = [c, x, 0];
+  else if (h2 < 120) [rp, gp, bp] = [x, c, 0];
+  else if (h2 < 180) [rp, gp, bp] = [0, c, x];
+  else if (h2 < 240) [rp, gp, bp] = [0, x, c];
+  else if (h2 < 300) [rp, gp, bp] = [x, 0, c];
+  else [rp, gp, bp] = [c, 0, x];
+  return rgbToHex((rp + m) * 255, (gp + m) * 255, (bp + m) * 255);
+}
+
+/** All CSS custom properties that appearance overrides may set. */
+export const APPEARANCE_CSS_KEYS = [
+  "--accent", "--accent-2", "--accent-ink", "--accent-soft",
+  "--bg", "--bg-elev", "--panel", "--panel-2", "--line",
+  "--text", "--muted", "--faint",
+  "--key", "--key-top", "--key-text", "--case",
+] as const;
+
+export interface ResolvedAppearance {
+  vars: Partial<Record<(typeof APPEARANCE_CSS_KEYS)[number], string>>;
+  themeColor: string;
+  /** Effective color-scheme implied by a custom background (null when using default/preset). */
+  forcedScheme: "dark" | "light" | null;
+}
+
+/**
+ * Compute CSS variable overrides for the active accent & surface preference.
+ * Automatically preserves readable text contrast even when custom colours are chosen.
+ */
+export function computeAppearance(
+  prefs: AppearancePrefs,
+  effectiveMode: "dark" | "light",
+): ResolvedAppearance {
+  const vars: ResolvedAppearance["vars"] = {};
+
+  // ---- Accent ----
+  if (prefs.accentId === "custom") {
+    const accent = normalizeHex(prefs.customAccent, DEFAULT_APPEARANCE.customAccent);
+    vars["--accent"] = accent;
+    vars["--accent-2"] = shiftCompanion(accent);
+    vars["--accent-ink"] = inkFor(hexToRgb(accent));
+    vars["--accent-soft"] = `color-mix(in oklab, ${accent} 22%, transparent)`;
+  } else if (prefs.accentId !== "violet") {
+    const preset = ACCENT_PRESETS.find((p) => p.id === prefs.accentId) ?? ACCENT_PRESETS[0];
+    vars["--accent"] = preset.accent;
+    vars["--accent-2"] = preset.accent2;
+    vars["--accent-ink"] = inkFor(hexToRgb(preset.accent));
+    vars["--accent-soft"] = `color-mix(in oklab, ${preset.accent} 22%, transparent)`;
+  }
+
+  // ---- Background surface ----
+  let themeColor = effectiveMode === "light" ? "#f3f4f8" : "#121318";
+  let forcedScheme: "dark" | "light" | null = null;
+
+  if (prefs.surfaceId !== "default") {
+    let baseBg: string;
+    if (prefs.surfaceId === "custom") {
+      baseBg = normalizeHex(prefs.customBg, effectiveMode === "light" ? "#f3f4f8" : "#121318");
+    } else {
+      const preset = SURFACE_PRESETS.find((p) => p.id === prefs.surfaceId) ?? SURFACE_PRESETS[0];
+      baseBg = effectiveMode === "light" ? preset.lightBg : preset.darkBg;
+    }
+
+    const isLightBg = hexLuminance(baseBg) > 0.32;
+    if (prefs.surfaceId === "custom") forcedScheme = isLightBg ? "light" : "dark";
+    themeColor = baseBg;
+
+    if (isLightBg) {
+      vars["--bg"] = baseBg;
+      vars["--bg-elev"] = mixHex(baseBg, "#ffffff", 0.72);
+      vars["--panel"] = mixHex(baseBg, "#ffffff", 0.72);
+      vars["--panel-2"] = mixHex(baseBg, "#000000", 0.045);
+      vars["--line"] = mixHex(baseBg, "#000000", 0.12);
+      vars["--text"] = "#1b1e27";
+      vars["--muted"] = "#565d6e";
+      vars["--faint"] = "#848b9c";
+      vars["--key"] = mixHex(baseBg, "#000000", 0.08);
+      vars["--key-top"] = mixHex(baseBg, "#ffffff", 0.65);
+      vars["--key-text"] = "#262a36";
+      vars["--case"] = mixHex(baseBg, "#000000", 0.14);
+    } else {
+      vars["--bg"] = baseBg;
+      vars["--bg-elev"] = mixHex(baseBg, "#ffffff", 0.05);
+      vars["--panel"] = mixHex(baseBg, "#ffffff", 0.08);
+      vars["--panel-2"] = mixHex(baseBg, "#ffffff", 0.13);
+      vars["--line"] = mixHex(baseBg, "#ffffff", 0.18);
+      vars["--text"] = "#eceef4";
+      vars["--muted"] = "#9aa1b2";
+      vars["--faint"] = "#6b7183";
+      vars["--key"] = mixHex(baseBg, "#ffffff", 0.13);
+      vars["--key-top"] = mixHex(baseBg, "#ffffff", 0.19);
+      vars["--key-text"] = "#d9dce6";
+      vars["--case"] = mixHex(baseBg, "#000000", 0.22);
+    }
+  }
+
+  return { vars, themeColor, forcedScheme };
+}
+
+export function isDefaultAppearance(prefs: AppearancePrefs): boolean {
+  return prefs.accentId === "violet" && prefs.surfaceId === "default";
+}

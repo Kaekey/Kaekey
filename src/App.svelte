@@ -4,9 +4,11 @@
   import Icon from "./components/Icon.svelte";
   import Keyboard from "./components/Keyboard.svelte";
   import Toasts from "./components/Toasts.svelte";
+  import { APPEARANCE_CSS_KEYS, computeAppearance } from "./lib/appearance";
   import { isAbortError } from "./lib/drivers/base";
   import { DRIVERS } from "./lib/drivers/registry";
   import { keyGroupsFor, matchingSettingKeys, type MatchScope } from "./lib/key-groups";
+  import { pwa } from "./lib/pwa.svelte";
   import { route } from "./lib/router.svelte";
   import { app } from "./lib/state.svelte";
   import { toast } from "./lib/toasts.svelte";
@@ -62,13 +64,73 @@
     for (const id of matches) app.selection.add(id);
   }
 
-  // Boot: definitions, then the last demo device (if any).
-  $effect(() => { app.loadDefinitions().then(() => app.restoreLastDevice(DRIVERS)); });
-
-  // Theme on <html>.
+  // Boot: definitions, then auto-connect the last or only granted keyboard.
   $effect(() => {
-    if (app.theme === "system") delete document.documentElement.dataset.theme;
-    else document.documentElement.dataset.theme = app.theme;
+    void app.loadDefinitions().then(() => app.autoConnectPaired(DRIVERS, { reason: "boot" }));
+  });
+
+  // Auto-connect when an already-granted WebHID keyboard is plugged back in.
+  $effect(() => {
+    const hid = navigator.hid;
+    if (!hid) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const onConnect = () => {
+      if (timer !== undefined) clearTimeout(timer);
+      timer = setTimeout(() => {
+        timer = undefined;
+        if (app.defs.length) void app.autoConnectPaired(DRIVERS, { reason: "plug" });
+      }, 300);
+    };
+    hid.addEventListener("connect", onConnect);
+    return () => {
+      if (timer !== undefined) clearTimeout(timer);
+      hid.removeEventListener("connect", onConnect);
+    };
+  });
+
+  // Warn before closing the tab while a flash write is still in progress.
+  $effect(() => {
+    if (app.writesInFlight <= 0) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  });
+
+  // Track OS color scheme when theme === "system" so surface presets stay in sync.
+  let systemLight = $state(
+    typeof window !== "undefined" && window.matchMedia?.("(prefers-color-scheme: light)").matches,
+  );
+  $effect(() => {
+    const mq = window.matchMedia?.("(prefers-color-scheme: light)");
+    if (!mq) return;
+    systemLight = mq.matches;
+    const onChange = (e: MediaQueryListEvent) => { systemLight = e.matches; };
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  });
+
+  // Theme + accent/surface custom properties on <html>.
+  $effect(() => {
+    const root = document.documentElement;
+    if (app.theme === "system") delete root.dataset.theme;
+    else root.dataset.theme = app.theme;
+
+    const effectiveMode: "dark" | "light" = app.theme === "system" ? (systemLight ? "light" : "dark") : app.theme;
+    app.effectiveTheme = effectiveMode;
+    const resolved = computeAppearance(app.appearance, effectiveMode);
+    for (const key of APPEARANCE_CSS_KEYS) {
+      const val = resolved.vars[key];
+      if (val) root.style.setProperty(key, val);
+      else root.style.removeProperty(key);
+    }
+    if (resolved.forcedScheme) root.style.colorScheme = resolved.forcedScheme;
+    else root.style.removeProperty("color-scheme");
+
+    const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+    if (meta) meta.content = resolved.themeColor;
   });
 
   // Selection only makes sense on "select" pages.
@@ -197,7 +259,14 @@
         </div>
       {/each}
     </div>
-    <p class="sidebar-foot muted">Viber · prototype</p>
+    <div class="sidebar-foot-wrap">
+      {#if pwa.canInstall && !pwa.installed}
+        <button type="button" class="btn small sidebar-install" onclick={() => pwa.install()}>
+          <Icon name="download" /><span>Install offline app</span>
+        </button>
+      {/if}
+      <p class="sidebar-foot muted">Viber{pwa.offlineReady ? " · offline ready" : ""}</p>
+    </div>
   </aside>
 
   <main class="main">
@@ -214,6 +283,29 @@
         <span class="profile muted"><span class="profile-dot" aria-hidden="true"></span>{app.connected ? "Single profile" : "—"}</span>
       {/if}
       <div class="topbar-actions">
+        {#if app.connected && app.save.state !== "idle"}
+          <div class="save-pill {app.save.state}" role="status" aria-live="polite"
+            title={app.save.state === "error"
+              ? `${app.save.label ?? "Write"} failed: ${app.save.error ?? "unknown error"}`
+              : app.save.state === "writing"
+                ? `Writing to keyboard${app.save.label ? `: ${app.save.label}` : "…"}`
+                : `Saved to keyboard${app.save.label ? `: ${app.save.label}` : ""}`}>
+            {#if app.save.state === "writing"}
+              <span class="save-dot" aria-hidden="true"></span>
+              <span>Writing…</span>
+            {:else if app.save.state === "saved"}
+              <Icon name="check" />
+              <span>Saved to keyboard</span>
+            {:else}
+              <Icon name="alert" />
+              <span>Save failed</span>
+              {#if app.save.retry}
+                <button type="button" class="save-retry" onclick={() => app.save.retry?.()}>Retry</button>
+              {/if}
+              <button type="button" class="save-dismiss" aria-label="Dismiss save error" onclick={() => app.dismissSaveError()}>×</button>
+            {/if}
+          </div>
+        {/if}
         {#if app.connected && (batteryPct != null || connectionBadge)}
           <a class="status-pill {batteryTone}" href="#/settings"
             title={[connectionInfo, batteryRaw ? `Battery ${batteryRaw}` : null].filter(Boolean).join(" · ")}>

@@ -1,7 +1,7 @@
 import type { Rgb } from "./types";
 
 export const fmt = (v: number | null | undefined) => (v == null || Number.isNaN(v) ? "–" : v.toFixed(2));
-export const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
+export const plural = (n: number, w: string, pl = `${w}s`) => `${n} ${n === 1 ? w : pl}`;
 
 export function hexToRgb(hex: string): Rgb {
   return [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)) as Rgb;

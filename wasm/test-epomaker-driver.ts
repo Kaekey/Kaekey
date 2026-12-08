@@ -5,6 +5,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { computeAppearance, DEFAULT_APPEARANCE, isDefaultAppearance, normalizeHex } from "../src/lib/appearance.ts";
 import { cloneProfile, exportBackup, importBackup, validateBackup } from "../src/lib/backup.ts";
 import { EpomakerCore, KEY_LIGHT_MODE, MAG_MODE, OS_MODE, SIDE_LIGHT_MODE, SUBOP } from "../src/lib/core/epomaker-core.ts";
 import { EPOMAKER_SWITCH_TYPES, EpomakerDriver } from "../src/lib/drivers/epomaker.ts";
@@ -15,12 +16,27 @@ import {
   encodeMacroBind,
   exportSingleMacro,
   formatEpomakerKeycode,
+  resolveDomCodeKeycode,
   textToMacroEvents,
   validateSingleMacro,
 } from "../src/lib/epomaker-macro.ts";
 import { buildZoneTemplate, keyGroupsFor, matchingSettingKeys } from "../src/lib/key-groups.ts";
 import { renderAudioVisualizer, sampleScreenToKeys } from "../src/lib/live-fx.ts";
-import { BUILTIN_SWITCH_CATALOG, fluxTierOf, matchFirmwarePreset } from "../src/lib/switch-catalog.ts";
+import { buildQuickPresetPlan, QUICK_PRESETS } from "../src/lib/quick-presets.ts";
+import {
+  BUILTIN_SWITCH_CATALOG,
+  THIRD_PARTY_SWITCHES,
+  estimatePcbDepthFromPeak,
+  filterSwitches,
+  fluxScaleForPcb,
+  fluxTierOf,
+  forceTierOf,
+  groupSwitches,
+  initialForceGf,
+  matchFirmwarePreset,
+  sortSwitches,
+  travelTierOf,
+} from "../src/lib/switch-catalog.ts";
 import { EpomakerDongleTransport } from "../src/lib/transport/epomaker-dongle.ts";
 import type { FeatureReportTransport } from "../src/lib/transport/types.ts";
 import type { KeyboardDefinition } from "../src/lib/types.ts";
@@ -54,6 +70,9 @@ class MockG84Transport implements FeatureReportTransport {
   topDeadzone = new Uint8Array(128).fill(10); // 0.10 mm
   bottomDeadzone = new Uint8Array(256);
   switchType = new Uint8Array(128).fill(0);
+  /** RY5088 firmware writes 0x65 sub_op=252 into a separate staging buffer (0x20006755) that is
+   *  zeroed on boot/deep sleep and flashed wholesale into active RAM (0x20004b45) on commit (save=1). */
+  switchTypeStaging = new Uint8Array(128).fill(0);
   dksTravel = new Uint8Array(256);
   mtTime = new Uint8Array(128).fill(20);
   keyMode = new Uint8Array(128);
@@ -203,7 +222,10 @@ class MockG84Transport implements FeatureReportTransport {
       else if (subOp === SUBOP.rtRelease) this.rtRelease.set(report.subarray(8, 10), slot * 2);
       else if (subOp === SUBOP.bottomDeadzone) this.bottomDeadzone.set(report.subarray(8, 10), slot * 2);
       else if (subOp === SUBOP.topDeadzone) this.topDeadzone[slot] = report[8];
-      else if (subOp === SUBOP.switchType) this.switchType[slot] = report[8];
+      else if (subOp === SUBOP.switchType) {
+        this.switchTypeStaging[slot] = report[8];
+        if (report[4] === 1) this.switchType.set(this.switchTypeStaging);
+      }
       else if (subOp === SUBOP.dksStartTravel) this.dksTravel.set(report.subarray(8, 10), slot * 2);
       else if (subOp === SUBOP.mtHoldTime) this.mtTime[slot] = report[8];
       else if (subOp === SUBOP.keyMode) this.keyMode[slot] = report[8];
@@ -213,6 +235,12 @@ class MockG84Transport implements FeatureReportTransport {
       }
     }
     this.lastReply = reply;
+  }
+
+  /** Simulate RY5088 MCU deep-sleep wake / cold boot: flash reloads active switchType,
+   *  while the separate 0x65 sub_op=252 write staging buffer starts zeroed. */
+  simulateDeepSleep() {
+    this.switchTypeStaging.fill(0);
   }
 
   async receiveFeature() { return this.lastReply.slice(); }
@@ -955,6 +983,152 @@ eq("TTC Flip King KOM (480 Gs) funnels to Preset #4 (TTC Uranus)", matchFirmware
 const shortCustom = matchFirmwarePreset({ travelMm: 3.2, initFluxGs: 120, bottomFluxGs: 700, polarity: "S-down" });
 eq("Short 3.2mm S-down custom switch emits deadzoneHint & polarityWarning", [Boolean(shortCustom.deadzoneHint), Boolean(shortCustom.polarityWarning)], [true, true]);
 
+// Switch characteristic tiering, multi-facet filtering, sorting & physical section grouping
+{
+  eq("travelTierOf categorizes short / standard / long", [
+    travelTierOf(3.2), travelTierOf(3.4), travelTierOf(3.6), travelTierOf(3.8),
+  ], ["short", "standard", "standard", "long"]);
+  eq("initialForceGf parses leading gf number or null", [
+    initialForceGf("30–48 gf"), initialForceGf("36.5g / 50g"), initialForceGf(undefined), initialForceGf("custom"),
+  ], [30, 36.5, null, null]);
+  eq("forceTierOf categorizes light / medium / heavy / unknown", [
+    forceTierOf("30–45 gf"), forceTierOf("35–50 gf"), forceTierOf("40–55 gf"), forceTierOf(undefined),
+  ], ["light", "medium", "heavy", "unknown"]);
+
+  // Multi-facet OR within same facet + AND across facets
+  const thockyOrSilent = filterSwitches(BUILTIN_SWITCH_CATALOG, { sounds: ["thocky", "silent"] });
+  eq("filterSwitches ORs multiple values within a facet", [
+    thockyOrSilent.length > 0,
+    thockyOrSilent.every((s) => s.sound === "thocky" || s.sound === "silent"),
+    thockyOrSilent.some((s) => s.sound === "thocky") && thockyOrSilent.some((s) => s.sound === "silent"),
+  ], [true, true, true]);
+
+  const combined = filterSwitches(BUILTIN_SWITCH_CATALOG, {
+    sounds: ["clacky", "thocky"],
+    fluxTiers: ["high"],
+    travelTiers: ["standard"],
+  });
+  eq("filterSwitches ANDs across distinct facets", [
+    combined.length > 0,
+    combined.every((s) => (s.sound === "clacky" || s.sound === "thocky") && fluxTierOf(s.bottomFluxGs) === "high" && travelTierOf(s.travelMm) === "standard"),
+  ], [true, true]);
+
+  // Preset ID filter & #N search
+  const preset1Only = filterSwitches(BUILTIN_SWITCH_CATALOG, { presetIds: [1] });
+  eq("filterSwitches filters by mapped firmware preset LUT", [
+    preset1Only.some((s) => s.id === "owlab-ti-he"),
+    preset1Only.every((s) => matchFirmwarePreset(s, s.nativePresetId).presetId === 1),
+  ], [true, true]);
+  const hashSearch = filterSwitches(BUILTIN_SWITCH_CATALOG, { search: "#4" });
+  eq("filterSwitches search matches #N preset token", [
+    hashSearch.some((s) => s.id === "ttc-flip-king-kom"),
+    hashSearch.every((s) => matchFirmwarePreset(s, s.nativePresetId).presetId === 4),
+  ], [true, true]);
+
+  // Brand + origin + polarity filter
+  const thirdPartyGateron = filterSwitches(BUILTIN_SWITCH_CATALOG, { origin: "third-party", brands: ["Gateron"], polarities: ["N-down"] });
+  eq("filterSwitches combines origin, brand, and polarity", [
+    thirdPartyGateron.length > 0,
+    thirdPartyGateron.every((s) => s.origin === "third-party" && s.brand === "Gateron" && s.polarity === "N-down"),
+  ], [true, true]);
+
+  // Sorting by force-asc places lightest first and unspecified last
+  const customNoForce = {
+    ...BUILTIN_SWITCH_CATALOG[0],
+    id: "custom-no-force",
+    name: "Z-Custom",
+    origin: "custom" as const,
+    nativePresetId: undefined,
+    forceRange: undefined,
+  };
+  const byForce = sortSwitches([...BUILTIN_SWITCH_CATALOG, customNoForce], "force-asc");
+  eq("sortSwitches force-asc puts lightest first and unspecified force last", [
+    (initialForceGf(byForce[0].forceRange) ?? 999) <= (initialForceGf(byForce[1].forceRange) ?? 999),
+    byForce.at(-1)?.id,
+  ], [true, "custom-no-force"]);
+
+  // Physical section grouping across all 8 SwitchGroupBy modes
+  const modes = ["origin", "preset", "sound", "flux", "travel", "force", "brand", "none"] as const;
+  for (const mode of modes) {
+    const groups = groupSwitches(BUILTIN_SWITCH_CATALOG, mode);
+    const total = groups.reduce((acc, g) => acc + g.switches.length, 0);
+    eq(`groupSwitches("${mode}") partitions all switches without loss or duplication`, total, BUILTIN_SWITCH_CATALOG.length);
+  }
+  const byOrigin = groupSwitches(BUILTIN_SWITCH_CATALOG, "origin");
+  eq("groupSwitches('origin') separates Native and 3rd-Party into distinct sections", byOrigin.map((g) => g.id), ["origin-native", "origin-third-party"]);
+  const byPreset = groupSwitches(BUILTIN_SWITCH_CATALOG, "preset");
+  eq("groupSwitches('preset') creates one section per populated firmware LUT (#0..#5)", byPreset.length, 6);
+  const byNone = groupSwitches(BUILTIN_SWITCH_CATALOG, "none");
+  eq("groupSwitches('none') returns a single ungrouped section", byNone.length, 1);
+  eq("groupSwitches on empty list returns []", groupSwitches([], "sound").length, 0);
+
+  // Expanded 150+ HE switch database integrity, stock switches, Six Realms trio & PCB depth calibration
+  const hexRe = /^#[0-9a-f]{6}$/i;
+  const uniqueIds = new Set(BUILTIN_SWITCH_CATALOG.map((s) => s.id));
+  eq("third-party HE switch database has >= 150 unique switches with valid stem & housing hex colours", [
+    THIRD_PARTY_SWITCHES.length >= 150,
+    uniqueIds.size === BUILTIN_SWITCH_CATALOG.length,
+    BUILTIN_SWITCH_CATALOG.every((s) => hexRe.test(s.color) && hexRe.test(s.housingColor ?? "")),
+  ], [true, true, true]);
+
+  // Every sound profile (incl. creamy) is populated and filterable
+  for (const sp of ["thocky", "creamy", "clacky", "muted", "silent"] as const) {
+    const list = filterSwitches(BUILTIN_SWITCH_CATALOG, { sounds: [sp] });
+    eq(`sound profile "${sp}" is populated in switch catalog`, list.length > 0, true);
+  }
+
+  // Stock switches for each supported keyboard + board-aware recommended sort order
+  const creamyJade = BUILTIN_SWITCH_CATALOG.find((s) => s.id === "epomaker-creamy-jade");
+  const duskrise = BUILTIN_SWITCH_CATALOG.find((s) => s.id === "epomaker-duskrise");
+  const wingChun = BUILTIN_SWITCH_CATALOG.find((s) => s.id === "leobog-wing-chun");
+  eq("board stock switches (Creamy Jade, Duskrise, Wing Chun) are tagged for their keyboards", [
+    Boolean(creamyJade?.stockFor?.includes("epomaker-g84-he-jis")),
+    Boolean(duskrise?.stockFor?.includes("epomaker-g84-he-jis")),
+    Boolean(wingChun?.stockFor?.includes("aula-win68-he-max")),
+  ], [true, true, true]);
+  const g84Sorted = sortSwitches(BUILTIN_SWITCH_CATALOG, "recommended", "epomaker-g84-he-jis");
+  eq("sortSwitches('recommended', boardId) surfaces board stock switches right after native presets", [
+    g84Sorted[6]?.id,
+    g84Sorted[7]?.id,
+  ], ["epomaker-creamy-jade", "epomaker-duskrise"]);
+
+  // OFF Studio x TNT Six Realms trio + PCB thickness flux scaling
+  const srSilent = BUILTIN_SWITCH_CATALOG.find((s) => s.id === "off-tnt-six-realms-silent")!;
+  const srSilentPro = BUILTIN_SWITCH_CATALOG.find((s) => s.id === "off-tnt-six-realms-silent-pro")!;
+  const srHifi = BUILTIN_SWITCH_CATALOG.find((s) => s.id === "off-tnt-six-realms-hifi")!;
+  eq("Six Realms trio exists and maps to KOM (#5) or Jade Pro (#2) at standard 1.6 mm PCB", [
+    matchFirmwarePreset(srSilent, undefined, 1.6).presetId,
+    matchFirmwarePreset(srSilentPro, undefined, 1.6).presetId,
+    matchFirmwarePreset(srHifi, undefined, 1.6).presetId,
+  ], [5, 2, 5]);
+  eq("Six Realms Silent Pro shifts from #2 Jade Pro (1.6 mm) to #5 KOM on a thicker 1.85 mm PCB and #1 Jade on thin 1.2 mm PCB", [
+    matchFirmwarePreset(srSilentPro, undefined, 1.2).presetId,
+    matchFirmwarePreset(srSilentPro, undefined, 1.6).presetId,
+    matchFirmwarePreset(srSilentPro, undefined, 1.85).presetId,
+  ], [1, 2, 5]);
+  eq("fluxScaleForPcb scales >1 for thin 1.2 mm, 1.0 at 1.6 mm, <1 for thick 2.0 mm", [
+    fluxScaleForPcb(1.2) > 1.2,
+    Math.abs(fluxScaleForPcb(1.6) - 1.0) < 1e-6,
+    fluxScaleForPcb(2.0) < 0.85,
+  ], [true, true, true]);
+
+  // Live peak PCB depth estimator
+  const estNeed = estimatePcbDepthFromPeak({ peakMm: 0.05, maxTravelMm: 3.3, activePresetId: 1, switchSpec: srSilentPro });
+  const estSat = estimatePcbDepthFromPeak({ peakMm: 3.3, maxTravelMm: 3.3, activePresetId: 5, switchSpec: srSilentPro });
+  const estStd = estimatePcbDepthFromPeak({ peakMm: 2.89, maxTravelMm: 3.3, activePresetId: 1, switchSpec: srSilentPro });
+  const estThick = estimatePcbDepthFromPeak({ peakMm: 2.45, maxTravelMm: 3.3, activePresetId: 1, switchSpec: srSilentPro });
+  eq("estimatePcbDepthFromPeak distinguishes need-press, saturated, standard 1.6 mm, and thick ~1.95 mm PCBs", [
+    estNeed.status,
+    estSat.status,
+    estStd.status,
+    Math.abs((estStd.estimatedPcbMm ?? 0) - 1.6) <= 0.05,
+    estThick.status,
+    (estThick.estimatedPcbMm ?? 0) >= 1.85 && (estThick.estimatedPcbMm ?? 0) <= 2.05,
+    estThick.recommendedPresetId,
+  ], ["need-press", "saturated", "ok", true, "ok", true, 5]);
+}
+
+
 // Cooperative AbortSignal cancellation during multi-page reads (tab-switch responsiveness)
 {
   const ac = new AbortController();
@@ -1305,6 +1479,226 @@ eq("Short 3.2mm S-down custom switch emits deadzoneHint & polarityWarning", [Boo
   ], [true, true, true]);
 
   await drvRev.close();
+}
+
+// ---- RY5088 SUBOP 252 (switch type) deep-sleep staging buffer regression tests ----
+{
+  const trSw = new MockG84Transport();
+  const makeDrv = () => new EpomakerDriver(def, trSw, core, {
+    sendDelayMs: 0, readDelayMs: 0, vendorSleepMs: 0, flashCommitMs: 0, livePacketDelayMs: 0,
+  });
+
+  // Session 1: assign Jade Pro (#2) to the entire keyboard
+  const drv1 = makeDrv();
+  await drv1.open();
+  await drv1.setSwitchType(drv1.keyIds, 2);
+  await drv1.close();
+
+  // Keyboard enters deep sleep / power cycles: staging RAM is zeroed while flash keeps active table
+  trSw.simulateDeepSleep();
+
+  // Session 2: new Viber session changes only WASD to TTC Magneto (#5)
+  const drv2 = makeDrv();
+  await drv2.open();
+  const ksBefore = await drv2.getKeySettings();
+  eq("new session after deep sleep reads saved switches from flash", [
+    ksBefore.esc.switchType, ksBefore.w.switchType, ksBefore.space.switchType,
+  ], [2, 2, 2]);
+
+  await drv2.setSwitchType(["w", "a", "s", "d"], 5);
+  const ksAfterPartial = await drv2.getKeySettings();
+  const otherKeysAllKept = drv2.keyIds
+    .filter((id) => !["w", "a", "s", "d"].includes(id))
+    .every((id) => ksAfterPartial[id].switchType === 2);
+  eq("partial setSwitchType after deep sleep preserves all other keys' switches", [
+    ksAfterPartial.w.switchType,
+    ksAfterPartial.a.switchType,
+    ksAfterPartial.s.switchType,
+    ksAfterPartial.d.switchType,
+    otherKeysAllKept,
+  ], [5, 5, 5, 5, true]);
+
+  // Deep sleep again, then reset only W back to Outemu (#0)
+  trSw.simulateDeepSleep();
+  await drv2.setSwitchType(["w"], 0);
+  const ksAfterZero = await drv2.getKeySettings();
+  eq("resetting one key to preset #0 after deep sleep keeps all other keys intact", [
+    ksAfterZero.w.switchType,
+    ksAfterZero.a.switchType,
+    ksAfterZero.esc.switchType,
+    ksAfterZero.space.switchType,
+  ], [0, 5, 2, 2]);
+
+  // Mid-batch write failure leaves an uncommitted value in staging RAM for W (active is #0);
+  // the next setSwitchType must resync zero slots so W doesn't resurrect the uncommitted preset.
+  const origSendSw = trSw.sendFeature.bind(trSw);
+  let switchWrites = 0;
+  trSw.sendFeature = async (pkt: Uint8Array) => {
+    if (pkt[0] === 0x65 && pkt[1] === SUBOP.switchType) {
+      switchWrites += 1;
+      if (switchWrites === 2) throw new Error("simulated RF drop mid-batch");
+    }
+    return origSendSw(pkt);
+  };
+  let midBatchFailed = false;
+  try { await drv2.setSwitchType(["w", "a"], 4); } catch { midBatchFailed = true; }
+  trSw.sendFeature = origSendSw;
+  // W is still 0 in active flash, but staging RAM now has dirty uncommitted byte on first slot written
+  const wSlot = def.layout.flat().find((k) => k.id === "w")!.slot as number;
+  trSw.switchTypeStaging[wSlot] = 4; // guarantee dirty staging byte on W
+  await drv2.setSwitchType(["space"], 3);
+  const ksAfterRecover = await drv2.getKeySettings();
+  eq("post-error setSwitchType resyncs zero slots and prevents stale staging leak", [
+    midBatchFailed,
+    ksAfterRecover.w.switchType,
+    ksAfterRecover.space.switchType,
+    ksAfterRecover.esc.switchType,
+  ], [true, 0, 3, 2]);
+
+  // Switch calibration is stored in one global RY5088 flash sector shared across all profiles:
+  // switching profiles does NOT require re-staging zero slots when staging is already in sync.
+  const before = trSw.sent.length;
+  await drv2.setActiveProfile(1);
+  await drv2.setSwitchType(["esc"], 1);
+  const staged = trSw.sent.slice(before).filter((p) => p[0] === 0x65 && p[1] === SUBOP.switchType).length;
+  const nonZero = Object.values(await drv2.getKeySettings()).filter((k) => k.switchType !== 0).length;
+  eq("partial setSwitchType skips zero slots once staging is synced (even across profile switch)", staged, nonZero);
+
+  // Fresh session after an uncommitted staging write (e.g. from another host/aborted batch):
+  // first partial write re-stages zero slots so stale staging bytes cannot leak.
+  const drvFresh = makeDrv();
+  await drvFresh.open();
+  trSw.switchTypeStaging[wSlot] = 2; // W is 0 in active flash, dirty in staging RAM
+  const beforeFresh = trSw.sent.length;
+  await drvFresh.setSwitchType(["esc"], 1);
+  const freshWrites = trSw.sent.slice(beforeFresh).filter((p) => p[0] === 0x65 && p[1] === SUBOP.switchType);
+  const ksAfterFresh = await drvFresh.getKeySettings();
+  eq("first partial setSwitchType in a new session resyncs zero slots and commits on a non-zero slot", [
+    ksAfterFresh.w.switchType,
+    ksAfterFresh.esc.switchType,
+    ksAfterFresh.space.switchType,
+    freshWrites.at(-1)?.[4],
+    (freshWrites.at(-1)?.[8] ?? 0) > 0,
+  ], [0, 1, 3, 1, true]);
+  await drvFresh.close();
+
+  // cloneProfile skips redundant SUBOP 252 writes when driver.switchesGlobal is true
+  const beforeClone = trSw.sent.length;
+  await cloneProfile(drv2, 1, 0);
+  const cloneSwitchWrites = trSw.sent.slice(beforeClone).filter((p) => p[0] === 0x65 && p[1] === SUBOP.switchType).length;
+  eq("cloneProfile skips rewriting global switch types on Epomaker", cloneSwitchWrites, 0);
+  trSw.profile = 0;
+
+  // Transient busy 0xE5 echo on sub_op=252 retries and succeeds
+  let echoLeft = 2;
+  trSw.sendFeature = async (pkt: Uint8Array) => {
+    if (pkt[0] === 0xe5 && pkt[1] === SUBOP.switchType && pkt[3] === 0 && echoLeft > 0) {
+      echoLeft -= 1;
+      // Echo our own 0xE5 request verbatim like busy RY5088 firmware
+      trSw.sent.push(pkt.slice());
+      (trSw as unknown as { lastReply: Uint8Array }).lastReply = pkt.slice();
+      return;
+    }
+    return origSendSw(pkt);
+  };
+  await drv2.setSwitchType(["esc"], 1);
+  trSw.sendFeature = origSendSw;
+  const ksAfterTransientEcho = await drv2.getKeySettings();
+  eq("transient 0xE5 busy echo retries cleanly without corrupting switches", [
+    echoLeft,
+    ksAfterTransientEcho.esc.switchType,
+    ksAfterTransientEcho.space.switchType,
+    ksAfterTransientEcho.a.switchType,
+  ], [0, 1, 3, 5]);
+
+  // Persistent 0xE5 echo aborts setSwitchType before sending any 0x65 writes
+  trSw.sent = [];
+  trSw.sendFeature = async (pkt: Uint8Array) => {
+    if (pkt[0] === 0xe5 && pkt[1] === SUBOP.switchType) {
+      trSw.sent.push(pkt.slice());
+      (trSw as unknown as { lastReply: Uint8Array }).lastReply = pkt.slice();
+      return;
+    }
+    return origSendSw(pkt);
+  };
+  let persistentEchoCaught = false;
+  try { await drv2.setSwitchType(["esc"], 4); } catch { persistentEchoCaught = true; }
+  trSw.sendFeature = origSendSw;
+  const wroteAny65 = trSw.sent.some((p) => p[0] === 0x65);
+  const ksAfterAbort = await drv2.getKeySettings();
+  eq("persistent 0xE5 echo aborts setSwitchType without writing to flash", [
+    persistentEchoCaught,
+    wroteAny65,
+    ksAfterAbort.esc.switchType,
+    ksAfterAbort.space.switchType,
+  ], [true, false, 1, 3]);
+
+  await drv2.close();
+}
+
+// ---- Quick use-case presets & Press-to-bind DOM code resolver ----
+{
+  const totalKeys = def.layout.flat().length;
+  for (const p of QUICK_PRESETS) {
+    const plan = buildQuickPresetPlan(def, p.id);
+    const covered = new Set(plan.groups.flatMap((g) => g.keys));
+    const sum = plan.groups.reduce((acc, g) => acc + g.keys.length, 0);
+    const inBounds = plan.groups.every((g) =>
+      g.actuation >= def.travel.min && g.actuation <= def.travel.max
+      && (!g.rt.enabled || ((g.rt.press ?? 0) >= def.travel.rtMin && (g.rt.release ?? 0) >= def.travel.rtMin)),
+    );
+    eq(`quick preset "${p.id}" partitions every key cleanly within board travel bounds`, [
+      covered.size, sum, inBounds,
+    ], [totalKeys, totalKeys, true]);
+  }
+  const fpsNoSocd = buildQuickPresetPlan(def, "fps");
+  const fpsWithSocd = buildQuickPresetPlan(def, "fps", { includeSocd: true });
+  eq("FPS preset omits SOCD by default and adds A/D SOCD only when opted in", [
+    fpsNoSocd.socd,
+    fpsWithSocd.socd,
+  ], [undefined, { type: "socd", key: "a", other: "d", mode: 0 }]);
+
+  // Clamping test against a tighter travel definition
+  const tightDef = { ...def, travel: { min: 0.3, max: 1.5, step: 0.1, rtMin: 0.2, rtMax: 1.0 } };
+  const tightFps = buildQuickPresetPlan(tightDef, "fps");
+  const tightTyping = buildQuickPresetPlan(tightDef, "typing");
+  eq("quick presets clamp actuation and RT values to board travel limits", [
+    tightFps.groups[0].actuation,
+    tightFps.groups[0].rt.press,
+    tightTyping.groups[0].actuation,
+  ], [0.3, 0.2, 1.5]);
+
+  // Press-to-bind DOM code resolver against real Epomaker & AULA keycode catalogues
+  const epomakerCat = JSON.parse(readFileSync(join(here, "../public/keycodes/epomaker.json"), "utf8")).keycodes;
+  const aulaCat = JSON.parse(readFileSync(join(here, "../public/keycodes/aula.json"), "utf8")).keycodes;
+  eq("resolveDomCodeKeycode resolves letters, modifiers, Escape, and JIS keys", [
+    resolveDomCodeKeycode("KeyW", epomakerCat)?.code,
+    resolveDomCodeKeycode("Escape", epomakerCat)?.code,
+    resolveDomCodeKeycode("ControlLeft", epomakerCat)?.code,
+    resolveDomCodeKeycode("IntlYen", epomakerCat)?.code,
+    resolveDomCodeKeycode("F13", aulaCat)?.code,
+  ], [0x1a, 0x29, 0xe0, 0x89, 0x68]);
+  eq("resolveDomCodeKeycode enforces filter predicate and returns null for unknown codes", [
+    resolveDomCodeKeycode("ControlLeft", epomakerCat, (k) => k.code < 0xe0),
+    resolveDomCodeKeycode("UnknownCode", epomakerCat),
+  ], [null, null]);
+
+  // Appearance presets & custom accent/surface contrast derivation
+  const defDark = computeAppearance(DEFAULT_APPEARANCE, "dark");
+  eq("default appearance emits zero CSS overrides", [Object.keys(defDark.vars).length, isDefaultAppearance(DEFAULT_APPEARANCE)], [0, true]);
+  const brightAccent = computeAppearance({ ...DEFAULT_APPEARANCE, accentId: "custom", customAccent: "#facc15" }, "dark");
+  eq("bright custom accent picks dark button ink (#111) and companion accent-2", [
+    brightAccent.vars["--accent"], brightAccent.vars["--accent-ink"], Boolean(brightAccent.vars["--accent-2"]),
+  ], ["#facc15", "#111", true]);
+  const customLightBg = computeAppearance({ ...DEFAULT_APPEARANCE, surfaceId: "custom", customBg: "#eef4ff" }, "dark");
+  const customDarkBg = computeAppearance({ ...DEFAULT_APPEARANCE, surfaceId: "custom", customBg: "#0a0d14" }, "light");
+  eq("custom background auto-selects readable text ink & color-scheme", [
+    customLightBg.forcedScheme, customLightBg.vars["--text"],
+    customDarkBg.forcedScheme, customDarkBg.vars["--text"],
+  ], ["light", "#1b1e27", "dark", "#eceef4"]);
+  eq("normalizeHex validates 6-digit hex and falls back cleanly", [
+    normalizeHex("#AAbbCC", "#000000"), normalizeHex("not-a-color", "#123456"),
+  ], ["#aabbcc", "#123456"]);
 }
 
 console.log(`epomaker driver: ${pass} passed, ${fails.length} failed`);

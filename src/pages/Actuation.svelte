@@ -2,6 +2,7 @@
   import ActuationControl from "../components/ActuationControl.svelte";
   import Card from "../components/Card.svelte";
   import FeatureGate from "../components/FeatureGate.svelte";
+  import HelpTip from "../components/HelpTip.svelte";
   import Meter from "../components/Meter.svelte";
   import SelectionHint from "../components/SelectionHint.svelte";
   import Slider from "../components/Slider.svelte";
@@ -101,6 +102,11 @@
         desc={releasePoint
           ? "Ignore tiny sensor noise at the top or bottom of a keypress, or set an independent release point."
           : "Ignore tiny sensor noise at the top or bottom of a keypress."}>
+        {#snippet help()}
+          <HelpTip term="Deadzones & Release point" diagram="deadzone"
+            text="Top deadzone ignores tiny keycap wobble at rest; bottom deadzone adds cushion at full press so minor flux variations don't drop your key. Release point lets a key release higher or lower than where it actuated."
+            tip="Use 0.05–0.15 mm bottom deadzone if a shorter-travel 3rd-party switch feels twitchy when held down." />
+        {/snippet}
         <div class="grid two">
           <TravelDiagram
             label={firstId ? app.keyName(firstId) : "Select a key"}

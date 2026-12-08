@@ -81,6 +81,9 @@ export abstract class Driver {
    *  third-party and custom switches against (the Switches page). Otherwise the UI offers
    *  `switchTypes` as a plain list. */
   readonly switchCatalog: boolean = false;
+  /** True when switch calibration is stored in one global table shared across all onboard profiles
+   *  (e.g. RY5088 flash), rather than per profile. */
+  readonly switchesGlobal: boolean = false;
   /** False when "deadzones" covers only the top/bottom dead zones, without an independent release point. */
   readonly releasePoint: boolean = true;
 

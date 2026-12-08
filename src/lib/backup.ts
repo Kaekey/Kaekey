@@ -69,7 +69,17 @@ export async function exportBackup(
 
   if (driver.has("actuation") || driver.has("rapid_trigger") || driver.has("deadzones")) {
     onProgress?.("Reading actuation & rapid trigger…");
-    backup.keys = await driver.getKeySettings();
+    const rawKeys = await driver.getKeySettings();
+    if (perProfileOnly && driver.switchesGlobal) {
+      backup.keys = Object.fromEntries(
+        Object.entries(rawKeys).map(([id, s]) => {
+          const { switchType: _omitSw, ...rest } = s;
+          return [id, rest];
+        }),
+      );
+    } else {
+      backup.keys = rawKeys;
+    }
   }
 
   if (driver.has("rgb_effects")) {
@@ -126,9 +136,10 @@ export async function exportBackup(
   return backup;
 }
 
-/** Duplicate all per-profile settings (actuation, RT, deadzones, switches, keymaps, advanced keys,
- *  lighting) from `sourceProfile` into `targetProfile` without rewriting global macros, Fn layers,
- *  sleep timers, or polling rate. */
+/** Duplicate all per-profile settings (actuation, RT, deadzones, keymaps, advanced keys, lighting,
+ *  and per-profile switches on boards where switches aren't board-global) from `sourceProfile` into
+ *  `targetProfile` without rewriting global switch tables, macros, Fn layers, sleep timers, or
+ *  polling rate. */
 export async function cloneProfile(
   driver: Driver,
   sourceProfile: number,
