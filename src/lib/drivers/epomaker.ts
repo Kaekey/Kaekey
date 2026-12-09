@@ -169,7 +169,9 @@ export class EpomakerDriver extends Driver {
   setDeadzones(keyIds: string[], change: DeadzoneChange) { return magnetic.setDeadzones(this.ctx, keyIds, change); }
   setSwitchType(keyIds: string[], switchId: number) { return magnetic.setSwitchType(this.ctx, keyIds, switchId); }
   setRapidTrigger(keyIds: string[], change: RapidTriggerChange) { return magnetic.setRapidTrigger(this.ctx, keyIds, change); }
-  telemetry(signal?: AbortSignal): Promise<KeyMap<number>> { return magnetic.telemetry(this.ctx, signal); }
+  telemetry(signal?: AbortSignal, focusKeyId?: string): Promise<KeyMap<number>> {
+    return magnetic.telemetry(this.ctx, signal, focusKeyId);
+  }
 
   // ---- lighting (live, saved, side bar, per-key slots) ---------------------
 

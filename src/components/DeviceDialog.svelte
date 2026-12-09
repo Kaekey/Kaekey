@@ -25,11 +25,19 @@
     return () => clearInterval(timer);
   });
 
+  let refreshing = false;
   async function refreshPaired() {
-    const lists = await Promise.all(DRIVERS.filter((e) => e.paired && e.supported())
-      .map(async (entry) => (await entry.paired!(app.defs).catch(() => [])).map((device) => ({ entry, device }))));
-    paired = lists.flat();
-    scanned = true;
+    if (refreshing) return;
+    refreshing = true;
+    try {
+      const lists = await Promise.all(DRIVERS.filter((e) => e.paired && e.supported())
+        .map(async (entry) => (await entry.paired!(app.defs).catch(() => [])).map((device) => ({ entry, device }))));
+      if (!app.deviceDialogOpen) return;
+      paired = lists.flat();
+      scanned = true;
+    } finally {
+      refreshing = false;
+    }
   }
 
   function pick(entry: DriverEntry) {

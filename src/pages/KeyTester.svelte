@@ -1,13 +1,15 @@
 <script lang="ts">
-  import { untrack } from "svelte";
   import Card from "../components/Card.svelte";
   import FeatureGate from "../components/FeatureGate.svelte";
   import Meter from "../components/Meter.svelte";
-  import TravelWaveform from "../components/TravelWaveform.svelte";
+  import TravelWaveform, { type TravelSample } from "../components/TravelWaveform.svelte";
   import { app } from "../lib/state.svelte";
   import type { KeyMap } from "../lib/types";
 
-  const HISTORY_LEN = 120; // ~4 s at 30 Hz
+  const WINDOW_OPTIONS = [1000, 2000, 4000] as const;
+  const MAX_HISTORY_MS = 4500;
+  const MAX_SAMPLES = 2400; // >500 Hz for 4.5 s without ever truncating detail
+
   const max = $derived(app.def!.travel.max);
   const top = (m: KeyMap<number>) =>
     Object.entries(m).filter(([, v]) => v > 0.005).sort((a, b) => b[1] - a[1]).slice(0, 8);
@@ -15,66 +17,143 @@
   let watchedId = $state<string | null>(null);
   let locked = $state(false);
   let paused = $state(false);
-  let samples = $state<number[]>([]);
+  let windowMs = $state<number>(2000);
+  let samples = $state.raw<TravelSample[]>([]);
+  let renderNow = $state(0);
+  let sampleRateHz = $state(0);
   let presses = $state(0);
+
+  // Non-reactive high-rate buffers updated synchronously on every HID frame so sub-frame
+  // samples (>60 Hz) are never dropped by Svelte effect coalescing.
+  let rawSamples: TravelSample[] = [];
+  let rateTimes: number[] = [];
   let wasPressed = false;
+  let dirty = false;
 
   const watchedCfg = $derived(watchedId ? app.settings?.[watchedId] ?? null : null);
   const watchedPeak = $derived(watchedId ? (app.peaks[watchedId] ?? 0) : 0);
 
+  function resetWaveState() {
+    rawSamples = [];
+    samples = [];
+    presses = 0;
+    wasPressed = false;
+    dirty = true;
+  }
+
   function inspectKey(id: string) {
     watchedId = id;
     locked = true;
-    samples = [];
-    presses = 0;
-    wasPressed = false;
+    resetWaveState();
   }
 
   function clearWave() {
-    samples = [];
-    presses = 0;
-    wasPressed = false;
+    resetWaveState();
   }
 
-  // Track the deepest press per key and push live waveform samples for the active key.
+  // Engage single-page turbo telemetry whenever a key is being watched on Key Tester.
   $effect(() => {
-    const tel = app.telemetry;
-    untrack(() => {
+    app.telemetryFocus = watchedId ? { keyId: watchedId, locked } : null;
+    return () => { app.telemetryFocus = null; };
+  });
+
+  // Reset watched key if the connected keyboard changes.
+  $effect(() => {
+    const defId = app.def?.id;
+    if (!defId || (watchedId && !app.driver?.keyIds.includes(watchedId))) {
+      watchedId = null;
+      locked = false;
+      resetWaveState();
+    }
+  });
+
+  // Synchronously ingest every incoming telemetry frame without dropping sub-frame samples,
+  // then flush to the SVG waveform at display refresh rate.
+  $effect(() => {
+    const off = app.onTelemetry((frame, t) => {
+      // Track live measured polling rate over a 1 s sliding window.
+      rateTimes.push(t);
+      const rateCutoff = t - 1000;
+      while (rateTimes.length > 0 && rateTimes[0] < rateCutoff) rateTimes.shift();
+
       let deepestId: string | null = null;
       let deepestVal = 0.05;
-      for (const [id, v] of Object.entries(tel)) {
+      for (const [id, v] of Object.entries(frame)) {
         if (v > (app.peaks[id] ?? 0)) app.peaks[id] = v;
         if (v > deepestVal) { deepestVal = v; deepestId = id; }
       }
+
       if (!locked && deepestId && deepestId !== watchedId) {
         watchedId = deepestId;
-        samples = [];
+        rawSamples = [];
         presses = 0;
         wasPressed = false;
       }
-      if (!paused && watchedId) {
-        const cur = tel[watchedId] ?? 0;
+
+      if (!paused && watchedId && Object.prototype.hasOwnProperty.call(frame, watchedId)) {
+        const cur = frame[watchedId] ?? 0;
         const act = app.settings?.[watchedId]?.actuation ?? 1.5;
         const isDown = cur >= act;
         if (isDown && !wasPressed) presses += 1;
         wasPressed = isDown;
-        const next = samples.length >= HISTORY_LEN ? samples.slice(samples.length - HISTORY_LEN + 1) : [...samples];
-        next.push(cur);
-        samples = next;
+
+        rawSamples.push({ t, v: cur });
+        const histCutoff = t - MAX_HISTORY_MS;
+        let drop = 0;
+        while (drop < rawSamples.length - 2 && rawSamples[drop + 1].t < histCutoff) drop++;
+        if (rawSamples.length - drop > MAX_SAMPLES) drop = rawSamples.length - MAX_SAMPLES;
+        if (drop > 0) rawSamples.splice(0, drop);
+        dirty = true;
       }
     });
+
+    let rafId = 0;
+    let lastRateUpdate = 0;
+    const flush = (frameNow: number) => {
+      if (!paused) {
+        if (dirty) {
+          samples = rawSamples.slice();
+          dirty = false;
+        }
+        renderNow = performance.now();
+      }
+      if (frameNow - lastRateUpdate >= 250) {
+        lastRateUpdate = frameNow;
+        const cutoff = performance.now() - 1000;
+        while (rateTimes.length > 0 && rateTimes[0] < cutoff) rateTimes.shift();
+        sampleRateHz = rateTimes.length;
+      }
+      rafId = requestAnimationFrame(flush);
+    };
+    rafId = requestAnimationFrame(flush);
+
+    return () => {
+      off();
+      cancelAnimationFrame(rafId);
+    };
   });
 </script>
 
 <div class="page">
   <FeatureGate feature="telemetry">
     <Card title="Travel waveform & press debugger"
-      desc="Real-time analog depth graph for the last pressed key (click any key below to lock it).">
+      desc="High-rate analog depth graph for the active key (click any key below to lock it for maximum polling speed).">
       {#snippet actions()}
         <div class="row gap wrap">
           {#if app.driver?.wireless}
-            <span class="badge off" title="Paced for 2.4 GHz wireless stability — plug in USB for ~30 Hz">2.4G · ~8 Hz</span>
+            <span class="badge off" title="Paced for 2.4 GHz wireless stability — plug in USB for maximum polling rate">2.4G</span>
           {/if}
+          <div class="row" role="group" aria-label="Waveform time window">
+            {#each WINDOW_OPTIONS as w (w)}
+              <button
+                type="button"
+                class="btn small"
+                class:primary={windowMs === w}
+                class:ghost={windowMs !== w}
+                onclick={() => (windowMs = w)}
+              >{w / 1000}s</button>
+            {/each}
+          </div>
           {#if locked && watchedId}
             <button class="btn small ghost" onclick={() => (locked = false)}>Auto-follow</button>
           {/if}
@@ -88,6 +167,9 @@
         label={watchedId ? app.keyName(watchedId) : "Press any key"}
         {max}
         {samples}
+        {windowMs}
+        now={renderNow}
+        {sampleRateHz}
         actuation={watchedCfg?.actuation ?? 2.0}
         release={watchedCfg?.release ?? null}
         topDeadzone={watchedCfg?.topDeadzone ?? 0}

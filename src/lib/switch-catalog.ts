@@ -37,6 +37,8 @@ export interface CatalogSwitch {
   origin: SwitchOrigin;
   /** Non-null only for the 6 factory LUT profiles stored directly in RY5088 flash (0..5). */
   nativePresetId?: number;
+  /** Optional factory-calibrated preset override (e.g. stock Epomaker switches calibrated on Outemu #0). */
+  recommendedPresetId?: number;
   /** Stem hex color (used as the switch accent color and center cross stem in SwitchIcon). */
   color: string;
   /** Outer top-housing hex color for the top-down SwitchIcon view. */
@@ -207,7 +209,7 @@ export const NATIVE_SWITCH_PRESETS: readonly CatalogSwitch[] = [
     brand: "Outemu",
     origin: "native",
     nativePresetId: 0,
-    color: SWITCH_PRESET_COLORS[0],
+    color: "#9aa1b2",
     housingColor: "#e2e8f0",
     translucent: true,
     boxStem: true,
@@ -225,10 +227,10 @@ export const NATIVE_SWITCH_PRESETS: readonly CatalogSwitch[] = [
     brand: "Gateron",
     origin: "native",
     nativePresetId: 1,
-    color: SWITCH_PRESET_COLORS[1],
+    color: "#34d399",
     housingColor: "#d1fae5",
     translucent: true,
-    boxStem: true,
+    boxStem: false,
     travelMm: 3.5,
     initFluxGs: 120,
     bottomFluxGs: 750,
@@ -243,10 +245,10 @@ export const NATIVE_SWITCH_PRESETS: readonly CatalogSwitch[] = [
     brand: "Gateron",
     origin: "native",
     nativePresetId: 2,
-    color: SWITCH_PRESET_COLORS[2],
-    housingColor: "#cffafe",
+    color: "#2dd4bf",
+    housingColor: "#ccfbf1",
     translucent: true,
-    boxStem: true,
+    boxStem: false,
     travelMm: 3.5,
     initFluxGs: 120,
     bottomFluxGs: 700,
@@ -261,8 +263,8 @@ export const NATIVE_SWITCH_PRESETS: readonly CatalogSwitch[] = [
     brand: "Gateron",
     origin: "native",
     nativePresetId: 3,
-    color: SWITCH_PRESET_COLORS[3],
-    housingColor: "#dbeafe",
+    color: "#10b981",
+    housingColor: "#dcfce7",
     translucent: true,
     boxStem: true,
     travelMm: 3.5,
@@ -271,7 +273,7 @@ export const NATIVE_SWITCH_PRESETS: readonly CatalogSwitch[] = [
     forceRange: "36–50 gf",
     sound: "clacky",
     polarity: "N-down",
-    notes: "Esports-tuned Jade Gaming (磁玉gaming) with crisp bottom-out. 120±8 → 700±30 Gs.",
+    notes: "Esports-tuned Jade Gaming (磁玉gaming) with dual-wall box stem. 120±8 → 700±30 Gs.",
   },
   {
     id: "native-4",
@@ -279,9 +281,9 @@ export const NATIVE_SWITCH_PRESETS: readonly CatalogSwitch[] = [
     brand: "TTC",
     origin: "native",
     nativePresetId: 4,
-    color: SWITCH_PRESET_COLORS[4],
-    housingColor: "#ede9fe",
-    translucent: false,
+    color: "#3b82f6",
+    housingColor: "#dbeafe",
+    translucent: true,
     boxStem: true,
     travelMm: 3.5,
     initFluxGs: 90,
@@ -289,7 +291,7 @@ export const NATIVE_SWITCH_PRESETS: readonly CatalogSwitch[] = [
     forceRange: "32–50 gf",
     sound: "muted",
     polarity: "N-down",
-    notes: "Full-POM low-flux linear (天王) with soft elastic dampening. 90±15 → 480±70 Gs.",
+    notes: "Clear PC top, blue stem low-flux linear (天王) with soft elastic dampening. 90±15 → 480±70 Gs.",
   },
   {
     id: "native-5",
@@ -297,8 +299,8 @@ export const NATIVE_SWITCH_PRESETS: readonly CatalogSwitch[] = [
     brand: "TTC",
     origin: "native",
     nativePresetId: 5,
-    color: SWITCH_PRESET_COLORS[5],
-    housingColor: "#fef3c7",
+    color: "#dc2626",
+    housingColor: "#c4b5fd",
     translucent: true,
     boxStem: true,
     travelMm: 3.45,
@@ -307,7 +309,7 @@ export const NATIVE_SWITCH_PRESETS: readonly CatalogSwitch[] = [
     forceRange: "35–48 gf",
     sound: "clacky",
     polarity: "N-down",
-    notes: "King of Magnetic (万磁王) mortise-tenon housing. 90–100±15 → 480–640±60 Gs.",
+    notes: "King of Magnetic (万磁王) mortise-tenon housing, crimson/purple Magneto theme. 90–100±15 → 480–640±60 Gs.",
   },
 ];
 
@@ -331,6 +333,7 @@ export function matchFirmwarePreset(
     bottomFluxGs: number;
     polarity?: MagnetPolarity;
     measuredPcbMm?: number;
+    recommendedPresetId?: number;
   },
   nativePresetId?: number,
   pcbThicknessMm = STANDARD_PCB_MM,
@@ -355,6 +358,30 @@ export function matchFirmwarePreset(
       bottomFluxDiffGs: 0,
       effectiveInitFluxGs: Math.round(p.initFluxGs * pcbScale),
       effectiveBottomFluxGs: Math.round(p.bottomFluxGs * pcbScale),
+      pcbScale,
+      polarityWarning,
+    };
+  }
+
+  // Factory-calibrated OEM switches (e.g. stock Epomaker switches calibrated on Outemu #0)
+  // bind directly to their known firmware preset curve.
+  if (
+    spec.recommendedPresetId != null &&
+    spec.recommendedPresetId >= 0 &&
+    spec.recommendedPresetId < NATIVE_SWITCH_PRESETS.length
+  ) {
+    const p = NATIVE_SWITCH_PRESETS[spec.recommendedPresetId];
+    const travelDiffMm = Math.round((spec.travelMm - p.travelMm) * 100) / 100;
+    const bottomFluxDiffGs = Math.round(effBottom - p.bottomFluxGs);
+    return {
+      presetId: p.nativePresetId!,
+      presetName: p.name,
+      score: 96,
+      quality: "close",
+      travelDiffMm,
+      bottomFluxDiffGs,
+      effectiveInitFluxGs: Math.round(effInit),
+      effectiveBottomFluxGs: Math.round(effBottom),
       pcbScale,
       polarityWarning,
     };

@@ -91,7 +91,21 @@ export async function setSwitchType(ctx: AulaContext, keyIds: string[], switchId
 
 // ---- live travel -------------------------------------------------------------
 
-export async function telemetry(ctx: AulaContext): Promise<KeyMap<number>> {
+export async function telemetry(ctx: AulaContext, focusKeyId?: string): Promise<KeyMap<number>> {
+  const focusPos = focusKeyId != null ? ctx.pos.get(focusKeyId) : undefined;
+  if (focusPos) {
+    const focusIdx = ctx.core.matrixIndex(focusPos[0], focusPos[1]);
+    const half: 1 | 2 = focusIdx < 64 ? 1 : 2;
+    const base = half === 1 ? 0 : 64;
+    const t = ctx.core.decodeTelemetry(await ctx.ask(ctx.core.telemetry(TELEMETRY.travelUm, half)));
+    if (t.mode !== TELEMETRY.travelUm) throw new Error(`telemetry reply for mode ${t.mode}`);
+    const out: KeyMap<number> = {};
+    for (const [id, [row, col]] of ctx.pos) {
+      const idx = ctx.core.matrixIndex(row, col);
+      if (idx >= base && idx < base + t.values.length) out[id] = t.values[idx - base] / 1000;
+    }
+    return out;
+  }
   const grid: number[] = [];
   for (const half of [1, 2] as const) {
     const t = ctx.core.decodeTelemetry(await ctx.ask(ctx.core.telemetry(TELEMETRY.travelUm, half)));

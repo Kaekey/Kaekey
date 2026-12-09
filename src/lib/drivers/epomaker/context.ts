@@ -17,6 +17,8 @@ function isExactPacketEcho(reply: Uint8Array, req: Uint8Array): boolean {
 export interface EpomakerTiming {
   sendDelayMs?: number;
   readDelayMs?: number;
+  telemetrySendDelayMs?: number;
+  telemetryReadDelayMs?: number;
   vendorSleepMs?: number;
   flashCommitMs?: number;
   livePacketDelayMs?: number;
@@ -30,8 +32,13 @@ export class EpomakerContext {
   readonly sync = new Map<string, number[]>();
   readonly idBySlot = new Map<number, string>();
   readonly defaultCode = new Map<number, number>();
+  /** Non-empty 64-byte live-travel pages (each page covers 32 slots, 2 bytes/slot). */
+  readonly liveTravelPages: readonly number[];
+  readonly keysByTravelPage: ReadonlyMap<number, readonly [string, number][]>;
   readonly sendDelayMs: number;
   readonly readDelayMs: number;
+  readonly telemetrySendDelayMs: number;
+  readonly telemetryReadDelayMs: number;
   readonly vendorSleepMs: number;
   readonly flashCommitMs: number;
   readonly livePacketDelayMs: number;
@@ -59,6 +66,10 @@ export class EpomakerContext {
     this.core = core;
     this.sendDelayMs = timing.sendDelayMs ?? 10;
     this.readDelayMs = timing.readDelayMs ?? 10;
+    // Live travel (0xE5 sub_op=0x09) reads directly from MCU RAM rather than flash, so it needs
+    // far less settling time than general flash/EEPROM queries.
+    this.telemetrySendDelayMs = timing.telemetrySendDelayMs ?? 0;
+    this.telemetryReadDelayMs = timing.telemetryReadDelayMs ?? Math.min(2, this.readDelayMs);
     this.vendorSleepMs = timing.vendorSleepMs ?? 100;
     this.flashCommitMs = timing.flashCommitMs ?? 250;
     this.livePacketDelayMs = timing.livePacketDelayMs ?? 2;
@@ -66,12 +77,17 @@ export class EpomakerContext {
     this.comboKey = `kaekey.epomaker.comboBurst.${definition.id}`;
     this.legacyComboKey = `viber.epomaker.comboBurst.${definition.id}`;
 
+    const byPage = new Map<number, [string, number][]>();
     for (const k of definition.layout.flat()) {
       if (typeof k.slot !== "number" || k.slot < 0 || k.slot >= TOTAL_MATRIX_SLOTS) {
         throw new Error(`key "${k.id}" has no valid numeric "slot" (0..127) in ${definition.id}`);
       }
       this.slot.set(k.id, k.slot);
       this.idBySlot.set(k.slot, k.id);
+      const page = k.slot >> 5;
+      const list = byPage.get(page);
+      if (list) list.push([k.id, k.slot]);
+      else byPage.set(page, [[k.id, k.slot]]);
       if (typeof k.code === "number") this.defaultCode.set(k.slot, k.code & 0xff);
 
       const rawSync = k.sync;
@@ -83,6 +99,8 @@ export class EpomakerContext {
       }
       this.sync.set(k.id, syncIndices as number[]);
     }
+    this.liveTravelPages = [...byPage.keys()].sort((a, b) => a - b);
+    this.keysByTravelPage = byPage;
   }
 
   private checkAborted(signal?: AbortSignal) {
@@ -110,6 +128,21 @@ export class EpomakerContext {
     this.checkAborted(signal);
     await this.sendRaw(packet);
     if (this.readDelayMs > 0) await sleep(this.readDelayMs);
+    return this.transport.receiveFeature();
+  }
+
+  /** Fast RAM-read query for live travel telemetry, with echo-retry if the MCU was momentarily busy. */
+  async queryTelemetryRaw(packet: Uint8Array, signal?: AbortSignal): Promise<Uint8Array> {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      this.checkAborted(signal);
+      await this.sendRaw(packet, this.telemetrySendDelayMs);
+      const waitMs = attempt === 0
+        ? this.telemetryReadDelayMs
+        : Math.max(4, this.telemetryReadDelayMs * 2);
+      if (waitMs > 0) await sleep(waitMs);
+      const reply = await this.transport.receiveFeature();
+      if (!isExactPacketEcho(reply, packet) || attempt === 2) return reply;
+    }
     return this.transport.receiveFeature();
   }
 

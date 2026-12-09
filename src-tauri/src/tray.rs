@@ -17,7 +17,7 @@ use tauri::Emitter;
 
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{App, AppHandle, Manager, Runtime, State, Window, WindowEvent};
+use tauri::{App, AppHandle, Manager, Runtime, Window, WindowEvent};
 
 /// How long the page gets to restore the keyboard's lighting before the app exits regardless.
 const QUIT_GRACE: Duration = Duration::from_secs(2);
@@ -132,14 +132,18 @@ pub fn on_window_event<R: Runtime>(window: &Window<R>, event: &WindowEvent) {
 
 /// Settings: keep running in the tray when the window is closed.
 #[tauri::command]
-pub fn tray_set_close_to_tray(state: State<'_, TrayState<tauri::Wry>>, enabled: bool) {
-    state.close_to_tray.store(enabled, Ordering::SeqCst);
+pub fn tray_set_close_to_tray(app: AppHandle, enabled: bool) {
+    if let Some(state) = app.try_state::<TrayState<tauri::Wry>>() {
+        state.close_to_tray.store(enabled, Ordering::SeqCst);
+    }
 }
 
 /// First line of the tray menu, e.g. the connected keyboard.
 #[tauri::command]
-pub fn tray_set_status(app: AppHandle, state: State<'_, TrayState<tauri::Wry>>, text: String) -> Result<(), String> {
-    state.status.set_text(&text).map_err(|e| e.to_string())?;
+pub fn tray_set_status(app: AppHandle, text: String) -> Result<(), String> {
+    if let Some(state) = app.try_state::<TrayState<tauri::Wry>>() {
+        state.status.set_text(&text).map_err(|e| e.to_string())?;
+    }
     if let Some(tray) = app.tray_by_id("main") {
         let tooltip = if text.is_empty() { "Kaekey".to_string() } else { format!("Kaekey · {text}") };
         let _ = tray.set_tooltip(Some(tooltip));

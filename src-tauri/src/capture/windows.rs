@@ -128,7 +128,12 @@ unsafe fn read_format(fmt: *const WAVEFORMATEX) -> Result<Format, String> {
         (false, 32) => SampleFormat::I32,
         _ => return Err(format!("unsupported audio sample format ({bits}-bit)")),
     };
-    Ok(Format { sample, channels: f.nChannels.max(1) as usize, block_align: f.nBlockAlign as usize })
+    let channels = f.nChannels.max(1) as usize;
+    let block_align = f.nBlockAlign as usize;
+    if block_align < channels * (bits as usize / 8) {
+        return Err(format!("invalid audio block alignment ({block_align})"));
+    }
+    Ok(Format { sample, channels, block_align })
 }
 
 /// Average one interleaved frame to a mono sample in -1..1.
@@ -251,6 +256,10 @@ fn screen_thread(shared: Arc<Shared>, stop: &AtomicBool, started: &mut dyn FnMut
             return Err("couldn't open the screen".into());
         }
         let mem = CreateCompatibleDC(Some(screen));
+        if mem.is_invalid() {
+            ReleaseDC(None, screen);
+            return Err("couldn't create compatible capture DC".into());
+        }
         let info = BITMAPINFO {
             bmiHeader: BITMAPINFOHEADER {
                 biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,

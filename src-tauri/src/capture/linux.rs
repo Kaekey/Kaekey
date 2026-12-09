@@ -187,7 +187,7 @@ fn run_audio_stream(
             let size = d.chunk().size() as usize;
             let offset = d.chunk().offset() as usize;
             let Some(bytes) = d.data() else { return };
-            let Some(bytes) = bytes.get(offset..offset + size) else { return };
+            let Some(bytes) = bytes.get(offset..offset.saturating_add(size)) else { return };
             let Ok(mut ring) = data.shared.ring.lock() else { return };
             let Some(ring) = ring.as_mut() else { return };
             for frame in bytes.chunks_exact(4 * channels) {

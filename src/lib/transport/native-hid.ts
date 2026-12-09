@@ -149,12 +149,19 @@ export const nativeHidBackend: HidBackend = {
   watchDisconnect(device, onLost) {
     const { path, vendorId, productId } = device as NativeDevice;
     let stopped = false;
+    let busy = false;
     const timer = setInterval(async () => {
-      const devices = await list([{ vendorId, productId }]).catch(() => null);
-      if (stopped || !devices || devices.some((d) => d.path === path)) return;
-      stopped = true;
-      clearInterval(timer);
-      onLost();
+      if (stopped || busy) return;
+      busy = true;
+      try {
+        const devices = await list([{ vendorId, productId }]).catch(() => null);
+        if (stopped || !devices || devices.some((d) => d.path === path)) return;
+        stopped = true;
+        clearInterval(timer);
+        onLost();
+      } finally {
+        busy = false;
+      }
     }, DISCONNECT_POLL_MS);
     return () => { stopped = true; clearInterval(timer); };
   },

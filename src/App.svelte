@@ -147,23 +147,35 @@
   // Selection only makes sense on "select" pages.
   $effect(() => { if (page.keyboard !== "select") app.selection.clear(); });
 
-  // Live telemetry while a live page is open (~30 Hz wired, ~8 Hz on 2.4 GHz wireless,
-  // strictly non-overlapping so slower HID/2.4G transports never build a backlog).
+  // Live telemetry while a live page is open. Uses deadline-based pacing (non-overlapping so
+  // slower transports never queue up) and single-page focused polling on Key Tester for high Hz.
   $effect(() => {
     const driver = app.driver;
+    const isTester = page.id === "tester";
     if (!driver || app.connecting || !page.live || !driver.has("telemetry")) return;
-    const pollMs = driver.wireless ? 120 : 33;
+    const pollMs = isTester
+      ? (driver.wireless ? 30 : 4)
+      : (driver.wireless ? 100 : 16);
     const ac = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     let consecutiveErrors = 0;
+    let lastFullScan = 0;
     const tick = async () => {
       if (ac.signal.aborted) return;
+      const started = performance.now();
+      const focus = isTester ? app.telemetryFocus : null;
+      const fullScanInterval = focus?.locked ? 200 : 80;
+      const useFocus = !!focus && (started - lastFullScan < fullScanInterval);
       try {
-        const frame = await driver.telemetry(ac.signal);
+        const frame = await driver.telemetry(ac.signal, useFocus ? focus.keyId : undefined);
         if (ac.signal.aborted) return;
-        app.telemetry = frame;
+        const now = performance.now();
+        if (!useFocus) lastFullScan = now;
+        app.emitTelemetry(frame, now, useFocus);
+        app.telemetry = useFocus ? { ...app.telemetry, ...frame } : frame;
         consecutiveErrors = 0;
-        timer = setTimeout(tick, pollMs);
+        const waitMs = Math.max(0, pollMs - (now - started));
+        timer = setTimeout(tick, waitMs);
       } catch (e) {
         if (ac.signal.aborted || isAbortError(e)) return;
         consecutiveErrors += 1;

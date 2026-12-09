@@ -296,6 +296,7 @@
     const drv = app.driver;
     if (!drv?.has("rgb_live") || screenRunning || !capture.screen) return;
     if (liveMode !== "none") await stopLive(false);
+    const myToken = ++liveToken;
 
     let session: CaptureSession | null;
     try {
@@ -305,11 +306,10 @@
       return;
     }
     if (!session) return; // cancelled
-    if (app.driver !== drv) { void session.stop(); return; }
+    if (liveToken !== myToken || app.driver !== drv) { void session.stop(); return; }
 
     activeCapture = session;
     liveMode = "screen";
-    const myToken = ++liveToken;
     toast("Screen sync started", "ok", 1600);
     const screenIntervalMs = drv.wireless ? 180 : 50;
     const { width: w, height: h } = SCREEN_GRID;
@@ -353,6 +353,7 @@
     const drv = app.driver;
     if (!drv?.has("rgb_live") || audioRunning || !capture[source]) return;
     if (liveMode !== "none") await stopLive(false);
+    const myToken = ++liveToken;
 
     let session: CaptureSession;
     try {
@@ -361,11 +362,10 @@
       toast(`Couldn't start audio visualizer: ${(e as Error).message}`, "error");
       return;
     }
-    if (app.driver !== drv) { void session.stop(); return; }
+    if (liveToken !== myToken || app.driver !== drv) { void session.stop(); return; }
 
     activeCapture = session;
     liveMode = "audio";
-    const myToken = ++liveToken;
     toast(source === "mic" ? "Audio visualizer started (Mic)" : "Audio visualizer started (System audio)", "ok", 1600);
     const audioIntervalMs = drv.wireless ? 180 : 42;
 
@@ -413,13 +413,13 @@
     })();
   }
 
-  // Stop any live stream cleanly on page leave or driver disconnect/switch.
+  // Stop any live stream (or pending capture picker) cleanly on page leave or driver disconnect/switch.
   $effect(() => {
     const drv = app.driver;
     return () => {
+      liveToken++;
       if (liveMode === "none") return;
       liveMode = "none";
-      liveToken++;
       cleanupMedia();
       const loop = liveLoop;
       liveLoop = null;

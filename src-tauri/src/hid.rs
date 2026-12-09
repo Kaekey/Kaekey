@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::ffi::CString;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
@@ -38,9 +38,9 @@ enum Command {
 
 #[derive(Default)]
 pub struct HidState {
-    api: Mutex<Option<HidApi>>,
-    workers: Mutex<HashMap<u32, Sender<Command>>>,
-    next_id: AtomicU32,
+    api: Arc<Mutex<Option<HidApi>>>,
+    workers: Arc<Mutex<HashMap<u32, Sender<Command>>>>,
+    next_id: Arc<AtomicU32>,
 }
 
 #[derive(Serialize, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -81,8 +81,8 @@ fn open_error(e: hidapi::HidError) -> String {
     }
 }
 
-fn with_api<T>(state: &HidState, f: impl FnOnce(&mut HidApi) -> Result<T, String>) -> Result<T, String> {
-    let mut guard = state.api.lock().map_err(err)?;
+fn with_api<T>(api_lock: &Mutex<Option<HidApi>>, f: impl FnOnce(&mut HidApi) -> Result<T, String>) -> Result<T, String> {
+    let mut guard = api_lock.lock().map_err(err)?;
     if guard.is_none() {
         *guard = Some(HidApi::new().map_err(err)?);
     }
@@ -190,11 +190,19 @@ fn worker(device: HidDevice, commands: Receiver<Command>, mut reports: Option<Ch
 /// top-level collections (hidapi lists each collection separately on Linux and macOS).
 #[tauri::command]
 pub async fn hid_list(state: State<'_, HidState>, filters: Vec<Filter>) -> Result<Vec<DeviceInfo>, String> {
-    list(&state, &filters)
+    let api = Arc::clone(&state.api);
+    tauri::async_runtime::spawn_blocking(move || list_api(&api, &filters))
+        .await
+        .map_err(err)?
 }
 
+#[cfg(test)]
 fn list(state: &HidState, filters: &[Filter]) -> Result<Vec<DeviceInfo>, String> {
-    with_api(state, |api| {
+    list_api(&state.api, filters)
+}
+
+fn list_api(api_lock: &Mutex<Option<HidApi>>, filters: &[Filter]) -> Result<Vec<DeviceInfo>, String> {
+    with_api(api_lock, |api| {
         api.refresh_devices().map_err(err)?;
         let mut by_path: BTreeMap<String, DeviceInfo> = BTreeMap::new();
         for d in api.device_list() {
@@ -218,23 +226,39 @@ fn list(state: &HidState, filters: &[Filter]) -> Result<Vec<DeviceInfo>, String>
     })
 }
 
+#[cfg(test)]
 fn open(state: &HidState, path: String, reports: Option<Channel<Vec<u8>>>) -> Result<u32, String> {
+    open_inner(&state.api, &state.workers, &state.next_id, path, reports)
+}
+
+fn open_inner(
+    api_lock: &Mutex<Option<HidApi>>,
+    workers: &Mutex<HashMap<u32, Sender<Command>>>,
+    next_id: &AtomicU32,
+    path: String,
+    reports: Option<Channel<Vec<u8>>>,
+) -> Result<u32, String> {
     let c_path = CString::new(path).map_err(err)?;
-    let device = with_api(state, |api| api.open_path(&c_path).map_err(open_error))?;
-    let id = state.next_id.fetch_add(1, Ordering::Relaxed) + 1;
+    let device = with_api(api_lock, |api| api.open_path(&c_path).map_err(open_error))?;
+    let id = next_id.fetch_add(1, Ordering::Relaxed) + 1;
     let (tx, rx) = mpsc::channel();
     thread::Builder::new()
         .name(format!("hid-{id}"))
         .spawn(move || worker(device, rx, reports))
         .map_err(err)?;
-    state.workers.lock().map_err(err)?.insert(id, tx);
+    workers.lock().map_err(err)?.insert(id, tx);
     Ok(id)
 }
 
 /// Open a device for feature reports.
 #[tauri::command]
 pub async fn hid_open(state: State<'_, HidState>, path: String) -> Result<u32, String> {
-    open(&state, path, None)
+    let api = Arc::clone(&state.api);
+    let workers = Arc::clone(&state.workers);
+    let next_id = Arc::clone(&state.next_id);
+    tauri::async_runtime::spawn_blocking(move || open_inner(&api, &workers, &next_id, path, None))
+        .await
+        .map_err(err)?
 }
 
 /// Open a device for output reports, streaming its input reports to `on_report`.
@@ -244,7 +268,12 @@ pub async fn hid_open_reports(
     path: String,
     on_report: Channel<Vec<u8>>,
 ) -> Result<u32, String> {
-    open(&state, path, Some(on_report))
+    let api = Arc::clone(&state.api);
+    let workers = Arc::clone(&state.workers);
+    let next_id = Arc::clone(&state.next_id);
+    tauri::async_runtime::spawn_blocking(move || open_inner(&api, &workers, &next_id, path, Some(on_report)))
+        .await
+        .map_err(err)?
 }
 
 #[tauri::command]

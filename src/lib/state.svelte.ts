@@ -77,6 +77,8 @@ class AppState {
   driverEntry = $state.raw<DriverEntry | null>(null);
   settings = $state<KeyMap<KeySettings> | null>(null);
   telemetry = $state.raw<KeyMap<number>>({});
+  /** Optional key for single-page high-rate telemetry polling (used by KeyTester). */
+  telemetryFocus = $state.raw<{ keyId: string; locked: boolean } | null>(null);
   liveColors = $state<KeyMap<Rgb>>({});
   peaks = $state<KeyMap<number>>({});
   selection = new SvelteSet<string>();
@@ -108,6 +110,7 @@ class AppState {
   private stopWatching: (() => void) | null = null;
   private reconnectUntil = 0;
   private autoConnectBusy = false;
+  private readonly telemetryListeners = new Set<(frame: KeyMap<number>, t: number, partial: boolean) => void>();
   /** Connect to an already-granted keyboard on load / plug-in without opening the picker. */
   autoConnect = $state(store.get("autoConnect") !== "0");
   /** Stops the running live lighting effect (registered by the Lighting page while it's open). */
@@ -117,6 +120,17 @@ class AppState {
   save = $state.raw<SaveStatus>({ state: "idle", label: null, at: 0 });
   /** Keyboard writes still running (the page warns before closing while > 0). */
   writesInFlight = $state(0);
+
+  /** Subscribe synchronously to every incoming HID telemetry frame (never coalesced by animation frames). */
+  onTelemetry(listener: (frame: KeyMap<number>, t: number, partial: boolean) => void): () => void {
+    this.telemetryListeners.add(listener);
+    return () => { this.telemetryListeners.delete(listener); };
+  }
+
+  /** Deliver a newly received telemetry frame to synchronous listeners. */
+  emitTelemetry(frame: KeyMap<number>, t: number, partial: boolean) {
+    for (const listener of this.telemetryListeners) listener(frame, t, partial);
+  }
 
   private static readAppearance(): AppearancePrefs {
     try {
@@ -416,6 +430,10 @@ class AppState {
     this.driverEntry = null;
     this.def = null;
     this.settings = null;
+    this.telemetry = {};
+    this.telemetryFocus = null;
+    this.liveColors = {};
+    this.peaks = {};
     this.profiles = null;
     this.remap.map = null;
     this.advanced = [];

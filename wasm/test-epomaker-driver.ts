@@ -381,11 +381,24 @@ eq("W RT updated", ks2.w, {
 await drv.setRapidTrigger(["w"], { enabled: false });
 eq("W RT disabled", (await drv.getKeySettings()).w.rt, false);
 
-// Telemetry
+// Telemetry (skips empty page 3 on G84 HE, and queries only 1 page when focused on a key)
+const beforeTel = tr.sent.length;
 const tel = await drv.telemetry();
+const fullTelPkts = tr.sent.slice(beforeTel);
+eq("telemetry full-board skips empty page 3 (3 pages, not 4)", fullTelPkts.map((p) => p[3]), [0, 1, 2]);
 eq("telemetry key count", Object.keys(tel).length, 88);
 eq("telemetry W travel", tel.w, 1.45);
 eq("telemetry A rest", tel.a, 0);
+
+const beforeFocusTel = tr.sent.length;
+const focusTel = await drv.telemetry(undefined, "w");
+const focusTelPkts = tr.sent.slice(beforeFocusTel);
+eq("focused telemetry queries only the watched key's single page", [
+  focusTelPkts.length,
+  focusTelPkts[0]?.[3],
+  focusTel.w,
+  focusTel.a,
+], [1, 0, 1.45, 0]);
 
 // Saved lighting & per-key colours
 const light0 = await drv.getLighting();
@@ -979,7 +992,8 @@ const owlabMatch = matchFirmwarePreset(owlab, owlab.nativePresetId);
 eq("Owlab Ti HE funnels to Preset #1 (Magnetic Jade)", [owlabMatch.presetId, owlabMatch.quality], [1, "close"]);
 const astrolink = BUILTIN_SWITCH_CATALOG.find((s) => s.id === "akko-astrolink")!;
 const astroMatch = matchFirmwarePreset(astrolink, astrolink.nativePresetId);
-eq("Akko Astrolink funnels to Preset #5 (TTC Magneto / KOM)", [astroMatch.presetId, astroMatch.quality], [5, "close"]);
+eq("Akko Astrolink (480 Gs @ 1.6mm) funnels to Preset #4 (TTC Uranus)", [astroMatch.presetId, astroMatch.quality], [4, "close"]);
+eq("Akko Astrolink shifts to Preset #5 (KOM) on a thin 1.2mm PCB", matchFirmwarePreset(astrolink, undefined, 1.2).presetId, 5);
 const flipKom = BUILTIN_SWITCH_CATALOG.find((s) => s.id === "ttc-flip-king-kom")!;
 eq("TTC Flip King KOM (480 Gs) funnels to Preset #4 (TTC Uranus)", matchFirmwarePreset(flipKom).presetId, 4);
 const shortCustom = matchFirmwarePreset({ travelMm: 3.2, initFluxGs: 120, bottomFluxGs: 700, polarity: "S-down" });
@@ -1079,15 +1093,19 @@ eq("Short 3.2mm S-down custom switch emits deadzoneHint & polarityWarning", [Boo
     eq(`sound profile "${sp}" is populated in switch catalog`, list.length > 0, true);
   }
 
-  // Stock switches for each supported keyboard + board-aware recommended sort order
-  const creamyJade = BUILTIN_SWITCH_CATALOG.find((s) => s.id === "epomaker-creamy-jade");
-  const duskrise = BUILTIN_SWITCH_CATALOG.find((s) => s.id === "epomaker-duskrise");
-  const wingChun = BUILTIN_SWITCH_CATALOG.find((s) => s.id === "leobog-wing-chun");
+  // Stock switches for each supported keyboard + board-aware recommended sort order + Outemu #0 binding
+  const creamyJade = BUILTIN_SWITCH_CATALOG.find((s) => s.id === "epomaker-creamy-jade")!;
+  const duskrise = BUILTIN_SWITCH_CATALOG.find((s) => s.id === "epomaker-duskrise")!;
+  const wingChun = BUILTIN_SWITCH_CATALOG.find((s) => s.id === "leobog-wing-chun")!;
   eq("board stock switches (Creamy Jade, Duskrise, Wing Chun) are tagged for their keyboards", [
     Boolean(creamyJade?.stockFor?.includes("epomaker-g84-he-jis")),
     Boolean(duskrise?.stockFor?.includes("epomaker-g84-he-jis")),
     Boolean(wingChun?.stockFor?.includes("aula-win68-he-max")),
   ], [true, true, true]);
+  eq("Epomaker Creamy Jade and Duskrise bind directly to Outemu Stock (#0)", [
+    matchFirmwarePreset(creamyJade, creamyJade.nativePresetId, 1.6).presetId,
+    matchFirmwarePreset(duskrise, duskrise.nativePresetId, 1.6).presetId,
+  ], [0, 0]);
   const g84Sorted = sortSwitches(BUILTIN_SWITCH_CATALOG, "recommended", "epomaker-g84-he-jis");
   eq("sortSwitches('recommended', boardId) surfaces board stock switches right after native presets", [
     g84Sorted[6]?.id,
@@ -1098,16 +1116,20 @@ eq("Short 3.2mm S-down custom switch emits deadzoneHint & polarityWarning", [Boo
   const srSilent = BUILTIN_SWITCH_CATALOG.find((s) => s.id === "off-tnt-six-realms-silent")!;
   const srSilentPro = BUILTIN_SWITCH_CATALOG.find((s) => s.id === "off-tnt-six-realms-silent-pro")!;
   const srHifi = BUILTIN_SWITCH_CATALOG.find((s) => s.id === "off-tnt-six-realms-hifi")!;
-  eq("Six Realms trio exists and maps to KOM (#5) or Jade Pro (#2) at standard 1.6 mm PCB", [
+  eq("Six Realms Silent & Silent Pro have transparent electric-blue housings (and white stem on Silent Pro)", [
+    srSilent.housingColor, srSilent.translucent,
+    srSilentPro.housingColor, srSilentPro.translucent, srSilentPro.color,
+  ], ["#2563eb", true, "#2563eb", true, "#f8fafc"]);
+  eq("Six Realms trio maps to KOM (#5) at standard 1.6 mm PCB", [
     matchFirmwarePreset(srSilent, undefined, 1.6).presetId,
     matchFirmwarePreset(srSilentPro, undefined, 1.6).presetId,
     matchFirmwarePreset(srHifi, undefined, 1.6).presetId,
-  ], [5, 2, 5]);
-  eq("Six Realms Silent Pro shifts from #2 Jade Pro (1.6 mm) to #5 KOM on a thicker 1.85 mm PCB and #1 Jade on thin 1.2 mm PCB", [
+  ], [5, 5, 5]);
+  eq("Six Realms Silent Pro shifts across #2 Jade Pro (1.2 mm), #5 KOM (1.6 mm), and #4 Uranus (1.85 mm)", [
     matchFirmwarePreset(srSilentPro, undefined, 1.2).presetId,
     matchFirmwarePreset(srSilentPro, undefined, 1.6).presetId,
     matchFirmwarePreset(srSilentPro, undefined, 1.85).presetId,
-  ], [1, 2, 5]);
+  ], [2, 5, 4]);
   eq("fluxScaleForPcb scales >1 for thin 1.2 mm, 1.0 at 1.6 mm, <1 for thick 2.0 mm", [
     fluxScaleForPcb(1.2) > 1.2,
     Math.abs(fluxScaleForPcb(1.6) - 1.0) < 1e-6,
@@ -1117,8 +1139,8 @@ eq("Short 3.2mm S-down custom switch emits deadzoneHint & polarityWarning", [Boo
   // Live peak PCB depth estimator
   const estNeed = estimatePcbDepthFromPeak({ peakMm: 0.05, maxTravelMm: 3.3, activePresetId: 1, switchSpec: srSilentPro });
   const estSat = estimatePcbDepthFromPeak({ peakMm: 3.3, maxTravelMm: 3.3, activePresetId: 5, switchSpec: srSilentPro });
-  const estStd = estimatePcbDepthFromPeak({ peakMm: 2.89, maxTravelMm: 3.3, activePresetId: 1, switchSpec: srSilentPro });
-  const estThick = estimatePcbDepthFromPeak({ peakMm: 2.45, maxTravelMm: 3.3, activePresetId: 1, switchSpec: srSilentPro });
+  const estStd = estimatePcbDepthFromPeak({ peakMm: 2.45, maxTravelMm: 3.3, activePresetId: 1, switchSpec: srSilentPro });
+  const estThick = estimatePcbDepthFromPeak({ peakMm: 2.06, maxTravelMm: 3.3, activePresetId: 1, switchSpec: srSilentPro });
   eq("estimatePcbDepthFromPeak distinguishes need-press, saturated, standard 1.6 mm, and thick ~1.95 mm PCBs", [
     estNeed.status,
     estSat.status,
@@ -1127,7 +1149,7 @@ eq("Short 3.2mm S-down custom switch emits deadzoneHint & polarityWarning", [Boo
     estThick.status,
     (estThick.estimatedPcbMm ?? 0) >= 1.85 && (estThick.estimatedPcbMm ?? 0) <= 2.05,
     estThick.recommendedPresetId,
-  ], ["need-press", "saturated", "ok", true, "ok", true, 5]);
+  ], ["need-press", "saturated", "ok", true, "ok", true, 4]);
 }
 
 

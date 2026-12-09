@@ -121,8 +121,11 @@ export abstract class Driver {
   }
 
   // ---- live data -----------------------------------------------------------
-  /** Key id -> current travel in mm. */
-  async telemetry(_signal?: AbortSignal): Promise<KeyMap<number>> { throw new FeatureNotImplemented("telemetry"); }
+  /** Key id -> current travel in mm. When `focusKeyId` is set, drivers may poll only that key's
+   *  hardware page (returning a partial map containing at least `focusKeyId`) for higher sample rate. */
+  async telemetry(_signal?: AbortSignal, _focusKeyId?: string): Promise<KeyMap<number>> {
+    throw new FeatureNotImplemented("telemetry");
+  }
 
   // ---- lighting ------------------------------------------------------------
   /** Show colours now; not saved on the keyboard. */

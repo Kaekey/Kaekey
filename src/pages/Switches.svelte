@@ -45,12 +45,20 @@
 
   const STEM_SWATCHES = ["#3ddc97", "#22d3ee", "#8b6cff", "#f43f5e", "#fb923c", "#facc15", "#f8fafc", "#1e293b"];
   const HOUSING_SWATCHES = ["#e2e8f0", "#efe7d6", "#1e293b", "#d1fae5", "#fce7f3", "#dbeafe", "#fef3c7", "#dc2626"];
-  const GROUP_STORAGE_KEY = "viber.switches.groupBy";
+  const GROUP_STORAGE_KEY = "kaekey.switches.groupBy";
+  const LEGACY_GROUP_STORAGE_KEY = "viber.switches.groupBy";
   const VALID_GROUP_KEYS = new Set<string>(Object.keys(GROUP_BY_LABELS));
 
   function readSavedGroupBy(): SwitchGroupBy {
     try {
-      const saved = localStorage.getItem(GROUP_STORAGE_KEY);
+      let saved = localStorage.getItem(GROUP_STORAGE_KEY);
+      if (saved == null) {
+        saved = localStorage.getItem(LEGACY_GROUP_STORAGE_KEY);
+        if (saved != null) {
+          localStorage.setItem(GROUP_STORAGE_KEY, saved);
+          localStorage.removeItem(LEGACY_GROUP_STORAGE_KEY);
+        }
+      }
       if (saved && VALID_GROUP_KEYS.has(saved)) return saved as SwitchGroupBy;
     } catch { /* storage unavailable */ }
     return "origin";
