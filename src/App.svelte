@@ -164,15 +164,21 @@
       if (ac.signal.aborted) return;
       const started = performance.now();
       const focus = isTester ? app.telemetryFocus : null;
-      const fullScanInterval = focus?.locked ? 200 : 80;
-      const useFocus = !!focus && (started - lastFullScan < fullScanInterval);
+      // Never switch pages mid-press (prevents page-switch stalls/bleed on held keys).
+      // While idle: locked keys refresh the full board sparingly; unlocked auto-follow scans quickly.
+      const useFocus = !!focus && (
+        focus.active ||
+        (started - lastFullScan < (focus.locked ? 1500 : 100))
+      );
       try {
         const frame = await driver.telemetry(ac.signal, useFocus ? focus.keyId : undefined);
         if (ac.signal.aborted) return;
         const now = performance.now();
         if (!useFocus) lastFullScan = now;
-        app.emitTelemetry(frame, now, useFocus);
-        app.telemetry = useFocus ? { ...app.telemetry, ...frame } : frame;
+        if (Object.keys(frame).length > 0) {
+          app.emitTelemetry(frame, now, useFocus);
+          app.telemetry = useFocus ? { ...app.telemetry, ...frame } : frame;
+        }
         consecutiveErrors = 0;
         const waitMs = Math.max(0, pollMs - (now - started));
         timer = setTimeout(tick, waitMs);

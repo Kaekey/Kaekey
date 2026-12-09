@@ -14,6 +14,17 @@ function isExactPacketEcho(reply: Uint8Array, req: Uint8Array): boolean {
   return true;
 }
 
+function isValidLiveTravelReply(reply: Uint8Array): boolean {
+  if (reply.length < 64) return false;
+  // Command echo [0xE5, 254, 1, page] for any page
+  if (reply[0] === 0xe5 && reply[1] === 254 && reply[2] === 1 && reply[3] <= 3) return false;
+  // Every 16-bit live-travel value is in 0.01 mm units; >600 (>6.00 mm) means stray/corrupt data.
+  for (let i = 0; i < 64; i += 2) {
+    if ((reply[i] | (reply[i + 1] << 8)) > 600) return false;
+  }
+  return true;
+}
+
 export interface EpomakerTiming {
   sendDelayMs?: number;
   readDelayMs?: number;
@@ -49,6 +60,8 @@ export class EpomakerContext {
   /** Key used before the rename to Kaekey; read once and migrated. */
   private readonly legacyComboKey: string;
   private combos: Record<number, number[]> | null = null;
+  /** Last live-travel page confirmed in the MCU's USB reply buffer (null after any other command). */
+  lastTelemetryPage: number | null = null;
   /**
    * True when the firmware's global SUBOP 252 write-staging RAM buffer is known to match the last
    * committed table (deep sleep zeroes it, which is harmless). False on a new session or after an
@@ -66,10 +79,11 @@ export class EpomakerContext {
     this.core = core;
     this.sendDelayMs = timing.sendDelayMs ?? 10;
     this.readDelayMs = timing.readDelayMs ?? 10;
-    // Live travel (0xE5 sub_op=0x09) reads directly from MCU RAM rather than flash, so it needs
-    // far less settling time than general flash/EEPROM queries.
-    this.telemetrySendDelayMs = timing.telemetrySendDelayMs ?? 0;
-    this.telemetryReadDelayMs = timing.telemetryReadDelayMs ?? Math.min(2, this.readDelayMs);
+    // Live travel (0xE5 sub_op=254) reads from MCU RAM, so repeated polls of the same page need
+    // less wait than flash queries — while page switches still use the full readDelayMs so the
+    // previous page's USB buffer never bleeds into the new page.
+    this.telemetrySendDelayMs = timing.telemetrySendDelayMs ?? Math.min(2, this.sendDelayMs);
+    this.telemetryReadDelayMs = timing.telemetryReadDelayMs ?? Math.min(6, this.readDelayMs);
     this.vendorSleepMs = timing.vendorSleepMs ?? 100;
     this.flashCommitMs = timing.flashCommitMs ?? 250;
     this.livePacketDelayMs = timing.livePacketDelayMs ?? 2;
@@ -119,6 +133,7 @@ export class EpomakerContext {
   }
 
   async sendRaw(packet: Uint8Array, delayMs = this.sendDelayMs) {
+    if (packet[0] !== 0xe5 || packet[1] !== 254) this.lastTelemetryPage = null;
     if (delayMs > 0) await sleep(delayMs);
     await this.transport.sendFeature(packet);
   }
@@ -131,19 +146,48 @@ export class EpomakerContext {
     return this.transport.receiveFeature();
   }
 
-  /** Fast RAM-read query for live travel telemetry, with echo-retry if the MCU was momentarily busy. */
-  async queryTelemetryRaw(packet: Uint8Array, signal?: AbortSignal): Promise<Uint8Array> {
-    for (let attempt = 0; attempt < 3; attempt++) {
-      this.checkAborted(signal);
-      await this.sendRaw(packet, this.telemetrySendDelayMs);
-      const waitMs = attempt === 0
-        ? this.telemetryReadDelayMs
-        : Math.max(4, this.telemetryReadDelayMs * 2);
-      if (waitMs > 0) await sleep(waitMs);
-      const reply = await this.transport.receiveFeature();
-      if (!isExactPacketEcho(reply, packet) || attempt === 2) return reply;
+  /**
+   * RAM-read query for live travel telemetry. Uses full readDelayMs when switching pages so the
+   * previous page's USB reply buffer never bleeds into the new page, retries gently on echoes,
+   * and returns null instead of passing an echoed/corrupt report downstream as 0.00 mm.
+   */
+  async queryTelemetryRaw(packet: Uint8Array, page: number, signal?: AbortSignal): Promise<Uint8Array | null> {
+    const switching = this.lastTelemetryPage !== page;
+    const sendWait = switching ? Math.max(this.telemetrySendDelayMs, Math.min(4, this.sendDelayMs)) : this.telemetrySendDelayMs;
+    const readWait = switching ? Math.max(this.telemetryReadDelayMs, this.readDelayMs) : this.telemetryReadDelayMs;
+
+    this.checkAborted(signal);
+    await this.sendRaw(packet, sendWait);
+    if (readWait > 0) await sleep(readWait);
+    let reply = await this.transport.receiveFeature();
+    if (isValidLiveTravelReply(reply)) {
+      this.lastTelemetryPage = page;
+      return reply;
     }
-    return this.transport.receiveFeature();
+
+    // MCU hadn't finished filling the EP0 reply buffer yet: wait briefly and re-read without re-sending.
+    if (this.readDelayMs > 0) {
+      this.checkAborted(signal);
+      await sleep(Math.max(this.telemetryReadDelayMs, this.readDelayMs));
+      reply = await this.transport.receiveFeature();
+      if (isValidLiveTravelReply(reply)) {
+        this.lastTelemetryPage = page;
+        return reply;
+      }
+    }
+
+    // Final fresh retry with full settle timing.
+    this.checkAborted(signal);
+    await this.sendRaw(packet, this.sendDelayMs);
+    if (this.readDelayMs > 0) await sleep(this.readDelayMs);
+    reply = await this.transport.receiveFeature();
+    if (isValidLiveTravelReply(reply)) {
+      this.lastTelemetryPage = page;
+      return reply;
+    }
+
+    this.lastTelemetryPage = null;
+    return null;
   }
 
   async readMagneticBulkRaw(subOp: number, signal?: AbortSignal): Promise<Uint8Array> {

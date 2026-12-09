@@ -214,11 +214,24 @@ export async function telemetry(
 ): Promise<KeyMap<number>> {
   return ctx.serialize(async () => {
     const focusSlot = focusKeyId != null ? ctx.slot.get(focusKeyId) : undefined;
-    const pages = focusSlot != null ? [focusSlot >> 5] : ctx.liveTravelPages;
+    let pages: readonly number[];
+    if (focusSlot != null) {
+      pages = [focusSlot >> 5];
+    } else if (ctx.lastTelemetryPage != null && ctx.liveTravelPages.includes(ctx.lastTelemetryPage)) {
+      // Read other pages first so the MCU's USB reply buffer ends primed on the active key's page.
+      pages = [
+        ...ctx.liveTravelPages.filter((p) => p !== ctx.lastTelemetryPage),
+        ctx.lastTelemetryPage,
+      ];
+    } else {
+      pages = ctx.liveTravelPages;
+    }
     const out: KeyMap<number> = {};
     for (const p of pages) {
-      const reply = await ctx.queryTelemetryRaw(ctx.core.getMagneticBulk(SUBOP.liveTravel, p), signal);
-      const decoded = ctx.core.decodeLiveTravelPage(reply, p);
+      const reply = await ctx.queryTelemetryRaw(ctx.core.getMagneticBulk(SUBOP.liveTravel, p), p, signal);
+      if (!reply) continue;
+      const decoded = ctx.core.decodeLiveTravelPageSafe(reply, p);
+      if (!decoded) continue;
       const baseSlot = p << 5;
       const keys = ctx.keysByTravelPage.get(p);
       if (!keys) continue;

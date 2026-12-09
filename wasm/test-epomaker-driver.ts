@@ -400,6 +400,26 @@ eq("focused telemetry queries only the watched key's single page", [
   focusTel.a,
 ], [1, 0, 1.45, 0]);
 
+// Full-board scan after a focused page-0 read orders page 0 last so the MCU buffer stays primed on page 0.
+const beforeOrderedTel = tr.sent.length;
+await drv.telemetry();
+const orderedTelPkts = tr.sent.slice(beforeOrderedTel);
+eq("full-board telemetry after focused page 0 reads [1, 2, 0]", orderedTelPkts.map((p) => p[3]), [1, 2, 0]);
+
+// Echoed or corrupt live-travel replies are skipped instead of fabricating 0.00 mm drops.
+const origSendTel = tr.sendFeature.bind(tr);
+tr.sendFeature = async (pkt: Uint8Array) => {
+  if (pkt[0] === 0xe5 && pkt[1] === SUBOP.liveTravel && pkt[3] === 0) {
+    tr.sent.push(pkt.slice());
+    (tr as unknown as { lastReply: Uint8Array }).lastReply = pkt.slice();
+    return;
+  }
+  return origSendTel(pkt);
+};
+const echoedTel = await drv.telemetry(undefined, "w");
+tr.sendFeature = origSendTel;
+eq("echoed live-travel page is skipped rather than emitting 0.00 mm", Object.keys(echoedTel).length, 0);
+
 // Saved lighting & per-key colours
 const light0 = await drv.getLighting();
 eq("lighting effects count", light0.effects.length, 23);

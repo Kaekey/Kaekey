@@ -78,7 +78,7 @@ class AppState {
   settings = $state<KeyMap<KeySettings> | null>(null);
   telemetry = $state.raw<KeyMap<number>>({});
   /** Optional key for single-page high-rate telemetry polling (used by KeyTester). */
-  telemetryFocus = $state.raw<{ keyId: string; locked: boolean } | null>(null);
+  telemetryFocus = $state.raw<{ keyId: string; locked: boolean; active: boolean } | null>(null);
   liveColors = $state<KeyMap<Rgb>>({});
   peaks = $state<KeyMap<number>>({});
   selection = new SvelteSet<string>();

@@ -16,6 +16,7 @@
 
   let watchedId = $state<string | null>(null);
   let locked = $state(false);
+  let watchedActive = $state(false);
   let paused = $state(false);
   let windowMs = $state<number>(2000);
   let samples = $state.raw<TravelSample[]>([]);
@@ -38,6 +39,7 @@
     samples = [];
     presses = 0;
     wasPressed = false;
+    watchedActive = false;
     dirty = true;
   }
 
@@ -53,7 +55,7 @@
 
   // Engage single-page turbo telemetry whenever a key is being watched on Key Tester.
   $effect(() => {
-    app.telemetryFocus = watchedId ? { keyId: watchedId, locked } : null;
+    app.telemetryFocus = watchedId ? { keyId: watchedId, locked, active: watchedActive } : null;
     return () => { app.telemetryFocus = null; };
   });
 
@@ -71,11 +73,6 @@
   // then flush to the SVG waveform at display refresh rate.
   $effect(() => {
     const off = app.onTelemetry((frame, t) => {
-      // Track live measured polling rate over a 1 s sliding window.
-      rateTimes.push(t);
-      const rateCutoff = t - 1000;
-      while (rateTimes.length > 0 && rateTimes[0] < rateCutoff) rateTimes.shift();
-
       let deepestId: string | null = null;
       let deepestVal = 0.05;
       for (const [id, v] of Object.entries(frame)) {
@@ -88,22 +85,40 @@
         rawSamples = [];
         presses = 0;
         wasPressed = false;
+        watchedActive = true;
       }
 
-      if (!paused && watchedId && Object.prototype.hasOwnProperty.call(frame, watchedId)) {
-        const cur = frame[watchedId] ?? 0;
-        const act = app.settings?.[watchedId]?.actuation ?? 1.5;
-        const isDown = cur >= act;
-        if (isDown && !wasPressed) presses += 1;
-        wasPressed = isDown;
+      const hasWatched = !!watchedId && Object.prototype.hasOwnProperty.call(frame, watchedId);
+      if (hasWatched || !watchedId) {
+        // Track live measured polling rate over a 1 s sliding window.
+        rateTimes.push(t);
+        const rateCutoff = t - 1000;
+        while (rateTimes.length > 0 && rateTimes[0] < rateCutoff) rateTimes.shift();
+      }
 
-        rawSamples.push({ t, v: cur });
-        const histCutoff = t - MAX_HISTORY_MS;
-        let drop = 0;
-        while (drop < rawSamples.length - 2 && rawSamples[drop + 1].t < histCutoff) drop++;
-        if (rawSamples.length - drop > MAX_SAMPLES) drop = rawSamples.length - MAX_SAMPLES;
-        if (drop > 0) rawSamples.splice(0, drop);
-        dirty = true;
+      if (hasWatched && watchedId) {
+        const cur = frame[watchedId] ?? 0;
+        if (cur >= 0.08 && !watchedActive) watchedActive = true;
+        else if (cur < 0.05 && watchedActive) watchedActive = false;
+
+        if (!paused) {
+          const cfg = app.settings?.[watchedId];
+          const act = cfg?.actuation ?? 1.5;
+          const relThreshold = cfg?.release != null && cfg.release < act
+            ? cfg.release
+            : Math.max(0.05, act - 0.08);
+          const isDown = wasPressed ? cur >= relThreshold : cur >= act;
+          if (isDown && !wasPressed) presses += 1;
+          wasPressed = isDown;
+
+          rawSamples.push({ t, v: cur });
+          const histCutoff = t - MAX_HISTORY_MS;
+          let drop = 0;
+          while (drop < rawSamples.length - 2 && rawSamples[drop + 1].t < histCutoff) drop++;
+          if (rawSamples.length - drop > MAX_SAMPLES) drop = rawSamples.length - MAX_SAMPLES;
+          if (drop > 0) rawSamples.splice(0, drop);
+          dirty = true;
+        }
       }
     });
 

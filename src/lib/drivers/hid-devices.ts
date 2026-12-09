@@ -70,8 +70,8 @@ export const EPOMAKER: HidFamily = {
       ? {
           sendDelayMs: dongleMode === "spi" ? 35 : 60,
           readDelayMs: dongleMode === "spi" ? 10 : 20,
-          telemetrySendDelayMs: dongleMode === "spi" ? 15 : 30,
-          telemetryReadDelayMs: dongleMode === "spi" ? 5 : 10,
+          telemetrySendDelayMs: dongleMode === "spi" ? 20 : 40,
+          telemetryReadDelayMs: dongleMode === "spi" ? 8 : 15,
           vendorSleepMs: 120,
           flashCommitMs: 400,
           livePacketDelayMs: 20,
