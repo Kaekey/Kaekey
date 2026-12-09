@@ -1098,14 +1098,59 @@ eq("Short 3.2mm S-down custom switch emits deadzoneHint & polarityWarning", [Boo
   eq("groupSwitches('none') returns a single ungrouped section", byNone.length, 1);
   eq("groupSwitches on empty list returns []", groupSwitches([], "sound").length, 0);
 
-  // Expanded 150+ HE switch database integrity, stock switches, Six Realms trio & PCB depth calibration
+  // Verified real-only HE switch database integrity, stock switches, Six Realms trio & PCB depth calibration
   const hexRe = /^#[0-9a-f]{6}$/i;
   const uniqueIds = new Set(BUILTIN_SWITCH_CATALOG.map((s) => s.id));
-  eq("third-party HE switch database has >= 150 unique switches with valid stem & housing hex colours", [
-    THIRD_PARTY_SWITCHES.length >= 150,
+  eq("verified real-only third-party HE switch database has >= 100 unique switches with valid stem & housing hex colours", [
+    THIRD_PARTY_SWITCHES.length >= 100,
     uniqueIds.size === BUILTIN_SWITCH_CATALOG.length,
     BUILTIN_SWITCH_CATALOG.every((s) => hexRe.test(s.color) && hexRe.test(s.housingColor ?? "")),
   ], [true, true, true]);
+
+  // Ensure previously invented / MX-only mechanical switches are removed
+  const removedFakeIds = [
+    "cherry-mx-magnetic-red",
+    "gateron-oil-king-he",
+    "ttc-frozen-silent-he",
+    "kailh-white-rain",
+    "akko-cream-yellow-he",
+    "hmx-cloud-he",
+    "ttc-qinglong",
+  ];
+  eq(
+    "removed fake / MX-only switches are absent from BUILTIN_SWITCH_CATALOG",
+    removedFakeIds.every((id) => !uniqueIds.has(id)),
+    true,
+  );
+
+  // Ensure newly added real HE switches are present with verified colorways
+  const addedRealIds = [
+    "hmx-crystal-he",
+    "haimu-snow-silent-he",
+    "akko-astroaim",
+    "ttc-elf-king",
+    "ttc-dragon-lord",
+    "gateron-jade-sapphire",
+    "gateron-black-lotus",
+    "aeboards-raeds-he",
+    "ur-studio-ice-ultra",
+    "omnitype-heron-he",
+    "keychron-ultra-fast-lime",
+    "geon-raptor-he-v2",
+  ];
+  eq(
+    "newly added real HE switches exist in BUILTIN_SWITCH_CATALOG",
+    addedRealIds.every((id) => uniqueIds.has(id)),
+    true,
+  );
+  const astrolinkColor = BUILTIN_SWITCH_CATALOG.find((s) => s.id === "akko-astrolink")!;
+  const jadeAir = BUILTIN_SWITCH_CATALOG.find((s) => s.id === "gateron-jade-air")!;
+  const komPom = BUILTIN_SWITCH_CATALOG.find((s) => s.id === "ttc-kom-pom")!;
+  eq("verified colorway corrections (Astrolink gold/clear-blue, Jade Air white/clear, KOM POM opaque purple)", [
+    astrolinkColor.color, astrolinkColor.housingColor,
+    jadeAir.color, jadeAir.housingColor,
+    komPom.color, komPom.housingColor, komPom.translucent,
+  ], ["#eab308", "#bfdbfe", "#f8fafc", "#e2e8f0", "#a855f7", "#7e22ce", false]);
 
   // Every sound profile (incl. creamy) is populated and filterable
   for (const sp of ["thocky", "creamy", "clacky", "muted", "silent"] as const) {
