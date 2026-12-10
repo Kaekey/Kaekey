@@ -1,0 +1,135 @@
+# Builds the installers and puts them in a DRAFT GitHub release, which only maintainers can see.
+# Publishing the draft (by hand, on GitHub) is what creates the tag and makes the release public.
+#
+# To prepare a release: set the version in package.json and src-tauri/Cargo.toml, update
+# .github/release-notes.md, and push to a release/* branch. Pushing again replaces the draft.
+name: Release
+
+on:
+  push:
+    branches: ["release/**"]
+  workflow_dispatch:
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux
+            os: ubuntu-24.04 # the oldest with a PipeWire new enough for the pipewire crate
+            args: --bundles appimage
+          - name: windows
+            os: windows-latest
+            args: --bundles nsis
+          - name: macos
+            os: macos-latest
+            args: --bundles dmg --target universal-apple-darwin
+            targets: aarch64-apple-darwin,x86_64-apple-darwin
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.targets }}
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - name: Linux build dependencies
+        if: runner.os == 'Linux'
+        # libayatana-appindicator3-dev: bundled for the tray icon. xvfb: for the launch test.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev libudev-dev libssl-dev libxdo-dev libpipewire-0.3-dev libclang-dev libayatana-appindicator3-dev patchelf build-essential xdg-utils xvfb dbus-x11
+      - run: npm ci
+      - name: Checks and tests
+        if: runner.os == 'Linux' # platform-independent; once is enough
+        run: npm run build:wasm && npm run check && npm run test:core
+      - run: npm run tauri -- build ${{ matrix.args }}
+      - name: Collect the installer
+        shell: bash
+        run: |
+          mkdir out
+          find src-tauri/target -path '*/release/bundle/*' \( -name '*.AppImage' -o -name '*-setup.exe' -o -name '*.dmg' \) -exec cp {} out/ \;
+          ls -l out
+          test "$(ls out | wc -l)" = 1
+
+      # Does what was built install and stay running? (There's no keyboard here, so nothing more.)
+      - name: Launch test (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          chmod +x out/*.AppImage
+          code=0
+          APPIMAGE_EXTRACT_AND_RUN=1 timeout 30 xvfb-run -a dbus-run-session -- out/*.AppImage || code=$?
+          test "$code" = 124 # still running when timeout stopped it
+      - name: Install and launch test (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $setup = Get-Item out/*-setup.exe
+          $install = Start-Process $setup -ArgumentList '/S' -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw "installer exited with $($install.ExitCode)" }
+          $app = Start-Process "$env:LOCALAPPDATA\Kaekey\kaekey.exe" -PassThru
+          Start-Sleep 20
+          $app.Refresh()
+          if ($app.HasExited) { throw "Kaekey exited with $($app.ExitCode)" }
+          "Window: '$($app.MainWindowTitle)'"
+          Stop-Process $app -Force
+      - name: Install and launch test (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          hdiutil attach out/*.dmg -nobrowse -mountpoint /tmp/kaekey-dmg
+          cp -R /tmp/kaekey-dmg/Kaekey.app /tmp/
+          hdiutil detach /tmp/kaekey-dmg
+          codesign --verify --deep --strict --verbose=2 /tmp/Kaekey.app
+          lipo -archs /tmp/Kaekey.app/Contents/MacOS/kaekey
+          /tmp/Kaekey.app/Contents/MacOS/kaekey & app=$!
+          sleep 20
+          kill -0 $app # still running
+          kill $app
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: out/*
+          if-no-files-found: error
+
+  draft:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write # create the draft release
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      - name: Create or replace the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(jq -r .version package.json)
+          tag="v$version"
+          draft=$(gh release view "$tag" --json isDraft --jq .isDraft 2>/dev/null || true)
+          if [ "$draft" = false ]; then
+            echo "::error::$tag is already published; bump the version first"
+            exit 1
+          fi
+          if [ "$draft" = true ]; then gh release delete "$tag" --yes; fi
+          cp src-tauri/udev/70-kaekey.rules out/
+          (cd out && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt)
+          gh release create "$tag" out/* --draft --target "$GITHUB_SHA" \
+            --title "Kaekey $tag" --notes-file .github/release-notes.md
