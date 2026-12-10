@@ -31,7 +31,7 @@ sudo udevadm control --reload && sudo udevadm trigger
 ```
 
 ### macOS
-Nobody has tried Kaekey on a Mac with a real keyboard yet, so expect rough edges, and please [report what you find](https://github.com/Viber-KB/Viber/issues). Screen colour sync and the audio visualizer aren't available on macOS.
+Nobody has tried Kaekey on a Mac with a real keyboard yet, so expect rough edges, and please [report what you find](https://github.com/Kaekey/Kaekey/issues). Screen colour sync and the audio visualizer aren't available on macOS.
 
 Drag Kaekey to Applications and open it. When macOS blocks it, go to **System Settings → Privacy & Security** and click **Open Anyway**.
 

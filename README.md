@@ -71,7 +71,7 @@ npm run desktop:build   # installers in src-tauri/target/release/bundle/
 ```
 
 Ready-made installers (Windows, Linux AppImage, and an untested macOS build) are on the
-[releases page](https://github.com/Viber-KB/Viber/releases). Pushing to a `release/*` branch builds
+[releases page](https://github.com/Kaekey/Kaekey/releases). Pushing to a `release/*` branch builds
 them into a draft release; see `.github/workflows/release.yml`.
 
 Needs Rust and the [Tauri prerequisites](https://tauri.app/start/prerequisites/). On Fedora:

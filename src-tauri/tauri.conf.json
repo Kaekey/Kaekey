@@ -32,7 +32,7 @@
     "longDescription": "Configure analog (Hall-effect) keyboards: actuation, rapid trigger, lighting, remapping, advanced keys and more. Everything is saved on the keyboard itself.",
     "publisher": "Kaekey contributors",
     "copyright": "Copyright (C) 2026 the Kaekey contributors",
-    "homepage": "https://github.com/Viber-KB/Viber",
+    "homepage": "https://github.com/Kaekey/Kaekey",
     "license": "GPL-3.0-or-later",
     "icon": [
       "icons/32x32.png",
