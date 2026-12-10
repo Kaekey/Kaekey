@@ -1,0 +1,52 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Kaekey",
+  "version": "../package.json",
+  "identifier": "io.github.viber-kb.kaekey",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://127.0.0.1:5173",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Kaekey · 変えkey",
+        "width": 1320,
+        "height": 860,
+        "minWidth": 960,
+        "minHeight": 640
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "category": "Utility",
+    "shortDescription": "Configurator for analog (Hall-effect) keyboards",
+    "longDescription": "Configure analog (Hall-effect) keyboards: actuation, rapid trigger, lighting, remapping, advanced keys and more. Everything is saved on the keyboard itself.",
+    "license": "GPL-3.0-or-later",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "linux": {
+      "deb": {
+        "depends": ["libpipewire-0.3-0t64 | libpipewire-0.3-0", "libayatana-appindicator3-1"],
+        "files": { "/usr/lib/udev/rules.d/70-kaekey.rules": "udev/70-kaekey.rules" }
+      },
+      "rpm": {
+        "depends": ["pipewire-libs", "libayatana-appindicator-gtk3"],
+        "files": { "/usr/lib/udev/rules.d/70-kaekey.rules": "udev/70-kaekey.rules" }
+      }
+    }
+  }
+}

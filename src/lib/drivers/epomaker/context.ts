@@ -14,9 +14,22 @@ function isExactPacketEcho(reply: Uint8Array, req: Uint8Array): boolean {
   return true;
 }
 
+function isValidLiveTravelReply(reply: Uint8Array): boolean {
+  if (reply.length < 64) return false;
+  // Command echo [0xE5, 254, 1, page] for any page
+  if (reply[0] === 0xe5 && reply[1] === 254 && reply[2] === 1 && reply[3] <= 3) return false;
+  // Every 16-bit live-travel value is in 0.01 mm units; >600 (>6.00 mm) means stray/corrupt data.
+  for (let i = 0; i < 64; i += 2) {
+    if ((reply[i] | (reply[i + 1] << 8)) > 600) return false;
+  }
+  return true;
+}
+
 export interface EpomakerTiming {
   sendDelayMs?: number;
   readDelayMs?: number;
+  telemetrySendDelayMs?: number;
+  telemetryReadDelayMs?: number;
   vendorSleepMs?: number;
   flashCommitMs?: number;
   livePacketDelayMs?: number;
@@ -30,8 +43,13 @@ export class EpomakerContext {
   readonly sync = new Map<string, number[]>();
   readonly idBySlot = new Map<number, string>();
   readonly defaultCode = new Map<number, number>();
+  /** Non-empty 64-byte live-travel pages (each page covers 32 slots, 2 bytes/slot). */
+  readonly liveTravelPages: readonly number[];
+  readonly keysByTravelPage: ReadonlyMap<number, readonly [string, number][]>;
   readonly sendDelayMs: number;
   readonly readDelayMs: number;
+  readonly telemetrySendDelayMs: number;
+  readonly telemetryReadDelayMs: number;
   readonly vendorSleepMs: number;
   readonly flashCommitMs: number;
   readonly livePacketDelayMs: number;
@@ -39,7 +57,11 @@ export class EpomakerContext {
 
   private queue: Promise<unknown> = Promise.resolve();
   private readonly comboKey: string;
+  /** Key used before the rename to Kaekey; read once and migrated. */
+  private readonly legacyComboKey: string;
   private combos: Record<number, number[]> | null = null;
+  /** Last live-travel page confirmed in the MCU's USB reply buffer (null after any other command). */
+  lastTelemetryPage: number | null = null;
   /**
    * True when the firmware's global SUBOP 252 write-staging RAM buffer is known to match the last
    * committed table (deep sleep zeroes it, which is harmless). False on a new session or after an
@@ -57,18 +79,29 @@ export class EpomakerContext {
     this.core = core;
     this.sendDelayMs = timing.sendDelayMs ?? 10;
     this.readDelayMs = timing.readDelayMs ?? 10;
+    // Live travel (0xE5 sub_op=254) reads from MCU RAM, so repeated polls of the same page need
+    // less wait than flash queries — while page switches still use the full readDelayMs so the
+    // previous page's USB buffer never bleeds into the new page.
+    this.telemetrySendDelayMs = timing.telemetrySendDelayMs ?? Math.min(2, this.sendDelayMs);
+    this.telemetryReadDelayMs = timing.telemetryReadDelayMs ?? Math.min(6, this.readDelayMs);
     this.vendorSleepMs = timing.vendorSleepMs ?? 100;
     this.flashCommitMs = timing.flashCommitMs ?? 250;
     this.livePacketDelayMs = timing.livePacketDelayMs ?? 2;
     this.connectionLabel = timing.connectionLabel;
-    this.comboKey = `viber.epomaker.comboBurst.${definition.id}`;
+    this.comboKey = `kaekey.epomaker.comboBurst.${definition.id}`;
+    this.legacyComboKey = `viber.epomaker.comboBurst.${definition.id}`;
 
+    const byPage = new Map<number, [string, number][]>();
     for (const k of definition.layout.flat()) {
       if (typeof k.slot !== "number" || k.slot < 0 || k.slot >= TOTAL_MATRIX_SLOTS) {
         throw new Error(`key "${k.id}" has no valid numeric "slot" (0..127) in ${definition.id}`);
       }
       this.slot.set(k.id, k.slot);
       this.idBySlot.set(k.slot, k.id);
+      const page = k.slot >> 5;
+      const list = byPage.get(page);
+      if (list) list.push([k.id, k.slot]);
+      else byPage.set(page, [[k.id, k.slot]]);
       if (typeof k.code === "number") this.defaultCode.set(k.slot, k.code & 0xff);
 
       const rawSync = k.sync;
@@ -80,6 +113,8 @@ export class EpomakerContext {
       }
       this.sync.set(k.id, syncIndices as number[]);
     }
+    this.liveTravelPages = [...byPage.keys()].sort((a, b) => a - b);
+    this.keysByTravelPage = byPage;
   }
 
   private checkAborted(signal?: AbortSignal) {
@@ -98,6 +133,7 @@ export class EpomakerContext {
   }
 
   async sendRaw(packet: Uint8Array, delayMs = this.sendDelayMs) {
+    if (packet[0] !== 0xe5 || packet[1] !== 254) this.lastTelemetryPage = null;
     if (delayMs > 0) await sleep(delayMs);
     await this.transport.sendFeature(packet);
   }
@@ -108,6 +144,50 @@ export class EpomakerContext {
     await this.sendRaw(packet);
     if (this.readDelayMs > 0) await sleep(this.readDelayMs);
     return this.transport.receiveFeature();
+  }
+
+  /**
+   * RAM-read query for live travel telemetry. Uses full readDelayMs when switching pages so the
+   * previous page's USB reply buffer never bleeds into the new page, retries gently on echoes,
+   * and returns null instead of passing an echoed/corrupt report downstream as 0.00 mm.
+   */
+  async queryTelemetryRaw(packet: Uint8Array, page: number, signal?: AbortSignal): Promise<Uint8Array | null> {
+    const switching = this.lastTelemetryPage !== page;
+    const sendWait = switching ? Math.max(this.telemetrySendDelayMs, Math.min(4, this.sendDelayMs)) : this.telemetrySendDelayMs;
+    const readWait = switching ? Math.max(this.telemetryReadDelayMs, this.readDelayMs) : this.telemetryReadDelayMs;
+
+    this.checkAborted(signal);
+    await this.sendRaw(packet, sendWait);
+    if (readWait > 0) await sleep(readWait);
+    let reply = await this.transport.receiveFeature();
+    if (isValidLiveTravelReply(reply)) {
+      this.lastTelemetryPage = page;
+      return reply;
+    }
+
+    // MCU hadn't finished filling the EP0 reply buffer yet: wait briefly and re-read without re-sending.
+    if (this.readDelayMs > 0) {
+      this.checkAborted(signal);
+      await sleep(Math.max(this.telemetryReadDelayMs, this.readDelayMs));
+      reply = await this.transport.receiveFeature();
+      if (isValidLiveTravelReply(reply)) {
+        this.lastTelemetryPage = page;
+        return reply;
+      }
+    }
+
+    // Final fresh retry with full settle timing.
+    this.checkAborted(signal);
+    await this.sendRaw(packet, this.sendDelayMs);
+    if (this.readDelayMs > 0) await sleep(this.readDelayMs);
+    reply = await this.transport.receiveFeature();
+    if (isValidLiveTravelReply(reply)) {
+      this.lastTelemetryPage = page;
+      return reply;
+    }
+
+    this.lastTelemetryPage = null;
+    return null;
   }
 
   async readMagneticBulkRaw(subOp: number, signal?: AbortSignal): Promise<Uint8Array> {
@@ -161,7 +241,12 @@ export class EpomakerContext {
     if (!this.combos) {
       this.combos = {};
       try {
-        const raw = globalThis.localStorage?.getItem(this.comboKey);
+        const ls = globalThis.localStorage;
+        let raw = ls?.getItem(this.comboKey);
+        if (raw == null) {
+          raw = ls?.getItem(this.legacyComboKey);
+          if (raw != null) { ls?.setItem(this.comboKey, raw); ls?.removeItem(this.legacyComboKey); }
+        }
         if (raw) this.combos = JSON.parse(raw) as Record<number, number[]>;
       } catch { /* storage unavailable or corrupt: start empty */ }
     }

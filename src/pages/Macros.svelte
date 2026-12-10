@@ -17,6 +17,7 @@
     validateSingleMacro,
   } from "../lib/epomaker-macro";
   import { isAbortError } from "../lib/drivers/base";
+  import { saveFile } from "../lib/platform";
   import { app } from "../lib/state.svelte";
   import { toast } from "../lib/toasts.svelte";
   import type { Keycode, KeyMap, MacroEvent, MacroInfo } from "../lib/types";
@@ -278,17 +279,16 @@
     }
   }
 
-  function exportMacroFile() {
+  async function exportMacroFile() {
     if (!events.length) return;
     const payload = exportSingleMacro(events, repeat, `M${activeSlot + 1}`);
-    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `viber-macro-m${activeSlot + 1}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-    toast(`Exported Macro M${activeSlot + 1}`, "ok", 1800);
+    try {
+      if (await saveFile(`kaekey-macro-m${activeSlot + 1}.json`, JSON.stringify(payload, null, 2))) {
+        toast(`Exported Macro M${activeSlot + 1}`, "ok", 1800);
+      }
+    } catch (e) {
+      toast(`Export failed: ${(e as Error).message}`, "error");
+    }
   }
 
   async function onMacroFileSelected(e: Event) {

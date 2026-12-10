@@ -1,0 +1,54 @@
+[package]
+name = "kaekey"
+version = "0.1.0"
+description = "Configurator for analog (Hall-effect) keyboards"
+license = "GPL-3.0-or-later"
+edition = "2021"
+rust-version = "1.77.2"
+
+[lib]
+# The _lib suffix avoids a name clash with the binary on Windows (cargo#8519).
+name = "kaekey_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+# Tauri crates stay on the same minor line as @tauri-apps/cli and @tauri-apps/api in package.json
+# (the CLI refuses mismatches). Bump them together.
+[build-dependencies]
+tauri-build = { version = "~2.7.5", features = [] }
+
+[dependencies]
+tauri = { version = "~2.12.6", features = ["tray-icon"] }
+tauri-plugin-dialog = "~2.8.4"
+tauri-plugin-single-instance = "~2.5.5"
+hidapi = "2.6.7"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+realfft = "3.5.1"
+
+# Screen and audio capture for the live lighting effects (desktop only).
+[target.'cfg(target_os = "linux")'.dependencies]
+pipewire = "0.10.1"
+ashpd = { version = "0.14.0", default-features = false, features = ["tokio", "screencast"] }
+tokio = { version = "1", features = ["sync"] }
+# Same webkit2gtk as Tauri's wry; see src/webview_linux.rs.
+webkit2gtk = "2.0.2"
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+# Same version Tauri uses, so it's compiled once.
+windows = { version = "0.62.2", features = [
+  "Win32_Foundation",
+  "Win32_Graphics_Gdi",
+  "Win32_Media_Audio",
+  "Win32_Media_KernelStreaming",
+  "Win32_Media_Multimedia",
+  "Win32_System_Com",
+  "Win32_UI_WindowsAndMessaging",
+] }
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+panic = "abort"
+strip = true

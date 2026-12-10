@@ -1,4 +1,7 @@
-// Progressive Web App registration & install prompt state.
+// Progressive Web App registration & install prompt state. Web only: the desktop (Tauri) app is
+// already installed and bundles its files, so none of this runs there.
+
+import { desktop } from "./platform";
 
 interface BeforeInstallPromptEvent extends Event {
   prompt(): Promise<void>;
@@ -17,7 +20,7 @@ class PwaState {
   supported = typeof navigator !== "undefined" && "serviceWorker" in navigator;
 
   init() {
-    if (typeof window === "undefined") return;
+    if (typeof window === "undefined" || desktop) return;
 
     window.addEventListener("beforeinstallprompt", (e) => {
       e.preventDefault();

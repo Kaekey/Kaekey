@@ -7,6 +7,7 @@ import type {
   LightingSettings, MacroEvent, MacroInfo, MacroSlot, ProfileInfo, Rgb, SideLightingInfo, SideLightingSettings, SwitchOption,
 } from "../types";
 import { Driver, type Feature, type RapidTriggerChange } from "./base";
+import { AULA_DEMO_SWITCH_IDS, aulaSwitchOptions } from "./aula/switches";
 import { EPOMAKER_SWITCH_TYPES } from "./epomaker";
 
 const DEMO_DIRECTIONS: Record<number, EffectDirectionControl> = {
@@ -34,8 +35,7 @@ export class DemoDriver extends Driver {
   readonly capabilities: ReadonlySet<Feature>;
   readonly layers = 4;
   readonly keycodeSet: string;
-  readonly switchTypes: readonly SwitchOption[];
-  override readonly switchCatalog: boolean;
+  override readonly switchTypes: readonly SwitchOption[];
   override readonly switchesGlobal: boolean;
 
   private lighting: LightingSettings = {
@@ -61,13 +61,17 @@ export class DemoDriver extends Driver {
   constructor(definition: KeyboardDefinition) {
     super(definition);
     const isEpomaker = definition.driver === "epomaker";
+    const isAula = definition.driver === "aula";
     const caps: Feature[] = ["actuation", "rapid_trigger", "continuous_rt", "deadzones", "telemetry", "rgb_live",
       "rgb_effects", "profiles", "remap", "advanced_keys", "macros", "polling_rate", "os_mode", "low_latency"];
     if (definition.driverOptions?.sideLight) caps.push("rgb_side");
     this.capabilities = new Set(caps);
     this.keycodeSet = definition.driver || "aula";
-    this.switchTypes = isEpomaker ? EPOMAKER_SWITCH_TYPES : [];
-    this.switchCatalog = isEpomaker;
+    this.switchTypes = definition.switchTypes?.length
+      ? definition.switchTypes
+      : isAula
+        ? aulaSwitchOptions([...AULA_DEMO_SWITCH_IDS])
+        : EPOMAKER_SWITCH_TYPES;
     this.switchesGlobal = isEpomaker;
     this.device = isEpomaker
       ? {
@@ -95,7 +99,7 @@ export class DemoDriver extends Driver {
         rtRelease: 0.4,
         topDeadzone: 0.1,
         bottomDeadzone: 0.1,
-        ...(isEpomaker ? { switchType: 0 } : {}),
+        ...(this.switchTypes.length > 0 ? { switchType: 0 } : {}),
       }]),
     );
     const own = (k: KeyDef) => (typeof k.code === "number" ? k.code : 0);

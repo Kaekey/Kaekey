@@ -14,10 +14,12 @@ import type {
   SideLightingSettings,
 } from "./types.ts";
 
-export const BACKUP_FORMAT = "viber-backup" as const;
+export const BACKUP_FORMAT = "kaekey-backup" as const;
+/** Format tag of backups exported before the rename to Kaekey; still accepted on import. */
+const LEGACY_BACKUP_FORMAT = "viber-backup";
 export const BACKUP_VERSION = 1;
 
-export interface ViberBackup {
+export interface KaekeyBackup {
   format: typeof BACKUP_FORMAT;
   version: number;
   exportedAt: string;
@@ -51,9 +53,9 @@ export async function exportBackup(
   driver: Driver,
   onProgress?: (step: string) => void,
   options: ExportOptions = {},
-): Promise<ViberBackup> {
+): Promise<KaekeyBackup> {
   const { includeMacros = true, includeDevice = true, perProfileOnly = false } = options;
-  const backup: ViberBackup = {
+  const backup: KaekeyBackup = {
     format: BACKUP_FORMAT,
     version: BACKUP_VERSION,
     exportedAt: new Date().toISOString(),
@@ -163,10 +165,10 @@ export async function cloneProfile(
   return importBackup(driver, snapshot, onProgress);
 }
 
-export function validateBackup(raw: unknown): ViberBackup {
+export function validateBackup(raw: unknown): KaekeyBackup {
   if (!raw || typeof raw !== "object") throw new Error("Backup file is not a JSON object");
   const obj = raw as Record<string, unknown>;
-  if (obj.format !== BACKUP_FORMAT) {
+  if (obj.format !== BACKUP_FORMAT && obj.format !== LEGACY_BACKUP_FORMAT) {
     throw new Error(`Unsupported backup format (expected "${BACKUP_FORMAT}")`);
   }
   if (typeof obj.version !== "number" || obj.version > BACKUP_VERSION) {
@@ -175,12 +177,12 @@ export function validateBackup(raw: unknown): ViberBackup {
   if (typeof obj.keyboardId !== "string" || !obj.keyboardId) {
     throw new Error("Backup file is missing keyboardId");
   }
-  return obj as unknown as ViberBackup;
+  return { ...obj, format: BACKUP_FORMAT } as unknown as KaekeyBackup;
 }
 
 export async function importBackup(
   driver: Driver,
-  backup: ViberBackup,
+  backup: KaekeyBackup,
   onProgress?: (step: string) => void,
 ): Promise<ImportResult> {
   const warnings: string[] = [];

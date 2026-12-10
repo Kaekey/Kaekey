@@ -6,8 +6,8 @@ import { type Driver, FeatureNotImplemented } from "./drivers/base";
 import type { Connection, DriverEntry, PairedDevice } from "./drivers/registry";
 import { formatEpomakerKeycode } from "./epomaker-macro";
 import {
-  BUILTIN_SWITCH_CATALOG,
   STANDARD_PCB_MM,
+  buildSwitchCatalog,
   clampPcbThickness,
   matchFirmwarePreset,
   type CatalogSwitch,
@@ -50,9 +50,21 @@ export interface SaveStatus {
 }
 
 const store = {
-  get: (k: string) => { try { return localStorage.getItem(`viber.${k}`); } catch { return null; } },
+  get: (k: string) => {
+    try {
+      const v = localStorage.getItem(`kaekey.${k}`);
+      if (v != null) return v;
+      // Settings saved before the rename to Kaekey: move them over on first read.
+      const legacy = localStorage.getItem(`viber.${k}`);
+      if (legacy != null) { localStorage.setItem(`kaekey.${k}`, legacy); localStorage.removeItem(`viber.${k}`); }
+      return legacy;
+    } catch { return null; }
+  },
   set: (k: string, v: string | null) => {
-    try { v == null ? localStorage.removeItem(`viber.${k}`) : localStorage.setItem(`viber.${k}`, v); } catch { /* storage blocked */ }
+    try {
+      if (v == null) localStorage.removeItem(`kaekey.${k}`); else localStorage.setItem(`kaekey.${k}`, v);
+      localStorage.removeItem(`viber.${k}`);
+    } catch { /* storage blocked */ }
   },
 };
 
@@ -65,6 +77,8 @@ class AppState {
   driverEntry = $state.raw<DriverEntry | null>(null);
   settings = $state<KeyMap<KeySettings> | null>(null);
   telemetry = $state.raw<KeyMap<number>>({});
+  /** Optional key for single-page high-rate telemetry polling (used by KeyTester). */
+  telemetryFocus = $state.raw<{ keyId: string; locked: boolean; active: boolean } | null>(null);
   liveColors = $state<KeyMap<Rgb>>({});
   peaks = $state<KeyMap<number>>({});
   selection = new SvelteSet<string>();
@@ -96,11 +110,27 @@ class AppState {
   private stopWatching: (() => void) | null = null;
   private reconnectUntil = 0;
   private autoConnectBusy = false;
+  private readonly telemetryListeners = new Set<(frame: KeyMap<number>, t: number, partial: boolean) => void>();
   /** Connect to an already-granted keyboard on load / plug-in without opening the picker. */
   autoConnect = $state(store.get("autoConnect") !== "0");
+  /** Stops the running live lighting effect (registered by the Lighting page while it's open). */
+  liveStop: (() => Promise<void>) | null = null;
+  /** Desktop app: closing the window keeps it running in the system tray. Off by default. */
+  closeToTray = $state(store.get("closeToTray") === "1");
   save = $state.raw<SaveStatus>({ state: "idle", label: null, at: 0 });
   /** Keyboard writes still running (the page warns before closing while > 0). */
   writesInFlight = $state(0);
+
+  /** Subscribe synchronously to every incoming HID telemetry frame (never coalesced by animation frames). */
+  onTelemetry(listener: (frame: KeyMap<number>, t: number, partial: boolean) => void): () => void {
+    this.telemetryListeners.add(listener);
+    return () => { this.telemetryListeners.delete(listener); };
+  }
+
+  /** Deliver a newly received telemetry frame to synchronous listeners. */
+  emitTelemetry(frame: KeyMap<number>, t: number, partial: boolean) {
+    for (const listener of this.telemetryListeners) listener(frame, t, partial);
+  }
 
   private static readAppearance(): AppearancePrefs {
     try {
@@ -128,19 +158,20 @@ class AppState {
     }
   }
 
-  /** Switch catalogue for the connected keyboard: the RY5088 catalogue (with custom switches), or the
-   *  keyboard's own switch list for drivers without one. */
+  private readonly catalogState = $derived.by(() =>
+    buildSwitchCatalog(this.driver?.switchTypes ?? [], this.customSwitches),
+  );
+
+  /** Native firmware switch calibration presets for the connected keyboard (auto-resolved from `driver.switchTypes`). */
+  get nativeSwitchPresets(): CatalogSwitch[] {
+    return this.catalogState.nativePresets;
+  }
+
+  /** Switch catalogue for the connected keyboard: dynamic native firmware presets + 3rd-party & custom switches. */
   get allSwitches(): CatalogSwitch[] {
     const d = this.driver;
-    if (d && !d.switchCatalog) {
-      return d.switchTypes.map((s) => ({
-        id: `${d.keycodeSet ?? "kb"}-switch-${s.id}`, name: s.name, brand: "", origin: "native" as const,
-        nativePresetId: s.id, color: s.color ?? "#9aa1b2", housingColor: "#dce3ee", translucent: true, boxStem: true,
-        travelMm: parseFloat(s.travel ?? "") || 0,
-        initFluxGs: 0, bottomFluxGs: 0, sound: "thocky" as const, polarity: "N-down" as const,
-      }));
-    }
-    return [...BUILTIN_SWITCH_CATALOG, ...this.customSwitches];
+    if (d && !d.switchCatalog) return this.catalogState.nativePresets;
+    return this.catalogState.allSwitches;
   }
 
   get connected() { return this.driver !== null; }
@@ -184,6 +215,11 @@ class AppState {
   setAutoConnect(on: boolean) {
     this.autoConnect = on;
     store.set("autoConnect", on ? null : "0");
+  }
+
+  setCloseToTray(on: boolean) {
+    this.closeToTray = on;
+    store.set("closeToTray", on ? "1" : null);
   }
 
   /**
@@ -395,6 +431,10 @@ class AppState {
     this.driverEntry = null;
     this.def = null;
     this.settings = null;
+    this.telemetry = {};
+    this.telemetryFocus = null;
+    this.liveColors = {};
+    this.peaks = {};
     this.profiles = null;
     this.remap.map = null;
     this.advanced = [];
@@ -509,12 +549,13 @@ class AppState {
   switchForKey(keyId: string): CatalogSwitch | null {
     const presetId = this.settings?.[keyId]?.switchType;
     if (presetId == null) return null;
+    const natives = this.nativeSwitchPresets;
     const labelId = this.driver?.switchCatalog ? this.keySwitchLabels[keyId] : undefined;
     if (labelId) {
       const found = this.allSwitches.find((s) => s.id === labelId);
       if (found) {
-        const effPid = matchFirmwarePreset(found, found.nativePresetId, this.pcbThicknessMm).presetId;
-        const nomPid = matchFirmwarePreset(found, found.nativePresetId, STANDARD_PCB_MM).presetId;
+        const effPid = matchFirmwarePreset(found, found.nativePresetId, this.pcbThicknessMm, natives).presetId;
+        const nomPid = matchFirmwarePreset(found, found.nativePresetId, STANDARD_PCB_MM, natives).presetId;
         if (effPid === presetId || nomPid === presetId) return found;
       }
     }
@@ -523,7 +564,7 @@ class AppState {
 
   async assignCatalogSwitch(keyIds: string[], sw: CatalogSwitch) {
     if (!keyIds.length) return false;
-    const match = matchFirmwarePreset(sw, sw.nativePresetId, this.pcbThicknessMm);
+    const match = matchFirmwarePreset(sw, sw.nativePresetId, this.pcbThicknessMm, this.nativeSwitchPresets);
     const prevLabels = { ...this.keySwitchLabels };
     const nextLabels = { ...this.keySwitchLabels };
     for (const id of keyIds) {

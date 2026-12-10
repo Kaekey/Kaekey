@@ -48,6 +48,8 @@ export interface KeyboardDefinition {
   layout: KeyDef[][];
   /** Driver-specific switches (e.g. AULA: {"superResponse": true} where the keyboard has it). */
   driverOptions?: Record<string, unknown>;
+  /** Optional static firmware switch calibration presets when not queried dynamically from firmware. */
+  switchTypes?: SwitchOption[];
 }
 
 export interface SwitchOption {
@@ -57,8 +59,24 @@ export interface SwitchOption {
   travel?: string;
   /** Published initial -> bottom-out magnetic flux (informational). */
   flux?: string;
-  /** Accent colour for the keyboard overlay (catalogue-less drivers). */
+  /** Accent colour for the keyboard overlay (or stem colour fallback). */
   color?: string;
+  /** Canonical switch catalog ID this firmware preset corresponds to (e.g. "native-2", "leobog-wing-chun"). */
+  catalogId?: string;
+  /** Optional physical specs when not linked to a known catalog entry. */
+  brand?: string;
+  travelMm?: number;
+  initFluxGs?: number;
+  bottomFluxGs?: number;
+  housingColor?: string;
+  translucent?: boolean;
+  boxStem?: boolean;
+  stemShape?: "cross" | "box" | "circle" | "delta";
+  housingShape?: "square" | "ufo";
+  forceRange?: string;
+  sound?: "thocky" | "creamy" | "clacky" | "muted" | "silent";
+  polarity?: "N-down" | "S-down";
+  notes?: string;
 }
 
 export interface KeySettings {

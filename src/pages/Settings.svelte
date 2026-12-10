@@ -7,9 +7,9 @@
   import Toggle from "../components/Toggle.svelte";
   import { ACCENT_PRESETS, isDefaultAppearance, SURFACE_PRESETS } from "../lib/appearance";
   import { isAbortError } from "../lib/drivers/base";
+  import { desktop } from "../lib/platform";
   import { pwa } from "../lib/pwa.svelte";
   import { app, type Theme } from "../lib/state.svelte";
-  import { NATIVE_SWITCH_PRESETS } from "../lib/switch-catalog";
   import type { DeviceSettings, SleepTimers } from "../lib/types";
 
   const themes: Theme[] = ["system", "dark", "light"];
@@ -99,7 +99,7 @@
   function setAllSwitches(switchId: number) {
     const keys = app.driver?.keyIds ?? [];
     if (!keys.length) return;
-    const nativeSw = app.driver?.switchCatalog ? NATIVE_SWITCH_PRESETS.find((s) => s.nativePresetId === switchId) : undefined;
+    const nativeSw = app.driver?.switchCatalog ? app.nativeSwitchPresets.find((s) => s.nativePresetId === switchId) : undefined;
     if (nativeSw) {
       void app.assignCatalogSwitch(keys, nativeSw);
       return;
@@ -111,7 +111,9 @@
 
 <div class="page">
   <div class="grid two">
-    <Card title="App & appearance" desc="Theme, accent & background colours, auto-connect, and offline desktop install.">
+    <Card title="App & appearance" desc={desktop
+      ? "Theme, accent & background colours, auto-connect, and the system tray."
+      : "Theme, accent & background colours, auto-connect, and offline desktop install."}>
       {#snippet actions()}
         {#if !isDefaultAppearance(app.appearance)}
           <button type="button" class="btn small ghost" onclick={() => app.resetAppearance()}>Reset colours</button>
@@ -174,8 +176,19 @@
       <label class="row gap">
         <Toggle label="Auto-connect granted keyboard" checked={app.autoConnect}
           onchange={(on) => app.setAutoConnect(on)} />
-        <span>Auto-connect previously granted keyboard on page load and plug-in</span>
+        <span>{desktop
+          ? "Auto-connect the keyboard on start and when it's plugged in"
+          : "Auto-connect previously granted keyboard on page load and plug-in"}</span>
       </label>
+      {#if desktop}
+        <label class="row gap">
+          <Toggle label="Keep running in the system tray" checked={app.closeToTray}
+            onchange={(on) => app.setCloseToTray(on)} />
+          <span>Keep running in the system tray when the window is closed (live lighting keeps going; quit from the tray icon)</span>
+        </label>
+      {/if}
+      <!-- The desktop app is already installed and offline: the web app's install / offline cache doesn't apply. -->
+      {#if !desktop}
       <div class="row between wrap gap" style="padding-top: 4px; border-top: 1px solid var(--line)">
         <div class="stack" style="gap: 2px">
           <span class="small">
@@ -190,11 +203,11 @@
             {#if pwa.installed}
               Running as a standalone app — cached locally for offline use.
             {:else if pwa.canInstall}
-              Install Viber as a lightweight desktop window that works without internet.
+              Install Kaekey as a lightweight desktop window that works without internet.
             {:else if pwa.offlineReady}
               Cached in this browser so it opens even without internet.
             {:else}
-              In production builds, Viber caches itself locally for offline use (use your browser's Install App icon in the address bar).
+              In production builds, Kaekey caches itself locally for offline use (use your browser's Install App icon in the address bar).
             {/if}
           </span>
         </div>
@@ -204,6 +217,7 @@
           </button>
         {/if}
       </div>
+      {/if}
     </Card>
     <Card title="Device" desc={app.connected ? `${app.def?.name} via ${app.driverEntry?.label}` : "No keyboard connected."}>
       {#if app.driver}
@@ -226,7 +240,7 @@
                 onclick={() => setPolling(r)}>{hz(r)}</button>
             {/each}
           </div>
-          <p class="note">Changing it makes the keyboard reconnect over USB for a second; Viber reconnects to it automatically.</p>
+          <p class="note">Changing it makes the keyboard reconnect over USB for a second; Kaekey reconnects to it automatically.</p>
         {:else if deviceError}
           <div class="row between wrap gap">
             <p class="note warn-text">Couldn't read device settings: {deviceError}</p>

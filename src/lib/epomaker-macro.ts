@@ -271,10 +271,12 @@ export function resolveDomCodeKeycode<T extends { code: number }>(
   return found;
 }
 
-export const MACRO_FILE_FORMAT = "viber-macro" as const;
+export const MACRO_FILE_FORMAT = "kaekey-macro" as const;
+/** Format tag of macro files exported before the rename to Kaekey; still accepted on import. */
+const LEGACY_MACRO_FILE_FORMAT = "viber-macro";
 export const MACRO_FILE_VERSION = 1;
 
-export interface ViberMacroFile {
+export interface KaekeyMacroFile {
   format: typeof MACRO_FILE_FORMAT;
   version: number;
   exportedAt: string;
@@ -284,7 +286,7 @@ export interface ViberMacroFile {
 }
 
 /** Package a single macro slot as a standalone portable JSON object. */
-export function exportSingleMacro(events: MacroEvent[], repeat = 1, name?: string): ViberMacroFile {
+export function exportSingleMacro(events: MacroEvent[], repeat = 1, name?: string): KaekeyMacroFile {
   return {
     format: MACRO_FILE_FORMAT,
     version: MACRO_FILE_VERSION,
@@ -303,7 +305,7 @@ export function exportSingleMacro(events: MacroEvent[], repeat = 1, name?: strin
 export function validateSingleMacro(raw: unknown): { repeat: number; events: MacroEvent[]; name?: string } {
   if (!raw || typeof raw !== "object") throw new Error("Macro file is not a JSON object");
   const obj = raw as Record<string, unknown>;
-  if (obj.format !== MACRO_FILE_FORMAT) {
+  if (obj.format !== MACRO_FILE_FORMAT && obj.format !== LEGACY_MACRO_FILE_FORMAT) {
     throw new Error(`Unsupported macro format (expected "${MACRO_FILE_FORMAT}")`);
   }
   if (typeof obj.version !== "number" || obj.version > MACRO_FILE_VERSION) {

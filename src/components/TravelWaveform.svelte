@@ -1,9 +1,19 @@
 <!-- Real-time scrolling SVG travel waveform for debugging actuation, release, deadzones, and rapid trigger. -->
+<script module lang="ts">
+  export interface TravelSample {
+    t: number;
+    v: number;
+  }
+</script>
+
 <script lang="ts">
   let {
     label = "Press any key",
     max = 3.3,
     samples = [],
+    windowMs = 2000,
+    now = 0,
+    sampleRateHz = 0,
     actuation = 2.0,
     release = null,
     topDeadzone = 0,
@@ -16,7 +26,10 @@
   }: {
     label?: string;
     max: number;
-    samples: number[];
+    samples: TravelSample[];
+    windowMs?: number;
+    now?: number;
+    sampleRateHz?: number;
     actuation?: number;
     release?: number | null;
     topDeadzone?: number;
@@ -38,7 +51,15 @@
   const plotH = H - PAD_T - PAD_B;
 
   const safeMax = $derived(Math.max(0.5, max));
+  const safeWindow = $derived(Math.max(250, windowMs));
   const yOf = (mm: number) => PAD_T + (Math.max(0, Math.min(safeMax, mm)) / safeMax) * plotH;
+
+  const lastSample = $derived(samples.length ? samples[samples.length - 1] : null);
+  const refNow = $derived(now > 0 ? Math.max(now, lastSample?.t ?? 0) : (lastSample?.t ?? 0));
+  const xOf = (t: number) => {
+    const frac = 1 - (refNow - t) / safeWindow;
+    return PAD_L + Math.max(0, Math.min(1, frac)) * plotW;
+  };
 
   const topDzH = $derived(Math.max(0, yOf(topDeadzone) - PAD_T));
   const botDzY = $derived(yOf(Math.max(0, safeMax - bottomDeadzone)));
@@ -47,24 +68,32 @@
   const hasDistinctRelease = $derived(release != null && Math.abs(release - actuation) >= 0.01);
   const relY = $derived(release != null ? yOf(release) : actY);
 
-  const cur = $derived(samples.length ? samples[samples.length - 1] : 0);
+  const cur = $derived(lastSample ? lastSample.v : 0);
   const active = $derived(cur >= actuation);
 
+  const visibleSamples = $derived.by(() => {
+    if (!samples.length) return [] as TravelSample[];
+    const cutoff = refNow - safeWindow;
+    let start = 0;
+    while (start < samples.length - 1 && samples[start + 1].t < cutoff) start++;
+    return start > 0 ? samples.slice(start) : samples;
+  });
+
   const points = $derived.by(() => {
-    if (!samples.length) return "";
-    const step = samples.length > 1 ? plotW / (samples.length - 1) : 0;
-    return samples.map((v, i) => `${(PAD_L + i * step).toFixed(1)},${yOf(v).toFixed(1)}`).join(" ");
+    if (visibleSamples.length < 2) return "";
+    return visibleSamples.map((s) => `${xOf(s.t).toFixed(1)},${yOf(s.v).toFixed(1)}`).join(" ");
   });
 
   const areaPath = $derived.by(() => {
-    if (!samples.length) return "";
-    const step = samples.length > 1 ? plotW / (samples.length - 1) : 0;
-    const coords = samples.map((v, i) => `${(PAD_L + i * step).toFixed(1)},${yOf(v).toFixed(1)}`);
-    const lastX = (PAD_L + (samples.length - 1) * step).toFixed(1);
-    return `M ${PAD_L},${PAD_T} L ${coords.join(" L ")} L ${lastX},${PAD_T} Z`;
+    if (visibleSamples.length < 2) return "";
+    const firstX = xOf(visibleSamples[0].t).toFixed(1);
+    const lastX = xOf(visibleSamples[visibleSamples.length - 1].t).toFixed(1);
+    const coords = visibleSamples.map((s) => `${xOf(s.t).toFixed(1)},${yOf(s.v).toFixed(1)}`);
+    return `M ${firstX},${PAD_T} L ${coords.join(" L ")} L ${lastX},${PAD_T} Z`;
   });
 
   const ticks = $derived([0, safeMax * 0.5, safeMax]);
+  const windowLabel = $derived(safeWindow % 1000 === 0 ? `${safeWindow / 1000}s` : `${(safeWindow / 1000).toFixed(1)}s`);
   const fmt = (v: number) => v.toFixed(2);
 </script>
 
@@ -75,6 +104,9 @@
       <span>Now <strong>{fmt(cur)} mm</strong></span>
       <span>Peak <strong>{fmt(peak)} mm</strong></span>
       <span>Presses <strong>{presses}</strong></span>
+      {#if sampleRateHz > 0}
+        <span class="badge off" title="Measured live analog telemetry rate">{sampleRateHz} Hz</span>
+      {/if}
       {#if rt}
         <span class="badge ok">RT {fmt(rtPress)}/{fmt(rtRelease)}</span>
       {/if}
@@ -112,18 +144,18 @@
     </text>
 
     <!-- Filled waveform area + line -->
-    {#if samples.length > 1}
+    {#if visibleSamples.length > 1}
       <path d={areaPath} class="wf-area" class:active />
       <polyline points={points} fill="none" class="wf-line" class:active />
     {/if}
 
     <!-- Current sample marker -->
-    {#if samples.length > 0}
-      <circle cx={W - PAD_R} cy={yOf(cur)} r="3.5" class="wf-dot" class:active />
+    {#if lastSample}
+      <circle cx={xOf(lastSample.t)} cy={yOf(lastSample.v)} r="3.5" class="wf-dot" class:active />
     {/if}
 
     <!-- X-axis caption -->
-    <text x={PAD_L} y={H - 5} class="wf-axis">← ~4s history (mm depth, 0 at top)</text>
+    <text x={PAD_L} y={H - 5} class="wf-axis">← {windowLabel} history (mm depth, 0 at top)</text>
     <text x={W - PAD_R} y={H - 5} text-anchor="end" class="wf-axis">now</text>
   </svg>
 </div>

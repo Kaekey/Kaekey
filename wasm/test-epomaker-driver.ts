@@ -23,9 +23,11 @@ import {
 import { buildZoneTemplate, keyGroupsFor, matchingSettingKeys } from "../src/lib/key-groups.ts";
 import { renderAudioVisualizer, sampleScreenToKeys } from "../src/lib/live-fx.ts";
 import { buildQuickPresetPlan, QUICK_PRESETS } from "../src/lib/quick-presets.ts";
+import { aulaSwitchOptions } from "../src/lib/drivers/aula/switches.ts";
 import {
   BUILTIN_SWITCH_CATALOG,
   THIRD_PARTY_SWITCHES,
+  buildSwitchCatalog,
   estimatePcbDepthFromPeak,
   filterSwitches,
   fluxScaleForPcb,
@@ -34,6 +36,8 @@ import {
   groupSwitches,
   initialForceGf,
   matchFirmwarePreset,
+  presetAccentColor,
+  resolveNativePresets,
   sortSwitches,
   travelTierOf,
 } from "../src/lib/switch-catalog.ts";
@@ -381,11 +385,44 @@ eq("W RT updated", ks2.w, {
 await drv.setRapidTrigger(["w"], { enabled: false });
 eq("W RT disabled", (await drv.getKeySettings()).w.rt, false);
 
-// Telemetry
+// Telemetry (skips empty page 3 on G84 HE, and queries only 1 page when focused on a key)
+const beforeTel = tr.sent.length;
 const tel = await drv.telemetry();
+const fullTelPkts = tr.sent.slice(beforeTel);
+eq("telemetry full-board skips empty page 3 (3 pages, not 4)", fullTelPkts.map((p) => p[3]), [0, 1, 2]);
 eq("telemetry key count", Object.keys(tel).length, 88);
 eq("telemetry W travel", tel.w, 1.45);
 eq("telemetry A rest", tel.a, 0);
+
+const beforeFocusTel = tr.sent.length;
+const focusTel = await drv.telemetry(undefined, "w");
+const focusTelPkts = tr.sent.slice(beforeFocusTel);
+eq("focused telemetry queries only the watched key's single page", [
+  focusTelPkts.length,
+  focusTelPkts[0]?.[3],
+  focusTel.w,
+  focusTel.a,
+], [1, 0, 1.45, 0]);
+
+// Full-board scan after a focused page-0 read orders page 0 last so the MCU buffer stays primed on page 0.
+const beforeOrderedTel = tr.sent.length;
+await drv.telemetry();
+const orderedTelPkts = tr.sent.slice(beforeOrderedTel);
+eq("full-board telemetry after focused page 0 reads [1, 2, 0]", orderedTelPkts.map((p) => p[3]), [1, 2, 0]);
+
+// Echoed or corrupt live-travel replies are skipped instead of fabricating 0.00 mm drops.
+const origSendTel = tr.sendFeature.bind(tr);
+tr.sendFeature = async (pkt: Uint8Array) => {
+  if (pkt[0] === 0xe5 && pkt[1] === SUBOP.liveTravel && pkt[3] === 0) {
+    tr.sent.push(pkt.slice());
+    (tr as unknown as { lastReply: Uint8Array }).lastReply = pkt.slice();
+    return;
+  }
+  return origSendTel(pkt);
+};
+const echoedTel = await drv.telemetry(undefined, "w");
+tr.sendFeature = origSendTel;
+eq("echoed live-travel page is skipped rather than emitting 0.00 mm", Object.keys(echoedTel).length, 0);
 
 // Saved lighting & per-key colours
 const light0 = await drv.getLighting();
@@ -707,8 +744,9 @@ eq("textToMacroEvents('Hi!') round-trips through macro codec", decodeEpomakerMac
 
 // Single-macro JSON export & validation
 const singleFile = JSON.parse(JSON.stringify(exportSingleMacro(testEvents, 3, "Combo")));
-eq("exportSingleMacro format & name", [singleFile.format, singleFile.version, singleFile.name], ["viber-macro", 1, "Combo"]);
+eq("exportSingleMacro format & name", [singleFile.format, singleFile.version, singleFile.name], ["kaekey-macro", 1, "Combo"]);
 eq("validateSingleMacro round-trip", validateSingleMacro(singleFile), { repeat: 3, events: testEvents, name: "Combo" });
+eq("validateSingleMacro accepts pre-rename viber-macro files", validateSingleMacro({ ...singleFile, format: "viber-macro" }), { repeat: 3, events: testEvents, name: "Combo" });
 let badMacroCaught = false;
 try { validateSingleMacro({ format: "wrong", version: 1, events: [] }); } catch { badMacroCaught = true; }
 eq("validateSingleMacro rejects unknown format", badMacroCaught, true);
@@ -785,7 +823,8 @@ eq("polling rate updated", (await drv.getDeviceSettings()).pollingRate, 4000);
 // JSON backup export & full import into a fresh MockG84Transport (including 5 RGB slots, Auto-OS, fnIndex, sleep timers & per-key switches)
 await drv.setSwitchType(["w"], 4);
 const backup = validateBackup(JSON.parse(JSON.stringify(await exportBackup(drv))));
-eq("backup format & keyboardId", [backup.format, backup.version, backup.keyboardId], ["viber-backup", 1, def.id]);
+eq("backup format & keyboardId", [backup.format, backup.version, backup.keyboardId], ["kaekey-backup", 1, def.id]);
+eq("validateBackup accepts pre-rename viber-backup files", validateBackup({ ...backup, format: "viber-backup" }).format, "kaekey-backup");
 eq("backup exported 5 per-key RGB slots", backup.keyColorSlots?.length, 5);
 const tr2 = new MockG84Transport();
 const drv2 = new EpomakerDriver(def, tr2, core, {
@@ -977,7 +1016,8 @@ const owlabMatch = matchFirmwarePreset(owlab, owlab.nativePresetId);
 eq("Owlab Ti HE funnels to Preset #1 (Magnetic Jade)", [owlabMatch.presetId, owlabMatch.quality], [1, "close"]);
 const astrolink = BUILTIN_SWITCH_CATALOG.find((s) => s.id === "akko-astrolink")!;
 const astroMatch = matchFirmwarePreset(astrolink, astrolink.nativePresetId);
-eq("Akko Astrolink funnels to Preset #5 (TTC Magneto / KOM)", [astroMatch.presetId, astroMatch.quality], [5, "close"]);
+eq("Akko Astrolink (480 Gs @ 1.6mm) funnels to Preset #4 (TTC Uranus)", [astroMatch.presetId, astroMatch.quality], [4, "close"]);
+eq("Akko Astrolink shifts to Preset #5 (KOM) on a thin 1.2mm PCB", matchFirmwarePreset(astrolink, undefined, 1.2).presetId, 5);
 const flipKom = BUILTIN_SWITCH_CATALOG.find((s) => s.id === "ttc-flip-king-kom")!;
 eq("TTC Flip King KOM (480 Gs) funnels to Preset #4 (TTC Uranus)", matchFirmwarePreset(flipKom).presetId, 4);
 const shortCustom = matchFirmwarePreset({ travelMm: 3.2, initFluxGs: 120, bottomFluxGs: 700, polarity: "S-down" });
@@ -1062,14 +1102,59 @@ eq("Short 3.2mm S-down custom switch emits deadzoneHint & polarityWarning", [Boo
   eq("groupSwitches('none') returns a single ungrouped section", byNone.length, 1);
   eq("groupSwitches on empty list returns []", groupSwitches([], "sound").length, 0);
 
-  // Expanded 150+ HE switch database integrity, stock switches, Six Realms trio & PCB depth calibration
+  // Verified real-only HE switch database integrity, stock switches, Six Realms trio & PCB depth calibration
   const hexRe = /^#[0-9a-f]{6}$/i;
   const uniqueIds = new Set(BUILTIN_SWITCH_CATALOG.map((s) => s.id));
-  eq("third-party HE switch database has >= 150 unique switches with valid stem & housing hex colours", [
-    THIRD_PARTY_SWITCHES.length >= 150,
+  eq("verified real-only third-party HE switch database has >= 100 unique switches with valid stem & housing hex colours", [
+    THIRD_PARTY_SWITCHES.length >= 100,
     uniqueIds.size === BUILTIN_SWITCH_CATALOG.length,
     BUILTIN_SWITCH_CATALOG.every((s) => hexRe.test(s.color) && hexRe.test(s.housingColor ?? "")),
   ], [true, true, true]);
+
+  // Ensure previously invented / MX-only mechanical switches are removed
+  const removedFakeIds = [
+    "cherry-mx-magnetic-red",
+    "gateron-oil-king-he",
+    "ttc-frozen-silent-he",
+    "kailh-white-rain",
+    "akko-cream-yellow-he",
+    "hmx-cloud-he",
+    "ttc-qinglong",
+  ];
+  eq(
+    "removed fake / MX-only switches are absent from BUILTIN_SWITCH_CATALOG",
+    removedFakeIds.every((id) => !uniqueIds.has(id)),
+    true,
+  );
+
+  // Ensure newly added real HE switches are present with verified colorways
+  const addedRealIds = [
+    "hmx-crystal-he",
+    "haimu-snow-silent-he",
+    "akko-astroaim",
+    "ttc-elf-king",
+    "ttc-dragon-lord",
+    "gateron-jade-sapphire",
+    "gateron-black-lotus",
+    "aeboards-raeds-he",
+    "ur-studio-ice-ultra",
+    "omnitype-heron-he",
+    "keychron-ultra-fast-lime",
+    "geon-raptor-he-v2",
+  ];
+  eq(
+    "newly added real HE switches exist in BUILTIN_SWITCH_CATALOG",
+    addedRealIds.every((id) => uniqueIds.has(id)),
+    true,
+  );
+  const astrolinkColor = BUILTIN_SWITCH_CATALOG.find((s) => s.id === "akko-astrolink")!;
+  const jadeAir = BUILTIN_SWITCH_CATALOG.find((s) => s.id === "gateron-jade-air")!;
+  const komPom = BUILTIN_SWITCH_CATALOG.find((s) => s.id === "ttc-kom-pom")!;
+  eq("verified colorway corrections (Astrolink navy/clear, Jade Air white/clear, KOM POM opaque purple)", [
+    astrolinkColor.color, astrolinkColor.housingColor,
+    jadeAir.color, jadeAir.housingColor,
+    komPom.color, komPom.housingColor, komPom.translucent,
+  ], ["#1e3a5f", "#e2e8f0", "#f8fafc", "#e2e8f0", "#a855f7", "#7e22ce", false]);
 
   // Every sound profile (incl. creamy) is populated and filterable
   for (const sp of ["thocky", "creamy", "clacky", "muted", "silent"] as const) {
@@ -1077,15 +1162,19 @@ eq("Short 3.2mm S-down custom switch emits deadzoneHint & polarityWarning", [Boo
     eq(`sound profile "${sp}" is populated in switch catalog`, list.length > 0, true);
   }
 
-  // Stock switches for each supported keyboard + board-aware recommended sort order
-  const creamyJade = BUILTIN_SWITCH_CATALOG.find((s) => s.id === "epomaker-creamy-jade");
-  const duskrise = BUILTIN_SWITCH_CATALOG.find((s) => s.id === "epomaker-duskrise");
-  const wingChun = BUILTIN_SWITCH_CATALOG.find((s) => s.id === "leobog-wing-chun");
+  // Stock switches for each supported keyboard + board-aware recommended sort order + Outemu #0 binding
+  const creamyJade = BUILTIN_SWITCH_CATALOG.find((s) => s.id === "epomaker-creamy-jade")!;
+  const duskrise = BUILTIN_SWITCH_CATALOG.find((s) => s.id === "epomaker-duskrise")!;
+  const wingChun = BUILTIN_SWITCH_CATALOG.find((s) => s.id === "leobog-wing-chun")!;
   eq("board stock switches (Creamy Jade, Duskrise, Wing Chun) are tagged for their keyboards", [
     Boolean(creamyJade?.stockFor?.includes("epomaker-g84-he-jis")),
     Boolean(duskrise?.stockFor?.includes("epomaker-g84-he-jis")),
     Boolean(wingChun?.stockFor?.includes("aula-win68-he-max")),
   ], [true, true, true]);
+  eq("Epomaker Creamy Jade and Duskrise bind directly to Outemu Stock (#0)", [
+    matchFirmwarePreset(creamyJade, creamyJade.nativePresetId, 1.6).presetId,
+    matchFirmwarePreset(duskrise, duskrise.nativePresetId, 1.6).presetId,
+  ], [0, 0]);
   const g84Sorted = sortSwitches(BUILTIN_SWITCH_CATALOG, "recommended", "epomaker-g84-he-jis");
   eq("sortSwitches('recommended', boardId) surfaces board stock switches right after native presets", [
     g84Sorted[6]?.id,
@@ -1096,16 +1185,20 @@ eq("Short 3.2mm S-down custom switch emits deadzoneHint & polarityWarning", [Boo
   const srSilent = BUILTIN_SWITCH_CATALOG.find((s) => s.id === "off-tnt-six-realms-silent")!;
   const srSilentPro = BUILTIN_SWITCH_CATALOG.find((s) => s.id === "off-tnt-six-realms-silent-pro")!;
   const srHifi = BUILTIN_SWITCH_CATALOG.find((s) => s.id === "off-tnt-six-realms-hifi")!;
-  eq("Six Realms trio exists and maps to KOM (#5) or Jade Pro (#2) at standard 1.6 mm PCB", [
+  eq("Six Realms Silent & Silent Pro have transparent cyan-teal housings (and white stem on Silent Pro)", [
+    srSilent.housingColor, srSilent.translucent,
+    srSilentPro.housingColor, srSilentPro.translucent, srSilentPro.color,
+  ], ["#0891b2", true, "#0891b2", true, "#f8fafc"]);
+  eq("Six Realms trio maps to KOM (#5) at standard 1.6 mm PCB", [
     matchFirmwarePreset(srSilent, undefined, 1.6).presetId,
     matchFirmwarePreset(srSilentPro, undefined, 1.6).presetId,
     matchFirmwarePreset(srHifi, undefined, 1.6).presetId,
-  ], [5, 2, 5]);
-  eq("Six Realms Silent Pro shifts from #2 Jade Pro (1.6 mm) to #5 KOM on a thicker 1.85 mm PCB and #1 Jade on thin 1.2 mm PCB", [
+  ], [5, 5, 5]);
+  eq("Six Realms Silent Pro shifts across #2 Jade Pro (1.2 mm), #5 KOM (1.6 mm), and #4 Uranus (1.85 mm)", [
     matchFirmwarePreset(srSilentPro, undefined, 1.2).presetId,
     matchFirmwarePreset(srSilentPro, undefined, 1.6).presetId,
     matchFirmwarePreset(srSilentPro, undefined, 1.85).presetId,
-  ], [1, 2, 5]);
+  ], [2, 5, 4]);
   eq("fluxScaleForPcb scales >1 for thin 1.2 mm, 1.0 at 1.6 mm, <1 for thick 2.0 mm", [
     fluxScaleForPcb(1.2) > 1.2,
     Math.abs(fluxScaleForPcb(1.6) - 1.0) < 1e-6,
@@ -1115,8 +1208,8 @@ eq("Short 3.2mm S-down custom switch emits deadzoneHint & polarityWarning", [Boo
   // Live peak PCB depth estimator
   const estNeed = estimatePcbDepthFromPeak({ peakMm: 0.05, maxTravelMm: 3.3, activePresetId: 1, switchSpec: srSilentPro });
   const estSat = estimatePcbDepthFromPeak({ peakMm: 3.3, maxTravelMm: 3.3, activePresetId: 5, switchSpec: srSilentPro });
-  const estStd = estimatePcbDepthFromPeak({ peakMm: 2.89, maxTravelMm: 3.3, activePresetId: 1, switchSpec: srSilentPro });
-  const estThick = estimatePcbDepthFromPeak({ peakMm: 2.45, maxTravelMm: 3.3, activePresetId: 1, switchSpec: srSilentPro });
+  const estStd = estimatePcbDepthFromPeak({ peakMm: 2.45, maxTravelMm: 3.3, activePresetId: 1, switchSpec: srSilentPro });
+  const estThick = estimatePcbDepthFromPeak({ peakMm: 2.06, maxTravelMm: 3.3, activePresetId: 1, switchSpec: srSilentPro });
   eq("estimatePcbDepthFromPeak distinguishes need-press, saturated, standard 1.6 mm, and thick ~1.95 mm PCBs", [
     estNeed.status,
     estSat.status,
@@ -1125,7 +1218,62 @@ eq("Short 3.2mm S-down custom switch emits deadzoneHint & polarityWarning", [Boo
     estThick.status,
     (estThick.estimatedPcbMm ?? 0) >= 1.85 && (estThick.estimatedPcbMm ?? 0) <= 2.05,
     estThick.recommendedPresetId,
-  ], ["need-press", "saturated", "ok", true, "ok", true, 5]);
+  ], ["need-press", "saturated", "ok", true, "ok", true, 4]);
+
+  // Dynamic per-keyboard native switch profiles (Epomaker, AULA, and generic future boards)
+  const epoCat = buildSwitchCatalog(EPOMAKER_SWITCH_TYPES);
+  eq("buildSwitchCatalog(EPOMAKER_SWITCH_TYPES) preserves the 6 RY5088 presets and full 148-switch catalog", [
+    epoCat.nativePresets.length,
+    epoCat.allSwitches.length,
+    drv.switchCatalog,
+  ], [6, BUILTIN_SWITCH_CATALOG.length, true]);
+
+  const aulaOpts = aulaSwitchOptions([11, 1, 2, 51]); // Yongchun, Jade Pro, TTC KOM RGB, Owlab Ti
+  const aulaCat = buildSwitchCatalog(aulaOpts);
+  const aulaIds = new Set(aulaCat.allSwitches.map((s) => s.id));
+  eq("AULA dynamic catalog promotes reported firmware switches to native with zero duplicate IDs", [
+    aulaCat.nativePresets.length,
+    aulaCat.nativePresets.map((p) => p.catalogRefId),
+    aulaCat.nativePresets[0]?.stockFor?.includes("aula-win68-he-max"),
+    aulaIds.size === aulaCat.allSwitches.length,
+    // Promoted switches are not duplicated in 3rd-party
+    aulaCat.allSwitches.filter((s) => s.id === "leobog-wing-chun" || s.id === "owlab-ti-he" || s.id === "ttc-kom-rgb").length,
+    // Non-native RY5088 presets (e.g. Outemu Stock, TTC Uranus) are demoted to 3rd-party so they stay selectable
+    aulaCat.allSwitches.some((s) => s.id === "tp-native-0" && s.origin === "third-party"),
+    aulaCat.allSwitches.some((s) => s.id === "tp-native-4" && s.origin === "third-party"),
+  ], [4, ["leobog-wing-chun", "native-2", "ttc-kom-rgb", "owlab-ti-he"], true, true, 0, true, true]);
+
+  // Matching against AULA's native presets uses AULA's curves (not hardcoded RY5088 #0..#5)
+  const astroOnAula = matchFirmwarePreset(astrolink, undefined, 1.6, aulaCat.nativePresets);
+  const creamyOnAula = matchFirmwarePreset(creamyJade, undefined, 1.6, aulaCat.nativePresets);
+  const geonRaw = BUILTIN_SWITCH_CATALOG.find((s) => s.id === "geon-raw-he")!;
+  const geonOnAula = matchFirmwarePreset(geonRaw, undefined, 1.6, aulaCat.nativePresets);
+  const lekkerL45V2 = BUILTIN_SWITCH_CATALOG.find((s) => s.id === "lekker-l45-v2")!;
+  const lekkerOnAula = matchFirmwarePreset(lekkerL45V2, undefined, 1.6, aulaCat.nativePresets);
+  const aulaPresetGroups = groupSwitches(aulaCat.allSwitches, "preset", 1.6, aulaCat.nativePresets);
+  eq("matchFirmwarePreset & groupSwitches adapt to AULA's native presets without RY5088 bias", [
+    astroOnAula.presetId,  // 90->480 Gs -> #0 Leobog Wing Chun (90->480 Gs)
+    geonOnAula.presetId,   // 160->720 Gs -> #1 Jade Pro (120->700 Gs)
+    creamyOnAula.presetId, // 95->580 Gs -> #2 TTC KOM RGB (95->560 Gs), NOT forced to #0
+    lekkerOnAula.presetId, // 100->750 Gs -> #3 Owlab Ti HE (120->750 Gs)
+    aulaPresetGroups.reduce((acc, g) => acc + g.switches.length, 0),
+    hexRe.test(presetAccentColor(0, aulaCat.nativePresets)),
+  ], [0, 1, 2, 3, aulaCat.allSwitches.length, true]);
+
+  // Generic future keyboard reporting switch options by plain name + unknown custom OEM switch
+  const futureNatives = resolveNativePresets([
+    { id: 0, name: "Wooting Lekker L45 V2" },
+    { id: 1, name: "Custom OEM Magnet", travel: "3.6 mm", flux: "100->620 Gs", color: "#38bdf8" },
+  ]);
+  eq("resolveNativePresets auto-links known switches by name and parses specs for unknown OEM switches", [
+    futureNatives[0].catalogRefId,
+    futureNatives[0].bottomFluxGs,
+    futureNatives[1].name,
+    futureNatives[1].travelMm,
+    futureNatives[1].initFluxGs,
+    futureNatives[1].bottomFluxGs,
+    futureNatives[1].color,
+  ], ["lekker-l45-v2", 750, "Custom OEM Magnet", 3.6, 100, 620, "#38bdf8"]);
 }
 
 
@@ -1497,7 +1645,7 @@ eq("Short 3.2mm S-down custom switch emits deadzoneHint & polarityWarning", [Boo
   // Keyboard enters deep sleep / power cycles: staging RAM is zeroed while flash keeps active table
   trSw.simulateDeepSleep();
 
-  // Session 2: new Viber session changes only WASD to TTC Magneto (#5)
+  // Session 2: new Kaekey session changes only WASD to TTC Magneto (#5)
   const drv2 = makeDrv();
   await drv2.open();
   const ksBefore = await drv2.getKeySettings();

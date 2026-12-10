@@ -6,8 +6,9 @@
   import Toasts from "./components/Toasts.svelte";
   import { APPEARANCE_CSS_KEYS, computeAppearance } from "./lib/appearance";
   import { isAbortError } from "./lib/drivers/base";
-  import { DRIVERS } from "./lib/drivers/registry";
+  import { DRIVERS, watchHidPlugIn } from "./lib/drivers/registry";
   import { keyGroupsFor, matchingSettingKeys, type MatchScope } from "./lib/key-groups";
+  import { desktop, onQuitRequested, setCloseToTray, setTrayStatus } from "./lib/platform";
   import { pwa } from "./lib/pwa.svelte";
   import { route } from "./lib/router.svelte";
   import { app } from "./lib/state.svelte";
@@ -69,10 +70,20 @@
     void app.loadDefinitions().then(() => app.autoConnectPaired(DRIVERS, { reason: "boot" }));
   });
 
-  // Auto-connect when an already-granted WebHID keyboard is plugged back in.
+  // Desktop: before quitting, stop any live effect and give the keyboard its own lighting back,
+  // or it stays frozen on the last live frame (Caps Lock indicator included).
+  $effect(() => onQuitRequested(async () => {
+    await app.liveStop?.().catch(() => undefined);
+    const d = app.driver;
+    if (d?.has("rgb_live")) await d.rgbLiveRelease().catch(() => undefined);
+  }));
+
+  // Desktop: tray behaviour and the tray menu's status line follow the app state.
+  $effect(() => setCloseToTray(app.closeToTray));
+  $effect(() => setTrayStatus(app.connected && app.def ? app.def.name : "No keyboard connected"));
+
+  // Auto-connect when a keyboard is plugged in (in the browser: one granted before).
   $effect(() => {
-    const hid = navigator.hid;
-    if (!hid) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const onConnect = () => {
       if (timer !== undefined) clearTimeout(timer);
@@ -81,10 +92,10 @@
         if (app.defs.length) void app.autoConnectPaired(DRIVERS, { reason: "plug" });
       }, 300);
     };
-    hid.addEventListener("connect", onConnect);
+    const stop = watchHidPlugIn(() => app.defs, onConnect);
     return () => {
       if (timer !== undefined) clearTimeout(timer);
-      hid.removeEventListener("connect", onConnect);
+      stop();
     };
   });
 
@@ -136,23 +147,41 @@
   // Selection only makes sense on "select" pages.
   $effect(() => { if (page.keyboard !== "select") app.selection.clear(); });
 
-  // Live telemetry while a live page is open (~30 Hz wired, ~8 Hz on 2.4 GHz wireless,
-  // strictly non-overlapping so slower HID/2.4G transports never build a backlog).
+  // Live telemetry while a live page is open. Uses deadline-based pacing (non-overlapping so
+  // slower transports never queue up) and single-page focused polling on Key Tester for high Hz.
   $effect(() => {
     const driver = app.driver;
+    const isTester = page.id === "tester";
     if (!driver || app.connecting || !page.live || !driver.has("telemetry")) return;
-    const pollMs = driver.wireless ? 120 : 33;
+    const pollMs = isTester
+      ? (driver.wireless ? 30 : 4)
+      : (driver.wireless ? 100 : 16);
     const ac = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     let consecutiveErrors = 0;
+    let lastFullScan = 0;
     const tick = async () => {
       if (ac.signal.aborted) return;
+      const started = performance.now();
+      const focus = isTester ? app.telemetryFocus : null;
+      // Never switch pages mid-press (prevents page-switch stalls/bleed on held keys).
+      // While idle: locked keys refresh the full board sparingly; unlocked auto-follow scans quickly.
+      const useFocus = !!focus && (
+        focus.active ||
+        (started - lastFullScan < (focus.locked ? 1500 : 100))
+      );
       try {
-        const frame = await driver.telemetry(ac.signal);
+        const frame = await driver.telemetry(ac.signal, useFocus ? focus.keyId : undefined);
         if (ac.signal.aborted) return;
-        app.telemetry = frame;
+        const now = performance.now();
+        if (!useFocus) lastFullScan = now;
+        if (Object.keys(frame).length > 0) {
+          app.emitTelemetry(frame, now, useFocus);
+          app.telemetry = useFocus ? { ...app.telemetry, ...frame } : frame;
+        }
         consecutiveErrors = 0;
-        timer = setTimeout(tick, pollMs);
+        const waitMs = Math.max(0, pollMs - (now - started));
+        timer = setTimeout(tick, waitMs);
       } catch (e) {
         if (ac.signal.aborted || isAbortError(e)) return;
         consecutiveErrors += 1;
@@ -171,7 +200,7 @@
   });
 
   // Gentle periodic battery/charging refresh for 2.4 GHz wireless receivers (dongle-local 0xF7,
-  // zero RF traffic to the keyboard) every 45 s and when returning to the browser tab.
+  // zero RF traffic to the keyboard) every 45 s and when returning to the tab or window.
   $effect(() => {
     const driver = app.driver;
     if (!driver || app.connecting || !driver.wireless) return;
@@ -227,7 +256,7 @@
 
 <div class="app" class:nav-collapsed={app.navCollapsed}>
   <nav class="rail" aria-label="Main">
-    <div class="logo" aria-label="Viber"><span>V</span></div>
+    <div class="logo" role="img" aria-label="Kaekey"><svg viewBox="121 121 270 270" aria-hidden="true"><path d="M302.1 216.9C313.4 229.7 327.1 247.3 332.6 258.8L358.8 243.2C352.3 231.5 338 215 326.5 203ZM183.8 203.7C178.6 216.3 167.1 231 154 239.5C160.1 243.6 170.1 251.9 175.8 257.5C190.5 246.9 204.2 229.1 213.1 211.5ZM239.4 152.6V169.8H158.8V198.7H225.1C224.8 214.7 220.7 234.3 196.6 248.6C202.3 252.5 210.5 259.7 216.1 265.8C203.3 278.2 184.7 289.2 158.2 297.3C164.7 302 173.8 313.3 177.7 320.7C189.2 316.2 199.4 311.4 208.5 306.2C213.1 311.4 218.1 316.4 223.5 320.7C202 326.1 177.5 329.4 151 330.9C156.4 337.7 163.4 351.6 165.8 359.4C197.9 356.1 228.5 350.3 254.8 340C278.3 350.5 306.9 356.1 342.5 358.5C346.4 349.8 354.5 336.1 361 328.8C334.3 327.9 311.1 325.5 291.3 320.9C306.5 310.3 319.1 297 328.2 280.5L307.6 267.1L302.4 268.2H252.9L257.8 261.6V262.1C270.2 262.1 280.2 261.9 288.5 257.5C297.2 253.2 298.9 245.8 298.9 233V198.7H353.4V169.8H272V152.6ZM268.3 198.7V232.1C268.3 234.3 267.6 234.7 265.2 234.7C262.8 234.7 255 234.7 249.2 234.5C252.4 241.2 255.7 250.6 257.2 258.4L237.4 254.5C251.8 236.9 254.2 216 254.4 198.7ZM234 292.7H280.6C273.9 299 265.9 304.2 256.8 308.8C247.9 304.2 240.3 299 234 292.7Z" fill="currentColor"/></svg></div>
     <a class="rail-btn" class:active={rail === "keyboard"} href="#/quick"><Icon name="keyboard" /><span>Keyboard</span></a>
     <a class="rail-btn" class:active={rail === "settings"} href="#/settings"><Icon name="settings" /><span>Settings</span></a>
     <div class="rail-spacer"></div>
@@ -265,7 +294,7 @@
           <Icon name="download" /><span>Install offline app</span>
         </button>
       {/if}
-      <p class="sidebar-foot muted">Viber{pwa.offlineReady ? " · offline ready" : ""}</p>
+      <p class="sidebar-foot muted">Kaekey · 変えkey{pwa.offlineReady ? " · offline ready" : ""}</p>
     </div>
   </aside>
 
@@ -368,7 +397,9 @@
       <EmptyState icon="info" title="Couldn't load keyboard definitions" text={app.defsError} />
     {:else if !app.connected && page.keyboard !== "hidden"}
       <EmptyState icon="keyboard" title="No keyboard connected"
-        text="Connect your keyboard (Chrome, Edge or another Chromium browser), or pick a demo device to explore.">
+        text={desktop
+          ? "Plug in your keyboard and choose it, or pick a demo device to explore."
+          : "Connect your keyboard (Chrome, Edge or another Chromium browser), or pick a demo device to explore."}>
         <button class="btn primary" onclick={() => (app.deviceDialogOpen = true)}>Choose a device</button>
       </EmptyState>
     {:else}

@@ -38,7 +38,7 @@ export const DEFAULT_APPEARANCE: AppearancePrefs = {
 };
 
 export const ACCENT_PRESETS: readonly AccentPreset[] = [
-  { id: "violet", name: "Viber Violet", accent: "#8b6cff", accent2: "#2fd5b5" },
+  { id: "violet", name: "Kaekey Violet", accent: "#8b6cff", accent2: "#2fd5b5" },
   { id: "cyan", name: "Electric Cyan", accent: "#22d3ee", accent2: "#60a5fa" },
   { id: "emerald", name: "Emerald", accent: "#3ddc97", accent2: "#22d3ee" },
   { id: "crimson", name: "Crimson", accent: "#f43f5e", accent2: "#fb923c" },

@@ -114,7 +114,9 @@ export class AulaDriver extends Driver {
   setRapidTrigger(keyIds: string[], change: RapidTriggerChange) { return magnetic.setRapidTrigger(this.ctx, keyIds, change); }
   setDeadzones(keyIds: string[], change: DeadzoneChange) { return magnetic.setDeadzones(this.ctx, keyIds, change); }
   setSwitchType(keyIds: string[], switchId: number) { return magnetic.setSwitchType(this.ctx, keyIds, switchId, this.switchTypes); }
-  telemetry(): Promise<KeyMap<number>> { return magnetic.telemetry(this.ctx); }
+  telemetry(_signal?: AbortSignal, focusKeyId?: string): Promise<KeyMap<number>> {
+    return magnetic.telemetry(this.ctx, focusKeyId);
+  }
 
   // ---- lighting (live, saved, per-key colours) -----------------------------
 

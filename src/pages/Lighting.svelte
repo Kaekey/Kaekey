@@ -8,6 +8,11 @@
   import { buildZoneTemplate, type ZoneTemplateId } from "../lib/key-groups";
   import { type AudioVisMode, renderAudioVisualizer, sampleScreenToKeys } from "../lib/live-fx";
   import { app } from "../lib/state.svelte";
+  import {
+    CAPTURE_ENDED, captureSupport, SCREEN_GRID, startAudioCapture, startScreenCapture,
+    type CaptureSession, type CaptureSupport,
+  } from "../lib/native-capture";
+  import { desktop, saveFile } from "../lib/platform";
   import { toast } from "../lib/toasts.svelte";
   import type {
     EffectDirectionControl, KeyMap, LightingInfo, LightingSettings, Rgb, SideLightingInfo, SideLightingSettings,
@@ -172,24 +177,22 @@
 
   let liveToken = 0;
   let liveLoop: Promise<void> | null = null;
-  let activeStream: MediaStream | null = null;
-  let activeAudioCtx: AudioContext | null = null;
-  let activeVideo: HTMLVideoElement | null = null;
+  /** Screen / audio capture (desktop app only; see lib/native-capture.ts). */
+  let activeCapture: CaptureSession | null = null;
+  let capture = $state<CaptureSupport>({ screen: false, screenPicker: false, mic: false, system: false });
+  if (desktop) void captureSupport().then((s) => (capture = s));
 
   function cleanupMedia() {
-    if (activeVideo) {
-      activeVideo.pause();
-      activeVideo.srcObject = null;
-      activeVideo = null;
+    if (activeCapture) {
+      void activeCapture.stop();
+      activeCapture = null;
     }
-    if (activeStream) {
-      for (const t of activeStream.getTracks()) t.stop();
-      activeStream = null;
-    }
-    if (activeAudioCtx) {
-      activeAudioCtx.close().catch(() => undefined);
-      activeAudioCtx = null;
-    }
+  }
+
+  /** A capture read failed: the stream ended from the system side (or broke). */
+  function captureEnded(what: string, err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    void stopLive(true, msg === CAPTURE_ENDED ? `${what} stopped` : `${what} stopped: ${msg}`);
   }
 
   async function stopLive(release = true, toastLabel?: string) {
@@ -219,9 +222,35 @@
   async function releaseAfterFailure(drv: Driver, what: string, err: unknown) {
     app.liveColors = {};
     toast(`${what} stopped: ${err instanceof Error ? err.message : String(err)}`, "error");
-    if (app.driver !== drv) return; // disconnected or switched: the page cleanup handles it
-    try { await drv.rgbLiveRelease(); } catch { /* still in live mode; "Stop painting" retries */ }
+    // Give the keyboard its own lighting back, or it stays frozen on the last live frame. Retried:
+    // whatever made the stream fail (a busy or briefly unresponsive keyboard) may still be passing.
+    for (let attempt = 0; attempt < 3 && app.driver === drv; attempt++) {
+      try { await drv.rgbLiveRelease(); return; } catch { await new Promise((r) => setTimeout(r, 400)); }
+    }
   }
+
+  /** Live frames tolerate a few failed writes in a row (a busy keyboard, a USB hiccup); only a
+   *  run of failures ends the effect. */
+  const MAX_FRAME_FAILURES = 8;
+  function frameSender(drv: Driver) {
+    let failures = 0;
+    return async (frame: KeyMap<Rgb>) => {
+      try {
+        await drv.rgbLiveSet(frame);
+        failures = 0;
+      } catch (e) {
+        if (++failures >= MAX_FRAME_FAILURES) throw e;
+        await new Promise((r) => setTimeout(r, 100));
+      }
+    };
+  }
+
+  // Lets the app stop the live effect before it quits (see App.svelte).
+  $effect(() => {
+    const stop = () => stopLive(false);
+    app.liveStop = stop;
+    return () => { if (app.liveStop === stop) app.liveStop = null; };
+  });
 
   async function startWave() {
     const drv = app.driver;
@@ -233,6 +262,7 @@
     let phase = 0;
     let lastTs = performance.now();
 
+    const sendFrame = frameSender(drv);
     liveLoop = (async () => {
       try {
         while (liveMode === "wave" && liveToken === myToken && app.driver === drv) {
@@ -249,7 +279,7 @@
             brightness: waveBrightness / 100,
           });
           app.liveColors = frame;
-          await drv.rgbLiveSet(frame);
+          await sendFrame(frame);
 
           const elapsed = performance.now() - now;
           await new Promise<void>((r) => setTimeout(r, Math.max(10, frameIntervalMs - elapsed)));
@@ -264,75 +294,46 @@
 
   async function startScreenSync() {
     const drv = app.driver;
-    if (!drv?.has("rgb_live") || screenRunning) return;
-    if (!navigator.mediaDevices?.getDisplayMedia) {
-      toast("Screen capture is not supported in this browser", "error");
-      return;
-    }
+    if (!drv?.has("rgb_live") || screenRunning || !capture.screen) return;
     if (liveMode !== "none") await stopLive(false);
-
-    let stream: MediaStream;
-    try {
-      stream = await navigator.mediaDevices.getDisplayMedia({
-        video: { width: { ideal: 64 }, height: { ideal: 36 }, frameRate: { ideal: 20 } },
-        audio: false,
-      });
-    } catch (e) {
-      if ((e as Error).name !== "NotAllowedError" && (e as Error).name !== "AbortError") {
-        toast(`Couldn't start screen sync: ${(e as Error).message}`, "error");
-      }
-      return;
-    }
-
-    const video = document.createElement("video");
-    video.muted = true;
-    video.playsInline = true;
-    video.srcObject = stream;
-    try {
-      await video.play();
-    } catch {
-      for (const t of stream.getTracks()) t.stop();
-      toast("Couldn't read video frames from screen capture", "error");
-      return;
-    }
-
-    const canvas = document.createElement("canvas");
-    const w = 32;
-    const h = 18;
-    canvas.width = w;
-    canvas.height = h;
-    const ctx = canvas.getContext("2d", { willReadFrequently: true });
-    if (!ctx) {
-      for (const t of stream.getTracks()) t.stop();
-      toast("Canvas 2D context unavailable", "error");
-      return;
-    }
-
-    activeStream = stream;
-    activeVideo = video;
-    liveMode = "screen";
     const myToken = ++liveToken;
-    const track = stream.getVideoTracks()[0];
-    track?.addEventListener("ended", () => {
-      if (liveToken === myToken) void stopLive(true, "Screen sync stopped");
-    }, { once: true });
 
+    let session: CaptureSession | null;
+    try {
+      session = await startScreenCapture(); // the system asks which screen to share
+    } catch (e) {
+      toast(`Couldn't start screen sync: ${(e as Error).message}`, "error");
+      return;
+    }
+    if (!session) return; // cancelled
+    if (liveToken !== myToken || app.driver !== drv) { void session.stop(); return; }
+
+    activeCapture = session;
+    liveMode = "screen";
     toast("Screen sync started", "ok", 1600);
     const screenIntervalMs = drv.wireless ? 180 : 50;
+    const { width: w, height: h } = SCREEN_GRID;
 
+    const sendFrame = frameSender(drv);
     liveLoop = (async () => {
       try {
         while (liveMode === "screen" && liveToken === myToken && app.driver === drv) {
           const now = performance.now();
-          if (video.readyState >= 2) {
-            ctx.drawImage(video, 0, 0, w, h);
-            const img = ctx.getImageData(0, 0, w, h);
-            const frame = sampleScreenToKeys(centers, img.data, w, h, {
+          let rgba: Uint8Array;
+          try {
+            rgba = await session.read();
+          } catch (e) {
+            if (liveToken === myToken) captureEnded("Screen sync", e);
+            return;
+          }
+          if (liveToken !== myToken) break;
+          if (rgba.length === w * h * 4) { // empty until the first frame arrives
+            const frame = sampleScreenToKeys(centers, rgba, w, h, {
               brightness: screenBrightness / 100,
               saturation: screenSaturation,
             });
             app.liveColors = frame;
-            await drv.rgbLiveSet(frame);
+            await sendFrame(frame);
           }
           const elapsed = performance.now() - now;
           await new Promise<void>((r) => setTimeout(r, Math.max(15, screenIntervalMs - elapsed)));
@@ -350,61 +351,27 @@
 
   async function startAudioVis(source: "mic" | "system") {
     const drv = app.driver;
-    if (!drv?.has("rgb_live") || audioRunning) return;
-    if (!navigator.mediaDevices) {
-      toast("Audio capture is not supported in this browser", "error");
-      return;
-    }
+    if (!drv?.has("rgb_live") || audioRunning || !capture[source]) return;
     if (liveMode !== "none") await stopLive(false);
-
-    let stream: MediaStream;
-    try {
-      if (source === "mic") {
-        stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
-      } else {
-        if (!navigator.mediaDevices.getDisplayMedia) {
-          toast("Tab / system audio capture is not supported in this browser", "error");
-          return;
-        }
-        stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
-      }
-    } catch (e) {
-      if ((e as Error).name !== "NotAllowedError" && (e as Error).name !== "AbortError") {
-        toast(`Couldn't start audio visualizer: ${(e as Error).message}`, "error");
-      }
-      return;
-    }
-
-    const audioTracks = stream.getAudioTracks();
-    if (!audioTracks.length) {
-      for (const t of stream.getTracks()) t.stop();
-      toast("No audio track was shared — check “Share audio” in the picker", "info");
-      return;
-    }
-
-    const audioCtx = new AudioContext();
-    if (audioCtx.state === "suspended") await audioCtx.resume().catch(() => undefined);
-    const audioOnlyStream = new MediaStream(audioTracks);
-    const srcNode = audioCtx.createMediaStreamSource(audioOnlyStream);
-    const analyser = audioCtx.createAnalyser();
-    analyser.fftSize = 256;
-    analyser.smoothingTimeConstant = 0.72;
-    srcNode.connect(analyser);
-    const bins = new Uint8Array(analyser.frequencyBinCount);
-
-    activeStream = stream;
-    activeAudioCtx = audioCtx;
-    liveMode = "audio";
     const myToken = ++liveToken;
-    audioTracks[0]?.addEventListener("ended", () => {
-      if (liveToken === myToken) void stopLive(true, "Audio visualizer stopped");
-    }, { once: true });
 
+    let session: CaptureSession;
+    try {
+      session = await startAudioCapture(source);
+    } catch (e) {
+      toast(`Couldn't start audio visualizer: ${(e as Error).message}`, "error");
+      return;
+    }
+    if (liveToken !== myToken || app.driver !== drv) { void session.stop(); return; }
+
+    activeCapture = session;
+    liveMode = "audio";
     toast(source === "mic" ? "Audio visualizer started (Mic)" : "Audio visualizer started (System audio)", "ok", 1600);
     const audioIntervalMs = drv.wireless ? 180 : 42;
 
     let phase = 0;
     let lastTs = performance.now();
+    const sendFrame = frameSender(drv);
     liveLoop = (async () => {
       try {
         while (liveMode === "audio" && liveToken === myToken && app.driver === drv) {
@@ -413,7 +380,14 @@
           lastTs = now;
           phase = (phase + dt * 0.25) % 1;
 
-          analyser.getByteFrequencyData(bins);
+          let bins: Uint8Array;
+          try {
+            bins = await session.read();
+          } catch (e) {
+            if (liveToken === myToken) captureEnded("Audio visualizer", e);
+            return;
+          }
+          if (liveToken !== myToken) break;
           const frame = renderAudioVisualizer(centers, bins, {
             mode: audioVisMode,
             brightness: audioBrightness / 100,
@@ -423,7 +397,7 @@
             phase,
           });
           app.liveColors = frame;
-          await drv.rgbLiveSet(frame);
+          await sendFrame(frame);
 
           const elapsed = performance.now() - now;
           await new Promise<void>((r) => setTimeout(r, Math.max(12, audioIntervalMs - elapsed)));
@@ -439,13 +413,13 @@
     })();
   }
 
-  // Stop any live stream cleanly on page leave or driver disconnect/switch.
+  // Stop any live stream (or pending capture picker) cleanly on page leave or driver disconnect/switch.
   $effect(() => {
     const drv = app.driver;
     return () => {
+      liveToken++;
       if (liveMode === "none") return;
       liveMode = "none";
-      liveToken++;
       cleanupMedia();
       const loop = liveLoop;
       liveLoop = null;
@@ -557,21 +531,16 @@
         ? $state.snapshot(app.liveColors)
         : (app.driver.has("rgb_effects") ? await app.driver.getKeyColors(customSlot) : {});
       const payload = {
-        format: "viber-rgb",
+        format: "kaekey-rgb",
         version: 1,
         keyboardId: app.def?.id,
         slot: customSlot,
         exportedAt: new Date().toISOString(),
         colors,
       };
-      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `viber-rgb-slot-${customSlot + 1}.json`;
-      a.click();
-      URL.revokeObjectURL(url);
-      toast(`Exported per-key RGB (Slot ${customSlot + 1})`, "ok", 1800);
+      if (await saveFile(`kaekey-rgb-slot-${customSlot + 1}.json`, JSON.stringify(payload, null, 2))) {
+        toast(`Exported per-key RGB (Slot ${customSlot + 1})`, "ok", 1800);
+      }
     } catch (e) {
       toast(`Export failed: ${(e as Error).message}`, "error");
     }
@@ -584,8 +553,8 @@
     if (!file) return;
     try {
       const raw = JSON.parse(await file.text()) as { format?: string; colors?: Record<string, unknown> };
-      if (!raw || raw.format !== "viber-rgb" || !raw.colors || typeof raw.colors !== "object") {
-        throw new Error('Expected a "viber-rgb" JSON file');
+      if (!raw || (raw.format !== "kaekey-rgb" && raw.format !== "viber-rgb") || !raw.colors || typeof raw.colors !== "object") {
+        throw new Error('Expected a "kaekey-rgb" JSON file');
       }
       const validIds = new Set(allKeys.map((k) => k.id));
       const imported: KeyMap<Rgb> = {};
@@ -920,84 +889,91 @@
       </Card>
     </FeatureGate>
 
-    <FeatureGate feature="rgb_live">
-      <Card title="Screen colour sync (Ambilight)"
-        desc="Mirror colours from your screen or a window directly onto your keyboard keys in real time.">
-        {#snippet actions()}
-          <div class="row gap">
-            <span class="badge exp">Experimental</span>
-            {#if screenRunning}<span class="badge ok">Live</span>{/if}
-            <button class="btn small" class:primary={!screenRunning}
-              onclick={() => (screenRunning ? stopLive(true) : startScreenSync())}>
-              {screenRunning ? "Stop" : "Share screen"}
-            </button>
+    <!-- Screen sync and the audio visualizer capture natively: desktop app only. -->
+    {#if desktop}
+      <FeatureGate feature="rgb_live">
+        <Card title="Screen colour sync (Ambilight)"
+          desc="Mirror the colours on your screen onto your keyboard keys in real time.">
+          {#snippet actions()}
+            <div class="row gap">
+              <span class="badge exp">Experimental</span>
+              {#if screenRunning}<span class="badge ok">Live</span>{/if}
+              <button class="btn small" class:primary={!screenRunning} disabled={!screenRunning && !capture.screen}
+                onclick={() => (screenRunning ? stopLive(true) : startScreenSync())}>
+                {screenRunning ? "Stop" : "Share screen"}
+              </button>
+            </div>
+          {/snippet}
+          <div class="fields">
+            <div class="field"><span>Brightness</span>
+              <Slider min={10} max={100} step={5} value={screenBrightness} label="Screen sync brightness" unit="%"
+                oninput={(v) => (screenBrightness = v)} onchange={(v) => (screenBrightness = v)} /></div>
+            <div class="field"><span>Saturation boost</span>
+              <Slider min={0.5} max={2.0} step={0.1} value={screenSaturation} label="Screen sync saturation" unit="×"
+                oninput={(v) => (screenSaturation = v)} onchange={(v) => (screenSaturation = v)} /></div>
           </div>
-        {/snippet}
-        <div class="fields">
-          <div class="field"><span>Brightness</span>
-            <Slider min={10} max={100} step={5} value={screenBrightness} label="Screen sync brightness" unit="%"
-              oninput={(v) => (screenBrightness = v)} onchange={(v) => (screenBrightness = v)} /></div>
-          <div class="field"><span>Saturation boost</span>
-            <Slider min={0.5} max={2.0} step={0.1} value={screenSaturation} label="Screen sync saturation" unit="×"
-              oninput={(v) => (screenSaturation = v)} onchange={(v) => (screenSaturation = v)} /></div>
-        </div>
-        <p class="note">Processed locally in your browser — no video ever leaves your machine. Stopping restores your saved effect.{#if app.driver?.wireless} In 2.4 GHz mode, live frame rate is paced for wireless stability — plug in USB for ~20 FPS.{/if}</p>
-      </Card>
-    </FeatureGate>
+          <p class="note">{!capture.screen ? "Not available on this operating system yet. "
+            : capture.screenPicker ? "Your system asks which screen to share (on some desktops only the first time). "
+            : "Mirrors your main display. "}Processed locally on your computer — no video ever leaves your machine. Stopping restores your saved effect.{#if app.driver?.wireless} In 2.4 GHz mode, live frame rate is paced for wireless stability — plug in USB for ~20 FPS.{/if}</p>
+        </Card>
+      </FeatureGate>
 
-    <FeatureGate feature="rgb_live">
-      <Card title="Audio visualizer"
-        desc="React to music or voice in real time using your microphone or a shared browser tab / system audio.">
-        {#snippet actions()}
-          <div class="row gap wrap">
-            <span class="badge exp">Experimental</span>
-            {#if audioRunning}
-              <span class="badge ok">Live</span>
-              <button class="btn small" onclick={() => stopLive(true)}>Stop</button>
-            {:else}
-              <button class="btn small primary" onclick={() => startAudioVis("system")}>System / tab audio</button>
-              <button class="btn small" onclick={() => startAudioVis("mic")}>Mic</button>
+      <FeatureGate feature="rgb_live">
+        <Card title="Audio visualizer"
+          desc="React to music or voice in real time: whatever your computer is playing, or your microphone.">
+          {#snippet actions()}
+            <div class="row gap wrap">
+              <span class="badge exp">Experimental</span>
+              {#if audioRunning}
+                <span class="badge ok">Live</span>
+                <button class="btn small" onclick={() => stopLive(true)}>Stop</button>
+              {:else}
+                <button class="btn small primary" disabled={!capture.system} onclick={() => startAudioVis("system")}>System audio</button>
+                <button class="btn small" disabled={!capture.mic} onclick={() => startAudioVis("mic")}>Mic</button>
+              {/if}
+            </div>
+          {/snippet}
+          <div class="field">
+            <span>Visualizer style</span>
+            <div class="segmented wrap" role="radiogroup" aria-label="Audio visualizer style">
+              {#each AUDIO_MODES as m (m.value)}
+                <button class:active={audioVisMode === m.value} role="radio" aria-checked={audioVisMode === m.value}
+                  onclick={() => (audioVisMode = m.value)}>{m.label}</button>
+              {/each}
+            </div>
+          </div>
+          <div class="fields">
+            <div class="field"><span>Sensitivity</span>
+              <Slider min={0.5} max={2.5} step={0.1} value={audioSensitivity} label="Audio sensitivity" unit="×"
+                oninput={(v) => (audioSensitivity = v)} onchange={(v) => (audioSensitivity = v)} /></div>
+            <div class="field"><span>Brightness</span>
+              <Slider min={10} max={100} step={5} value={audioBrightness} label="Audio brightness" unit="%"
+                oninput={(v) => (audioBrightness = v)} onchange={(v) => (audioBrightness = v)} /></div>
+          </div>
+          <div class="row between wrap gap">
+            <label class="row gap">
+              <Toggle label="Rainbow visualizer" checked={audioRainbow} onchange={(on) => (audioRainbow = on)} />
+              <span>Rainbow</span>
+            </label>
+            {#if !audioRainbow}
+              <div class="row gap">
+                <input type="color" aria-label="Visualizer colour" bind:value={audioColor} />
+                <code>{audioColor.toUpperCase()}</code>
+              </div>
             {/if}
           </div>
-        {/snippet}
-        <div class="field">
-          <span>Visualizer style</span>
-          <div class="segmented wrap" role="radiogroup" aria-label="Audio visualizer style">
-            {#each AUDIO_MODES as m (m.value)}
-              <button class:active={audioVisMode === m.value} role="radio" aria-checked={audioVisMode === m.value}
-                onclick={() => (audioVisMode = m.value)}>{m.label}</button>
-            {/each}
-          </div>
-        </div>
-        <div class="fields">
-          <div class="field"><span>Sensitivity</span>
-            <Slider min={0.5} max={2.5} step={0.1} value={audioSensitivity} label="Audio sensitivity" unit="×"
-              oninput={(v) => (audioSensitivity = v)} onchange={(v) => (audioSensitivity = v)} /></div>
-          <div class="field"><span>Brightness</span>
-            <Slider min={10} max={100} step={5} value={audioBrightness} label="Audio brightness" unit="%"
-              oninput={(v) => (audioBrightness = v)} onchange={(v) => (audioBrightness = v)} /></div>
-        </div>
-        <div class="row between wrap gap">
-          <label class="row gap">
-            <Toggle label="Rainbow visualizer" checked={audioRainbow} onchange={(on) => (audioRainbow = on)} />
-            <span>Rainbow</span>
-          </label>
           {#if !audioRainbow}
-            <div class="row gap">
-              <input type="color" aria-label="Visualizer colour" bind:value={audioColor} />
-              <code>{audioColor.toUpperCase()}</code>
+            <div class="swatches">
+              {#each swatches as sw}
+                <button class="swatch" style:background={sw} aria-label="Use {sw} for audio visualizer" onclick={() => (audioColor = sw)}></button>
+              {/each}
             </div>
           {/if}
-        </div>
-        {#if !audioRainbow}
-          <div class="swatches">
-            {#each swatches as sw}
-              <button class="swatch" style:background={sw} aria-label="Use {sw} for audio visualizer" onclick={() => (audioColor = sw)}></button>
-            {/each}
-          </div>
-        {/if}
-        <p class="note">For desktop/browser audio, pick a tab or screen and enable “Share audio”. Stopping restores your saved effect.{#if app.driver?.wireless} In 2.4 GHz mode, live frame rate is paced for wireless stability — plug in USB for ~24 FPS.{/if}</p>
-      </Card>
-    </FeatureGate>
+          <p class="note">{capture.system || capture.mic
+            ? "System audio follows your default output device; Mic uses your default input. "
+            : "Not available on this operating system yet. "}Stopping restores your saved effect.{#if app.driver?.wireless} In 2.4 GHz mode, live frame rate is paced for wireless stability — plug in USB for ~24 FPS.{/if}</p>
+        </Card>
+      </FeatureGate>
+    {/if}
   </div>
 </div>

@@ -1,3 +1,4 @@
+import type { HidBackend } from "./hid-backend.ts";
 import type { FeatureReportTransport, ReportTransport } from "./types.ts";
 
 /** ReportTransport over WebHID. The device must be one the user granted access to. */
@@ -81,3 +82,44 @@ export class WebHidFeatureTransport implements FeatureReportTransport {
     if (this.device.opened) await this.device.close();
   }
 }
+
+/** HidBackend over WebHID. Device refs are the browser's own HIDDevice objects. */
+export const webHidBackend: HidBackend = {
+  id: "webhid",
+  needsPicker: true,
+  supported: () => typeof navigator !== "undefined" && "hid" in navigator,
+
+  async request(filters) {
+    if (!navigator.hid) throw new Error("this browser has no WebHID");
+    return navigator.hid.requestDevice({ filters });
+  },
+
+  async available() {
+    return navigator.hid ? navigator.hid.getDevices() : [];
+  },
+
+  async openReports(device) {
+    const transport = new WebHidTransport(device as HIDDevice);
+    await transport.open();
+    return transport;
+  },
+
+  featureTransport: (device) => new WebHidFeatureTransport(device as HIDDevice),
+
+  watchDisconnect(device, onLost) {
+    if (!navigator.hid) return () => {};
+    const hid = navigator.hid;
+    const handler = (e: HIDConnectionEvent) => {
+      if (e.device === device) { hid.removeEventListener("disconnect", handler); onLost(); }
+    };
+    hid.addEventListener("disconnect", handler);
+    return () => hid.removeEventListener("disconnect", handler);
+  },
+
+  watchConnect(_filters, onConnect) {
+    if (!navigator.hid) return () => {};
+    const hid = navigator.hid;
+    hid.addEventListener("connect", onConnect);
+    return () => hid.removeEventListener("connect", onConnect);
+  },
+};

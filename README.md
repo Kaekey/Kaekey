@@ -1,10 +1,12 @@
-<p align="center"><img src="assets/logo.svg" width="96" height="96" alt="Viber logo"></p>
+<p align="center"><img src="assets/logo.svg" width="96" height="96" alt="Kaekey logo"></p>
 
-<h1 align="center">Viber</h1>
+<h1 align="center">Kaekey <sub>変えkey</sub></h1>
 
 <p align="center">A web configurator for analog (Hall-effect) keyboards. No install, no account: open it in your browser and plug in your keyboard.</p>
 
-Viber is built with **Svelte 5 + TypeScript + Vite**. It runs entirely in the browser and talks to
+<p align="center"><em>Kaekey</em> (変えkey, said <em>ka-e key</em>) comes from 変える, "to change": it changes how your keys behave.</p>
+
+Kaekey is built with **Svelte 5 + TypeScript + Vite**. It runs entirely in the browser and talks to
 keyboards over **WebHID** (Chrome, Edge and other Chromium browsers, over HTTPS or localhost). The
 keyboard protocol lives in a small **WebAssembly** core.
 
@@ -28,11 +30,11 @@ every page without hardware.
 - **Remapping:** 4 layers (base + Fn1–3) with a searchable key picker; Win/Mac mode and Win-lock.
 - **Advanced keys:** mod-tap, toggle, release trigger, dynamic keystroke (experimental),
   multi-point, SOCD and depth duel (of two keys, the deeper-pressed one wins).
-- **Device:** polling rate (125 Hz–8 kHz). The keyboard reconnects over USB and Viber follows it.
+- **Device:** polling rate (125 Hz–8 kHz). The keyboard reconnects over USB and Kaekey follows it.
 - **Undo / redo** for every change (Ctrl+Z / Ctrl+Shift+Z).
 - **Key tester** with live analog travel.
 
-Everything is saved on the keyboard itself, so it keeps working without Viber.
+Everything is saved on the keyboard itself, so it keeps working without Kaekey.
 
 ## Run it
 
@@ -57,18 +59,61 @@ the first time it appears under **Paired keyboards** and reconnects automaticall
 On Linux, Chromium needs read/write access to the keyboard's `/dev/hidraw*` node (usually a udev
 `uaccess` rule; it already works if the vendor's web driver works).
 
+## Desktop app (Tauri)
+
+The same UI also ships as a desktop app. Desktop webviews have no WebHID, so there HID runs in
+Rust (`src-tauri/src/hid.rs`, via hidapi) and everything else (pages, drivers, wasm cores) is
+shared code.
+
+```bash
+npm run desktop:dev     # app window with hot reload (starts Vite)
+npm run desktop:build   # installers in src-tauri/target/release/bundle/
+```
+
+Needs Rust and the [Tauri prerequisites](https://tauri.app/start/prerequisites/). On Fedora:
+`webkit2gtk4.1-devel libsoup3-devel gtk3-devel librsvg2-devel openssl-devel systemd-devel pipewire-devel clang-devel`
+(on Atomic/Bazzite, use a toolbox or distrobox). `cargo test -- --ignored` in `src-tauri/` runs a
+read-only HID check against a plugged-in AULA keyboard.
+
+On Linux the app needs access to the keyboard's `/dev/hidraw*` node: the .deb and .rpm install
+`src-tauri/udev/70-kaekey.rules`; otherwise copy it to `/etc/udev/rules.d/`. Add new keyboards'
+VID/PID there too.
+
+**Desktop-only features.** Screen colour sync and the audio visualizer capture natively
+(`src-tauri/src/capture/`, used through `src/lib/native-capture.ts`) and are hidden in the web app.
+On Linux the screen comes from the xdg-desktop-portal ScreenCast (PipeWire) and audio from PipeWire
+(default output's monitor, or the default mic). On Windows audio is WASAPI (loopback of the default
+output, or the default mic) and the screen is the primary display via GDI. The FFT matches the Web
+Audio analyser. macOS shows them as not available yet.
+
+The Windows backends can be tried under Wine from Linux: with `mingw64-gcc`, Wine (`wine-core`,
+`wine-common`, `wine-pulseaudio`) and the `x86_64-pc-windows-gnu` Rust target, build with
+`cargo test --target x86_64-pc-windows-gnu --lib --no-run` and run the test `.exe` with
+`wine <exe> capture --ignored --nocapture`.
+
+**Keeping web and desktop in step.** Shared code never calls platform APIs directly:
+
+- HID goes through `HidBackend` (`src/lib/transport/hid-backend.ts`); device glue for every
+  family is in `src/lib/drivers/hid-devices.ts` and works over WebHID and native HID alike.
+  A new keyboard family is one `HidFamily` entry there.
+- Saving files, OK/Cancel prompts and "is this the desktop app" live in `src/lib/platform.ts`
+  (`saveFile`, `confirmDialog`, `desktop`, `here`).
+- `npm run check` (and CI) runs `check:platform`, which fails if `navigator.hid`, `@tauri-apps/*`,
+  downloads, `confirm()`/`alert()` or `navigator.mediaDevices` appear outside those wrappers.
+
 ## Architecture
 
 ```
 UI (Svelte)  →  Driver interface (base.ts)  →  AulaDriver (aula.ts) · EpomakerDriver (epomaker.ts)
                                                  ├─ protocol cores: public/wasm/{aula,epomaker}_core.wasm
-                                                 └─ Transport: WebHID (browser) · hidraw/mock (tests)
+                                                 └─ Transport: WebHID (browser) · Rust/hidapi (desktop) · hidraw/mock (tests)
 ```
 
 - **Protocol core (WebAssembly):** builds and parses the keyboard's reports, plus rules such as
   keeping the advanced-key type when switching modes. It is sans-I/O with zero imports, and its
   ABI is plain `i32`s and fixed buffers, so another language can replace it file-for-file.
-- **Transport:** moves 64-byte reports. WebHID in the app; Linux hidraw for Node tests.
+- **Transport:** moves 64-byte reports. WebHID in the browser, native HID in the desktop app;
+  Linux hidraw for Node tests.
 - **Driver:** turns UI actions into core requests and transport exchanges. It knows no bytes and
   no WebHID.
 
@@ -95,9 +140,11 @@ src/pages/index.ts       page registry: nav, keyboard mode, live polling, key ov
 src/pages/*.svelte       one component per page
 src/components/          keyboard view, cards, sliders, pickers, dialogs, ...
 src/lib/types.ts         keyboard definition + settings types
-src/lib/drivers/         driver interface (base.ts), demo, AULA and Epomaker drivers, WebHID glue, registry
+src/lib/drivers/         driver interface (base.ts), demo, AULA and Epomaker drivers, HID glue, registry
+src/lib/platform.ts      web/desktop differences (HID backend, saving files, confirm)
 src/lib/core/            typed wrapper around the wasm protocol core (only place that knows the ABI)
-src/lib/transport/       ReportTransport interface + WebHID implementation
+src/lib/transport/       ReportTransport interface, HidBackend, WebHID and native (Tauri) implementations
+src-tauri/               desktop app: native HID, dialogs, packaging, udev rule
 src/lib/state.svelte.ts  app state (runes) and actions (connect, apply, undo, ...)
 src/app.css              global styles and theme tokens (dark / light)
 wasm/ABI.md              protocol core ABI (the contract for any implementation)
@@ -132,8 +179,10 @@ It shows up under **Demo devices** right away. Talking to the real hardware also
 ## Add a driver
 
 Extend `Driver` in `src/lib/drivers/<name>.ts` and implement the methods for the features it
-supports. List those features in `capabilities`, then add it to `DRIVERS` in `registry.ts`. Pages
-enable a feature only when the connected driver lists it; the rest show as not available.
+supports. List those features in `capabilities`. For a HID keyboard, add a `HidFamily` to
+`HID_FAMILIES` in `hid-devices.ts` (it then works in the browser and the desktop app); other
+drivers go in `DRIVERS` in `registry.ts`. Pages enable a feature only when the connected driver
+lists it; the rest show as not available.
 
 The AULA and Epomaker drivers share one layout: `<name>.ts` is a thin class (capabilities, `open`,
 one-line delegations), and `<name>/` holds the work: `constants.ts` (tables and limits),
@@ -148,14 +197,14 @@ sidebar group, keyboard mode, optional `live` telemetry and per-key `overlay`).
 
 ## License
 
-Viber is free software under the [GNU General Public License v3.0 or later](LICENSE): you can
+Kaekey is free software under the [GNU General Public License v3.0 or later](LICENSE): you can
 use, study, modify and share it, and versions you distribute must stay open under the same
 license.
 
-Copyright (C) 2026 the Viber contributors.
+Copyright (C) 2026 the Kaekey contributors.
 
 ## Disclaimer
 
-Viber is an independent project, not affiliated with or endorsed by AULA or any keyboard maker.
+Kaekey is an independent project, not affiliated with or endorsed by AULA or any keyboard maker.
 Product names are used only to say which keyboards it works with. Changing keyboard settings is at
-your own risk; Viber never updates or flashes firmware.
+your own risk; Kaekey never updates or flashes firmware.

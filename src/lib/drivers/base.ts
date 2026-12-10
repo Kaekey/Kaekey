@@ -76,11 +76,10 @@ export abstract class Driver {
   readonly definition: KeyboardDefinition;
   readonly keyIds: string[];
   /** Firmware-supported magnetic switch calibration presets (empty if unsupported). */
-  readonly switchTypes: readonly SwitchOption[] = [];
-  /** True when `switchTypes` are the RY5088 factory presets (0..5) that lib/switch-catalog.ts matches
-   *  third-party and custom switches against (the Switches page). Otherwise the UI offers
-   *  `switchTypes` as a plain list. */
-  readonly switchCatalog: boolean = false;
+  switchTypes: readonly SwitchOption[] = [];
+  /** True when the full Switch Selector catalogue & auto-matcher is available for this keyboard.
+   *  Enabled by default for every keyboard driver that exposes firmware switch presets (`switchTypes`). */
+  get switchCatalog(): boolean { return this.switchTypes.length > 0; }
   /** True when switch calibration is stored in one global table shared across all onboard profiles
    *  (e.g. RY5088 flash), rather than per profile. */
   readonly switchesGlobal: boolean = false;
@@ -90,6 +89,7 @@ export abstract class Driver {
   constructor(definition: KeyboardDefinition) {
     this.definition = definition;
     this.keyIds = definition.layout.flat().map((k) => k.id);
+    if (definition.switchTypes?.length) this.switchTypes = definition.switchTypes;
   }
 
   get label(): string { return (this.constructor as typeof Driver).label; }
@@ -121,8 +121,11 @@ export abstract class Driver {
   }
 
   // ---- live data -----------------------------------------------------------
-  /** Key id -> current travel in mm. */
-  async telemetry(_signal?: AbortSignal): Promise<KeyMap<number>> { throw new FeatureNotImplemented("telemetry"); }
+  /** Key id -> current travel in mm. When `focusKeyId` is set, drivers may poll only that key's
+   *  hardware page (returning a partial map containing at least `focusKeyId`) for higher sample rate. */
+  async telemetry(_signal?: AbortSignal, _focusKeyId?: string): Promise<KeyMap<number>> {
+    throw new FeatureNotImplemented("telemetry");
+  }
 
   // ---- lighting ------------------------------------------------------------
   /** Show colours now; not saved on the keyboard. */

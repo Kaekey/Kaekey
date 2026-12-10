@@ -116,7 +116,7 @@ export class EpomakerLightingController {
 
   // ---- saved main-key lighting (0x07 / 0x87) -------------------------------
 
-  private encodeViberLighting(current: EpomakerLightSetting, sleepMinutes: number): LightingSettings {
+  private encodeUiLighting(current: EpomakerLightSetting, sleepMinutes: number): LightingSettings {
     const [r, g, b] = current.rgb;
     const isOff = current.mode === KEY_LIGHT_MODE.off;
     const isRealEffect = !isOff
@@ -168,7 +168,7 @@ export class EpomakerLightingController {
         ? [...EPOMAKER_SLEEP_OPTIONS]
         : [...EPOMAKER_SLEEP_OPTIONS, sleepMin].sort((a, b) => a - b);
       return {
-        settings: this.encodeViberLighting(current, sleepMin),
+        settings: this.encodeUiLighting(current, sleepMin),
         effects: EPOMAKER_EFFECTS,
         staticEffect: 0,
         customEffect: CUSTOM_EFFECT_IDX,
@@ -200,7 +200,7 @@ export class EpomakerLightingController {
     await this.ctx.serialize(async () => {
       const current = this.savedLighting ?? this.ctx.core.decodeKeyLight(await this.ctx.queryRaw(this.ctx.core.getKeyLight()));
       const slp = this.ctx.core.decodeSleepTime(await this.ctx.queryRaw(this.ctx.core.getSleepTime()));
-      const base = this.encodeViberLighting(current, Math.round(slp.rf24SleepS / 60));
+      const base = this.encodeUiLighting(current, Math.round(slp.rf24SleepS / 60));
       const s = { ...base, ...change };
 
       if (!Number.isInteger(s.effect) || s.effect < 0 || s.effect >= EPOMAKER_EFFECT_ENTRIES.length

@@ -375,6 +375,20 @@ export class EpomakerCore {
     this.check(this.x.dec_live_travel_page(pageIdx), "liveTravelPage");
     return this.out(64);
   }
+  /** Decode one 64-byte live-travel page, returning null on command echoes or out-of-range/corrupt packets
+   *  so callers skip the missed frame rather than fabricating 0.00 mm key releases. */
+  decodeLiveTravelPageSafe(reply: Uint8Array, pageIdx: number): Uint8Array | null {
+    if (reply.length < 64) return null;
+    this.loadReply(reply);
+    const n = this.check(this.x.dec_live_travel_page(pageIdx), "liveTravelPage");
+    if (n === 0) return null;
+    const out = this.out(64);
+    for (let i = 0; i < 64; i += 2) {
+      const raw = out[i] | (out[i + 1] << 8);
+      if (raw > 600) return null; // >6.00 mm is physically impossible -> stray/echo/corrupt report
+    }
+    return out;
+  }
 
   // ---- rules ---------------------------------------------------------------
   modeRt(modeByte: number): boolean { return this.x.mode_rt(modeByte) === 1; }

@@ -1,6 +1,8 @@
 // Curated Hall-effect switch catalogue & firmware LUT preset recommendation engine.
 // Framework-free so it can be unit-tested in Node alongside the drivers.
 
+import type { SwitchOption } from "./types.ts";
+
 export type SwitchOrigin = "native" | "third-party" | "custom";
 export type SoundProfile = "thocky" | "creamy" | "clacky" | "muted" | "silent";
 export type FluxTier = "low" | "medium" | "high";
@@ -35,8 +37,12 @@ export interface CatalogSwitch {
   name: string;
   brand: string;
   origin: SwitchOrigin;
-  /** Non-null only for the 6 factory LUT profiles stored directly in RY5088 flash (0..5). */
+  /** Non-null only for factory LUT profiles reported as native on the connected keyboard. */
   nativePresetId?: number;
+  /** Canonical switch catalog ID this native firmware preset maps to (for deduplication & stock badges). */
+  catalogRefId?: string;
+  /** Optional factory-calibrated preset override (e.g. stock Epomaker switches calibrated on RY5088 Outemu #0). */
+  recommendedPresetId?: number;
   /** Stem hex color (used as the switch accent color and center cross stem in SwitchIcon). */
   color: string;
   /** Outer top-housing hex color for the top-down SwitchIcon view. */
@@ -45,6 +51,10 @@ export interface CatalogSwitch {
   translucent?: boolean;
   /** True for dustproof box-wall stems (renders protective collar around the MX + cross). */
   boxStem?: boolean;
+  /** Optional slider collar shape override ("circle" for cylindrical walls, "delta" for rounded-triangle Jade Delta stems). */
+  stemShape?: "cross" | "box" | "circle" | "delta";
+  /** Optional outer housing silhouette override ("ufo" for GravaStar's circular skeletal dome). */
+  housingShape?: "square" | "ufo";
   /** Nominal total travel in mm. */
   travelMm: number;
   /** Nominal top-out (rest) magnetic flux in Gauss (Gs). */
@@ -122,7 +132,7 @@ export function fluxScaleForPcb(pcbThicknessMm: number, refPcbMm = STANDARD_PCB_
   return Math.pow(0.58, delta);
 }
 
-/** Visual accent colors for the 6 RY5088 firmware LUT presets (0..5). */
+/** Visual accent colors for the 6 RY5088 firmware LUT presets (0..5) and fallback palette for arbitrary board slots. */
 export const SWITCH_PRESET_COLORS: readonly string[] = [
   "#9aa1b2", // 0: Outemu Stock
   "#3ddc97", // 1: Gateron Magnetic Jade
@@ -131,6 +141,38 @@ export const SWITCH_PRESET_COLORS: readonly string[] = [
   "#a78bfa", // 4: TTC Uranus
   "#fb923c", // 5: TTC Magneto / KOM
 ];
+
+const EXTENDED_PRESET_PALETTE: readonly string[] = [
+  "#3ddc97", "#22d3ee", "#8b6cff", "#fb923c", "#f472b6", "#38bdf8",
+  "#facc15", "#a78bfa", "#34d399", "#f87171", "#60a5fa", "#c084fc",
+];
+
+function isTooPale(hex?: string): boolean {
+  if (!hex || !/^#[0-9a-f]{6}$/i.test(hex)) return true;
+  const r = parseInt(hex.slice(1, 3), 16);
+  const g = parseInt(hex.slice(3, 5), 16);
+  const b = parseInt(hex.slice(5, 7), 16);
+  const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  return lum > 0.84 && (max - min) < 36;
+}
+
+/** Resolve a readable dot/bar accent color for any firmware preset ID on the active board. */
+export function presetAccentColor(
+  presetId: number,
+  nativePresets: readonly CatalogSwitch[] = NATIVE_SWITCH_PRESETS,
+): string {
+  if (isRy5088NativeList(nativePresets) && presetId >= 0 && presetId < SWITCH_PRESET_COLORS.length) {
+    return SWITCH_PRESET_COLORS[presetId];
+  }
+  const found = nativePresets.find((p) => p.nativePresetId === presetId);
+  if (found) {
+    if (!isTooPale(found.color)) return found.color;
+    if (!isTooPale(found.housingColor)) return found.housingColor!;
+  }
+  return EXTENDED_PRESET_PALETTE[Math.abs(presetId) % EXTENDED_PRESET_PALETTE.length];
+}
 
 export const SOUND_LABELS: Record<SoundProfile, string> = {
   thocky: "Thocky / Deep",
@@ -161,7 +203,7 @@ export const FORCE_TIER_LABELS: Record<ForceTier, string> = {
 
 export const GROUP_BY_LABELS: Record<SwitchGroupBy, string> = {
   origin: "Compatibility (Native / 3rd Party)",
-  preset: "Mapped firmware LUT (#0–#5)",
+  preset: "Mapped firmware LUT",
   sound: "Sound profile",
   flux: "Magnetic flux tier",
   travel: "Total travel distance",
@@ -207,7 +249,7 @@ export const NATIVE_SWITCH_PRESETS: readonly CatalogSwitch[] = [
     brand: "Outemu",
     origin: "native",
     nativePresetId: 0,
-    color: SWITCH_PRESET_COLORS[0],
+    color: "#9aa1b2",
     housingColor: "#e2e8f0",
     translucent: true,
     boxStem: true,
@@ -225,17 +267,17 @@ export const NATIVE_SWITCH_PRESETS: readonly CatalogSwitch[] = [
     brand: "Gateron",
     origin: "native",
     nativePresetId: 1,
-    color: SWITCH_PRESET_COLORS[1],
-    housingColor: "#d1fae5",
+    color: "#f8fafc",
+    housingColor: "#86efac",
     translucent: true,
-    boxStem: true,
+    boxStem: false,
     travelMm: 3.5,
     initFluxGs: 120,
     bottomFluxGs: 750,
     forceRange: "30–50 gf",
     sound: "thocky",
     polarity: "N-down",
-    notes: "Original closed-bottom Mahjong-style Jade (磁玉). 120±15 → 700–800±80 Gs.",
+    notes: "Original closed-bottom Mahjong-style Jade (磁玉). White POM stem, clear PC top over light jade-green nylon bottom. 120±15 → 700–800±80 Gs.",
   },
   {
     id: "native-2",
@@ -243,17 +285,17 @@ export const NATIVE_SWITCH_PRESETS: readonly CatalogSwitch[] = [
     brand: "Gateron",
     origin: "native",
     nativePresetId: 2,
-    color: SWITCH_PRESET_COLORS[2],
-    housingColor: "#cffafe",
+    color: "#e2e8f0",
+    housingColor: "#5eead4",
     translucent: true,
-    boxStem: true,
+    boxStem: false,
     travelMm: 3.5,
     initFluxGs: 120,
     bottomFluxGs: 700,
     forceRange: "36–50 gf",
     sound: "thocky",
     polarity: "N-down",
-    notes: "Tighter-tolerance Jade Pro (磁玉pro) with 20 mm spring. 120±8 → 700±30 Gs.",
+    notes: "Tighter-tolerance Jade Pro (磁玉pro) with 20 mm spring. Light grey/off-white POM stem with translucent turquoise-jade housing. 120±8 → 700±30 Gs.",
   },
   {
     id: "native-3",
@@ -261,8 +303,8 @@ export const NATIVE_SWITCH_PRESETS: readonly CatalogSwitch[] = [
     brand: "Gateron",
     origin: "native",
     nativePresetId: 3,
-    color: SWITCH_PRESET_COLORS[3],
-    housingColor: "#dbeafe",
+    color: "#d1fae5",
+    housingColor: "#6ee7b7",
     translucent: true,
     boxStem: true,
     travelMm: 3.5,
@@ -271,7 +313,7 @@ export const NATIVE_SWITCH_PRESETS: readonly CatalogSwitch[] = [
     forceRange: "36–50 gf",
     sound: "clacky",
     polarity: "N-down",
-    notes: "Esports-tuned Jade Gaming (磁玉gaming) with crisp bottom-out. 120±8 → 700±30 Gs.",
+    notes: "Esports-tuned Jade Gaming (磁玉gaming) with dual-wall dustproof box stem and clear PC top over jade PA66 bottom. 120±8 → 700±30 Gs.",
   },
   {
     id: "native-4",
@@ -279,9 +321,9 @@ export const NATIVE_SWITCH_PRESETS: readonly CatalogSwitch[] = [
     brand: "TTC",
     origin: "native",
     nativePresetId: 4,
-    color: SWITCH_PRESET_COLORS[4],
-    housingColor: "#ede9fe",
-    translucent: false,
+    color: "#38bdf8",
+    housingColor: "#e2e8f0",
+    translucent: true,
     boxStem: true,
     travelMm: 3.5,
     initFluxGs: 90,
@@ -289,7 +331,7 @@ export const NATIVE_SWITCH_PRESETS: readonly CatalogSwitch[] = [
     forceRange: "32–50 gf",
     sound: "muted",
     polarity: "N-down",
-    notes: "Full-POM low-flux linear (天王) with soft elastic dampening. 90±15 → 480±70 Gs.",
+    notes: "Crystal-clear PC top with light-blue dustproof box stem (天王) and soft elastic dampening. 90±15 → 480±70 Gs.",
   },
   {
     id: "native-5",
@@ -297,8 +339,8 @@ export const NATIVE_SWITCH_PRESETS: readonly CatalogSwitch[] = [
     brand: "TTC",
     origin: "native",
     nativePresetId: 5,
-    color: SWITCH_PRESET_COLORS[5],
-    housingColor: "#fef3c7",
+    color: "#dc2626",
+    housingColor: "#a78bfa",
     translucent: true,
     boxStem: true,
     travelMm: 3.45,
@@ -307,7 +349,7 @@ export const NATIVE_SWITCH_PRESETS: readonly CatalogSwitch[] = [
     forceRange: "35–48 gf",
     sound: "clacky",
     polarity: "N-down",
-    notes: "King of Magnetic (万磁王) mortise-tenon housing. 90–100±15 → 480–640±60 Gs.",
+    notes: "King of Magnetic (万磁王) mortise-tenon housing with crimson dustproof box stem and purple Magneto colorway. 90–100±15 → 480–640±60 Gs.",
   },
 ];
 
@@ -319,10 +361,214 @@ export const BUILTIN_SWITCH_CATALOG: readonly CatalogSwitch[] = [
   ...THIRD_PARTY_SWITCHES,
 ];
 
+const CATALOG_BY_ID: ReadonlyMap<string, CatalogSwitch> = new Map(
+  BUILTIN_SWITCH_CATALOG.map((s) => [s.id, s]),
+);
+
+function normalizeSwitchName(name: string): string {
+  return name
+    .toLowerCase()
+    .replace(/\([^)]*\)/g, " ")
+    .replace(/\b(magnetic|hall[\s-]*effect|he|switch|switches)\b/g, " ")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+
+const CATALOG_BY_NAME: ReadonlyMap<string, CatalogSwitch> = (() => {
+  const m = new Map<string, CatalogSwitch>();
+  for (const s of BUILTIN_SWITCH_CATALOG) {
+    const exact = s.name.toLowerCase().trim();
+    if (!m.has(exact)) m.set(exact, s);
+    const norm = normalizeSwitchName(s.name);
+    if (norm && !m.has(norm)) m.set(norm, s);
+  }
+  const aliases: [string, string][] = [
+    ["jade", "native-1"],
+    ["gateron jade", "native-1"],
+    ["jade pro", "native-2"],
+    ["gateron jade pro", "native-2"],
+    ["jade gaming", "native-3"],
+    ["gateron jade gaming", "native-3"],
+    ["uranus", "native-4"],
+    ["ttc uranus", "native-4"],
+    ["magneto", "native-5"],
+    ["ttc magneto", "native-5"],
+    ["ttc kom", "native-5"],
+    ["ttc king", "native-5"],
+    ["king of magnetic", "native-5"],
+    ["kom rgb", "ttc-kom-rgb"],
+    ["ttc kom rgb", "ttc-kom-rgb"],
+    ["ttc king rgb", "ttc-kom-rgb"],
+    ["kom pom", "ttc-kom-pom"],
+    ["ttc kom pom", "ttc-kom-pom"],
+    ["ttc king pom", "ttc-kom-pom"],
+    ["owlab ti", "owlab-ti-he"],
+    ["geon raw", "geon-raw-he"],
+    ["lekker l45", "lekker-l45-v2"],
+    ["lekker l60", "lekker-l60-v2"],
+    ["yongchun", "leobog-wing-chun"],
+    ["wing chun", "leobog-wing-chun"],
+    ["creamy jade", "epomaker-creamy-jade"],
+    ["duskrise", "epomaker-duskrise"],
+    ["ws dash", "ws-dash-he"],
+  ];
+  for (const [alias, id] of aliases) {
+    const ref = CATALOG_BY_ID.get(id);
+    if (ref && !m.has(alias)) m.set(alias, ref);
+  }
+  return m;
+})();
+
+function parseTravelMm(raw?: string): number | null {
+  if (!raw) return null;
+  const m = raw.match(/(\d+(?:\.\d+)?)/);
+  if (!m) return null;
+  const v = Number(m[1]);
+  return Number.isFinite(v) && v >= 1.5 && v <= 5.0 ? v : null;
+}
+
+function parseFluxPair(raw?: string): { initGs: number; botGs: number } | null {
+  if (!raw) return null;
+  const arrow = raw.match(/(\d+(?:\.\d+)?)[^0-9]*?(?:->|→)[^0-9]*?(\d+(?:\.\d+)?)/);
+  if (!arrow) return null;
+  const initGs = Math.round(Number(arrow[1]));
+  const botGs = Math.round(Number(arrow[2]));
+  if (initGs > 0 && botGs > initGs) return { initGs, botGs };
+  return null;
+}
+
+function isRy5088NativeList(presets: readonly CatalogSwitch[]): boolean {
+  return presets === NATIVE_SWITCH_PRESETS || (
+    presets.length === NATIVE_SWITCH_PRESETS.length
+    && presets.every((p, i) => p.nativePresetId === i && (p.catalogRefId ?? p.id) === NATIVE_SWITCH_PRESETS[i].id)
+  );
+}
+
+/**
+ * Convert a keyboard driver's reported firmware `switchTypes` into rich `CatalogSwitch` native
+ * presets by linking each slot to our verified switch database (by explicit `catalogId` or
+ * normalized name) while preserving firmware-reported travel, flux, and hardware slot IDs.
+ */
+export function resolveNativePresets(switchTypes: readonly SwitchOption[]): CatalogSwitch[] {
+  if (!switchTypes.length) return [...NATIVE_SWITCH_PRESETS];
+
+  // Fast path: standard RY5088 0..5 firmware table.
+  if (
+    switchTypes.length === NATIVE_SWITCH_PRESETS.length
+    && switchTypes.every((opt, i) => opt.id === i && opt.catalogId === NATIVE_SWITCH_PRESETS[i].id)
+  ) {
+    return [...NATIVE_SWITCH_PRESETS];
+  }
+
+  const resolvedRefs = switchTypes.map((opt) => {
+    if (opt.catalogId) {
+      const byId = CATALOG_BY_ID.get(opt.catalogId);
+      if (byId) return byId;
+    }
+    const lower = opt.name.toLowerCase().trim();
+    const norm = normalizeSwitchName(opt.name);
+    return CATALOG_BY_NAME.get(lower) ?? (norm ? CATALOG_BY_NAME.get(norm) : undefined);
+  });
+
+  const refCounts = new Map<string, number>();
+  for (const ref of resolvedRefs) {
+    if (ref) refCounts.set(ref.id, (refCounts.get(ref.id) ?? 0) + 1);
+  }
+
+  return switchTypes.map((opt, idx) => {
+    const ref = resolvedRefs[idx];
+    const parsedFlux = parseFluxPair(opt.flux);
+    const travelMm = opt.travelMm ?? parseTravelMm(opt.travel) ?? ref?.travelMm ?? 3.5;
+    const initFluxGs = opt.initFluxGs ?? parsedFlux?.initGs ?? ref?.initFluxGs ?? 105;
+    const bottomFluxGs = opt.bottomFluxGs ?? parsedFlux?.botGs ?? ref?.bottomFluxGs ?? 620;
+    const duplicateRef = ref ? (refCounts.get(ref.id) ?? 0) > 1 : false;
+
+    let displayName = ref ? ref.name : opt.name;
+    if (ref && duplicateRef) {
+      const hasDistinctTravel = Math.abs(travelMm - ref.travelMm) >= 0.05 || Boolean(opt.travelMm);
+      displayName = hasDistinctTravel ? `${ref.name} (${travelMm.toFixed(1)} mm)` : `${ref.name} · ${opt.name}`;
+    }
+
+    const fallbackColor = opt.color && /^#[0-9a-f]{6}$/i.test(opt.color)
+      ? opt.color
+      : EXTENDED_PRESET_PALETTE[Math.abs(opt.id) % EXTENDED_PRESET_PALETTE.length];
+
+    return {
+      id: `native-${opt.id}`,
+      name: displayName,
+      brand: opt.brand ?? ref?.brand ?? "",
+      origin: "native" as const,
+      nativePresetId: opt.id,
+      catalogRefId: ref?.id,
+      color: ref?.color ?? fallbackColor,
+      housingColor: opt.housingColor ?? ref?.housingColor ?? "#e2e8f0",
+      translucent: opt.translucent ?? ref?.translucent ?? true,
+      boxStem: opt.boxStem ?? ref?.boxStem ?? true,
+      stemShape: opt.stemShape ?? ref?.stemShape,
+      housingShape: opt.housingShape ?? ref?.housingShape,
+      travelMm,
+      initFluxGs,
+      bottomFluxGs,
+      measuredPcbMm: ref?.measuredPcbMm,
+      stockFor: ref?.stockFor,
+      forceRange: opt.forceRange ?? ref?.forceRange,
+      sound: opt.sound ?? ref?.sound ?? "clacky",
+      polarity: opt.polarity ?? ref?.polarity ?? "N-down",
+      notes: opt.notes ?? ref?.notes ?? `Firmware calibration preset #${opt.id}${opt.name && opt.name !== displayName ? ` (${opt.name})` : ""}.`,
+    };
+  });
+}
+
+/**
+ * Build the active switch catalogue for a connected keyboard:
+ * - Firmware-reported switches become `origin: "native"` with their exact hardware slot IDs.
+ * - Any canonical RY5088 native switches NOT present on this board are automatically demoted
+ *   to `origin: "third-party"` so they remain selectable and auto-matched.
+ * - Any third-party switches promoted to native on this board are deduplicated out of 3rd-party.
+ */
+export function buildSwitchCatalog(
+  switchTypes: readonly SwitchOption[],
+  customSwitches: readonly CatalogSwitch[] = [],
+): { nativePresets: CatalogSwitch[]; allSwitches: CatalogSwitch[] } {
+  if (!switchTypes.length) {
+    return {
+      nativePresets: [...NATIVE_SWITCH_PRESETS],
+      allSwitches: [...BUILTIN_SWITCH_CATALOG, ...customSwitches],
+    };
+  }
+
+  const nativePresets = resolveNativePresets(switchTypes);
+  if (isRy5088NativeList(nativePresets)) {
+    return {
+      nativePresets,
+      allSwitches: [...nativePresets, ...THIRD_PARTY_SWITCHES, ...customSwitches],
+    };
+  }
+
+  const claimed = new Set(
+    nativePresets.map((p) => p.catalogRefId).filter((v): v is string => Boolean(v)),
+  );
+
+  const demotedDefaults: CatalogSwitch[] = NATIVE_SWITCH_PRESETS
+    .filter((p) => !claimed.has(p.id))
+    .map((p) => ({
+      ...p,
+      id: `tp-${p.id}`,
+      origin: "third-party" as const,
+      nativePresetId: undefined,
+    }));
+
+  const remainingThirdParty = THIRD_PARTY_SWITCHES.filter((s) => !claimed.has(s.id));
+
+  return {
+    nativePresets,
+    allSwitches: [...nativePresets, ...demotedDefaults, ...remainingThirdParty, ...customSwitches],
+  };
+}
+
 /**
  * Funnel any switch's specs (travel, initial flux, bottom-out flux) to the closest
- * of the 6 factory RY5088 firmware LUT presets (0..5), compensating for the keyboard's
- * effective PCB / sensor depth.
+ * native firmware LUT preset on the active keyboard, compensating for effective PCB / sensor depth.
  */
 export function matchFirmwarePreset(
   spec: {
@@ -331,12 +577,16 @@ export function matchFirmwarePreset(
     bottomFluxGs: number;
     polarity?: MagnetPolarity;
     measuredPcbMm?: number;
+    recommendedPresetId?: number;
   },
   nativePresetId?: number,
   pcbThicknessMm = STANDARD_PCB_MM,
+  nativePresets: readonly CatalogSwitch[] = NATIVE_SWITCH_PRESETS,
 ): SwitchMatchResult {
-  const polarityWarning = spec.polarity === "S-down"
-    ? "S-pole down magnets are inverted relative to RY5088 (N-pole down) sensors and will not read accurately."
+  const presets = nativePresets.length > 0 ? nativePresets : NATIVE_SWITCH_PRESETS;
+  const boardPolarity = presets[0]?.polarity ?? "N-down";
+  const polarityWarning = spec.polarity && spec.polarity !== boardPolarity
+    ? `${spec.polarity} magnets are inverted relative to ${boardPolarity} Hall sensors and will not read accurately.`
     : undefined;
 
   const refPcb = spec.measuredPcbMm ?? STANDARD_PCB_MM;
@@ -344,27 +594,50 @@ export function matchFirmwarePreset(
   const effInit = spec.initFluxGs * pcbScale;
   const effBottom = spec.bottomFluxGs * pcbScale;
 
-  if (nativePresetId != null && nativePresetId >= 0 && nativePresetId < NATIVE_SWITCH_PRESETS.length) {
-    const p = NATIVE_SWITCH_PRESETS[nativePresetId];
-    return {
-      presetId: nativePresetId,
-      presetName: p.name,
-      score: 100,
-      quality: "native",
-      travelDiffMm: 0,
-      bottomFluxDiffGs: 0,
-      effectiveInitFluxGs: Math.round(p.initFluxGs * pcbScale),
-      effectiveBottomFluxGs: Math.round(p.bottomFluxGs * pcbScale),
-      pcbScale,
-      polarityWarning,
-    };
+  if (nativePresetId != null) {
+    const p = presets.find((x) => x.nativePresetId === nativePresetId);
+    if (p) {
+      return {
+        presetId: nativePresetId,
+        presetName: p.name,
+        score: 100,
+        quality: "native",
+        travelDiffMm: 0,
+        bottomFluxDiffGs: 0,
+        effectiveInitFluxGs: Math.round(p.initFluxGs * pcbScale),
+        effectiveBottomFluxGs: Math.round(p.bottomFluxGs * pcbScale),
+        pcbScale,
+        polarityWarning,
+      };
+    }
   }
 
-  // Prefer non-duplicate Jade Pro (#2) over Gaming (#3) on exact ties since both share 3.5mm / 120->700 Gs.
-  let best = NATIVE_SWITCH_PRESETS[0];
+  // Factory-calibrated OEM switches (e.g. stock Epomaker switches calibrated on RY5088 Outemu #0)
+  // bind directly to their known firmware preset curve when that exact native table is active.
+  if (spec.recommendedPresetId != null && isRy5088NativeList(presets)) {
+    const p = presets.find((x) => x.nativePresetId === spec.recommendedPresetId);
+    if (p) {
+      const travelDiffMm = Math.round((spec.travelMm - p.travelMm) * 100) / 100;
+      const bottomFluxDiffGs = Math.round(effBottom - p.bottomFluxGs);
+      return {
+        presetId: p.nativePresetId!,
+        presetName: p.name,
+        score: 96,
+        quality: "close",
+        travelDiffMm,
+        bottomFluxDiffGs,
+        effectiveInitFluxGs: Math.round(effInit),
+        effectiveBottomFluxGs: Math.round(effBottom),
+        pcbScale,
+        polarityWarning,
+      };
+    }
+  }
+
+  let best = presets[0];
   let bestDist = Infinity;
 
-  for (const preset of NATIVE_SWITCH_PRESETS) {
+  for (const preset of presets) {
     const dBottom = (effBottom - preset.bottomFluxGs) / 180;
     const dInit = (effInit - preset.initFluxGs) / 45;
     const dTravel = (spec.travelMm - preset.travelMm) / 0.4;
@@ -407,10 +680,10 @@ export function matchFirmwarePreset(
 
 /**
  * Estimate a keyboard's effective PCB / sensor depth (mm) from a live full-stroke peak reading
- * on a key with a known physical switch and active firmware LUT preset (#0..#5).
+ * on a key with a known physical switch and active firmware LUT preset.
  *
- * When the reported peak sits below full-scale saturation (e.g. testing a 640 Gs switch on the
- * 750 Gs `#1 Gateron Jade` preset), the shortfall directly reveals the sensor-to-magnet distance.
+ * When the reported peak sits below full-scale saturation (e.g. testing a 640 Gs switch on a
+ * higher-flux native preset), the shortfall directly reveals the sensor-to-magnet distance.
  */
 export function estimatePcbDepthFromPeak(params: {
   peakMm: number;
@@ -423,9 +696,12 @@ export function estimatePcbDepthFromPeak(params: {
     bottomFluxGs: number;
     measuredPcbMm?: number;
   };
+  nativePresets?: readonly CatalogSwitch[];
 }): PcbDepthEstimate {
   const { peakMm, maxTravelMm, activePresetId, switchSpec } = params;
-  const preset = NATIVE_SWITCH_PRESETS[activePresetId] ?? NATIVE_SWITCH_PRESETS[0];
+  const presets = params.nativePresets?.length ? params.nativePresets : NATIVE_SWITCH_PRESETS;
+  const preset = presets.find((p) => p.nativePresetId === activePresetId) ?? presets[0];
+  const highestFlux = presets.reduce((best, p) => (p.bottomFluxGs > best.bottomFluxGs ? p : best), presets[0]);
 
   if (!Number.isFinite(peakMm) || peakMm < 0.25) {
     return {
@@ -438,9 +714,9 @@ export function estimatePcbDepthFromPeak(params: {
   const frac = peakMm / maxT;
 
   if (peakMm >= maxT - 0.04) {
-    const tip = activePresetId !== 1
-      ? "Temporarily switch this key to #1 Gateron Jade (750 Gs) and press again so the sensor has headroom to measure exact depth."
-      : "Your sensor sees ≥750 Gs at bottom-out — your PCB is likely 1.2–1.5 mm (thin) or this switch has very high flux.";
+    const tip = activePresetId !== highestFlux.nativePresetId
+      ? `Temporarily switch this key to #${highestFlux.nativePresetId} ${highestFlux.name.replace("Gateron Magnetic ", "")} (${highestFlux.bottomFluxGs} Gs) and press again so the sensor has headroom to measure exact depth.`
+      : `Your sensor sees ≥${highestFlux.bottomFluxGs} Gs at bottom-out — your PCB is likely 1.2–1.5 mm (thin) or this switch has very high flux.`;
     return {
       status: "saturated",
       message: `Peak saturated at ${peakMm.toFixed(2)} / ${maxT.toFixed(2)} mm on Preset #${preset.nativePresetId}. ${tip}`,
@@ -461,7 +737,7 @@ export function estimatePcbDepthFromPeak(params: {
   const rawPcbMm = refPcb + Math.log(fluxRatio) / Math.log(0.58);
   const estimatedPcbMm = clampPcbThickness(rawPcbMm);
   const fluxPct = Math.round((fluxScaleForPcb(estimatedPcbMm) - 1) * 100);
-  const rec = matchFirmwarePreset(switchSpec, undefined, estimatedPcbMm);
+  const rec = matchFirmwarePreset(switchSpec, undefined, estimatedPcbMm, presets);
   const pctStr = fluxPct === 0 ? "0%" : fluxPct > 0 ? `+${fluxPct}%` : `${fluxPct}%`;
 
   return {
@@ -481,6 +757,7 @@ export function filterSwitches(
   switches: readonly CatalogSwitch[],
   criteria: SwitchFilterCriteria,
   pcbThicknessMm = STANDARD_PCB_MM,
+  nativePresets: readonly CatalogSwitch[] = NATIVE_SWITCH_PRESETS,
 ): CatalogSwitch[] {
   const origin = criteria.origin ?? "all";
   const q = (criteria.search ?? "").trim().toLowerCase();
@@ -501,7 +778,7 @@ export function filterSwitches(
     if (forceTiers.size > 0 && !forceTiers.has(forceTierOf(sw.forceRange))) return false;
     if (polarities.size > 0 && !polarities.has(sw.polarity)) return false;
 
-    const match = presetIds.size > 0 || q ? matchFirmwarePreset(sw, sw.nativePresetId, pcbThicknessMm) : null;
+    const match = presetIds.size > 0 || q ? matchFirmwarePreset(sw, sw.nativePresetId, pcbThicknessMm, nativePresets) : null;
     if (presetIds.size > 0 && !presetIds.has(match!.presetId)) return false;
 
     if (q) {
@@ -562,7 +839,7 @@ export function sortSwitches(
 }
 
 const ORIGIN_META: readonly { key: SwitchOrigin; title: string; subtitle: string; accent: string }[] = [
-  { key: "native", title: "Native Firmware Presets", subtitle: "Direct factory LUT curves stored in keyboard flash (#0–#5)", accent: "#3ddc97" },
+  { key: "native", title: "Native Firmware Presets", subtitle: "Direct factory LUT curves reported by this keyboard's firmware", accent: "#3ddc97" },
   { key: "custom", title: "Custom Switches", subtitle: "Your saved specs auto-matched to the closest firmware curve", accent: "#ffb547" },
   { key: "third-party", title: "3rd-Party Magnetic Switches", subtitle: "Community & stock switches funneled to their closest factory curve", accent: "#8b6cff" },
 ];
@@ -599,6 +876,7 @@ export function groupSwitches(
   switches: readonly CatalogSwitch[],
   groupBy: SwitchGroupBy,
   pcbThicknessMm = STANDARD_PCB_MM,
+  nativePresets: readonly CatalogSwitch[] = NATIVE_SWITCH_PRESETS,
 ): SwitchGroup[] {
   if (groupBy === "none") {
     return switches.length ? [{ id: "all", title: "All switches", switches: [...switches] }] : [];
@@ -617,15 +895,16 @@ export function groupSwitches(
   }
 
   if (groupBy === "preset") {
-    return NATIVE_SWITCH_PRESETS
+    const presets = nativePresets.length > 0 ? nativePresets : NATIVE_SWITCH_PRESETS;
+    return presets
       .map((p) => {
         const pid = p.nativePresetId!;
         return {
           id: `preset-${pid}`,
           title: `Preset #${pid} · ${p.name}`,
           subtitle: `${p.travelMm.toFixed(2)} mm · ${p.initFluxGs}→${p.bottomFluxGs} Gs`,
-          accent: SWITCH_PRESET_COLORS[pid],
-          switches: switches.filter((s) => matchFirmwarePreset(s, s.nativePresetId, pcbThicknessMm).presetId === pid),
+          accent: presetAccentColor(pid, presets),
+          switches: switches.filter((s) => matchFirmwarePreset(s, s.nativePresetId, pcbThicknessMm, presets).presetId === pid),
         };
       })
       .filter((g) => g.switches.length > 0);
