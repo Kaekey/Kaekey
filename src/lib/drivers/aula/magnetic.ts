@@ -95,8 +95,8 @@ export async function telemetry(ctx: AulaContext, focusKeyId?: string): Promise<
   const focusPos = focusKeyId != null ? ctx.pos.get(focusKeyId) : undefined;
   if (focusPos) {
     const focusIdx = ctx.core.matrixIndex(focusPos[0], focusPos[1]);
-    const half: 1 | 2 = focusIdx < 64 ? 1 : 2;
-    const base = half === 1 ? 0 : 64;
+    const half: 1 | 2 = focusIdx < 63 ? 1 : 2; // a half is 3 rows x 21 columns = 63 values
+    const base = half === 1 ? 0 : 63;
     const t = ctx.core.decodeTelemetry(await ctx.ask(ctx.core.telemetry(TELEMETRY.travelUm, half)));
     if (t.mode !== TELEMETRY.travelUm) throw new Error(`telemetry reply for mode ${t.mode}`);
     const out: KeyMap<number> = {};
