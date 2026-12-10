@@ -70,6 +70,10 @@ npm run desktop:dev     # app window with hot reload (starts Vite)
 npm run desktop:build   # installers in src-tauri/target/release/bundle/
 ```
 
+Ready-made installers (Windows, Linux AppImage, and an untested macOS build) are on the
+[releases page](https://github.com/Kaekey/Kaekey/releases). Pushing to a `release/*` branch builds
+them into a draft release; see `.github/workflows/release.yml`.
+
 Needs Rust and the [Tauri prerequisites](https://tauri.app/start/prerequisites/). On Fedora:
 `webkit2gtk4.1-devel libsoup3-devel gtk3-devel librsvg2-devel openssl-devel systemd-devel pipewire-devel clang-devel`
 (on Atomic/Bazzite, use a toolbox or distrobox). `cargo test -- --ignored` in `src-tauri/` runs a

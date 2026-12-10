@@ -1,4 +1,4 @@
-//! Linux: give an unpackaged build (dev runs, a copied binary, distrobox) its icon.
+//! Linux: give an unpackaged build (dev runs, a copied binary, an AppImage, distrobox) its icon.
 //!
 //! Wayland compositors don't take a window icon from the app; they look up the `.desktop` entry
 //! whose name or StartupWMClass matches the window's app_id ("kaekey"). The .deb/.rpm install one.
@@ -20,7 +20,13 @@ fn data_home() -> Option<PathBuf> {
 
 fn data_dirs() -> Vec<PathBuf> {
     let dirs = std::env::var("XDG_DATA_DIRS").unwrap_or_else(|_| "/usr/local/share:/usr/share".into());
-    dirs.split(':').filter(|d| !d.is_empty()).map(PathBuf::from).collect()
+    // An AppImage adds its own mount to XDG_DATA_DIRS, but only for itself: the desktop can't see it.
+    let appdir = std::env::var_os("APPDIR").map(PathBuf::from);
+    dirs.split(':')
+        .filter(|d| !d.is_empty())
+        .map(PathBuf::from)
+        .filter(|d| !appdir.as_ref().is_some_and(|a| d.starts_with(a)))
+        .collect()
 }
 
 /// An installed (not generated) desktop entry for this app exists somewhere.
@@ -53,7 +59,12 @@ pub fn ensure() {
     if std::fs::read_to_string(&entry_path).is_ok_and(|text| !text.contains(MARKER)) {
         return;
     }
-    let exec = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_else(|_| APP_ID.into());
+    // In an AppImage the executable lives in a temporary mount; point at the AppImage file instead.
+    let exec = std::env::var_os("APPIMAGE")
+        .map(PathBuf::from)
+        .or_else(|| std::env::current_exe().ok())
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|| APP_ID.into());
     let entry = format!(
         "[Desktop Entry]\n\
          # Written by Kaekey when run without an installed package, so the desktop shows its icon.\n\
