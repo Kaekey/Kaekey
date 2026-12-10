@@ -1185,10 +1185,10 @@ eq("Short 3.2mm S-down custom switch emits deadzoneHint & polarityWarning", [Boo
   const srSilent = BUILTIN_SWITCH_CATALOG.find((s) => s.id === "off-tnt-six-realms-silent")!;
   const srSilentPro = BUILTIN_SWITCH_CATALOG.find((s) => s.id === "off-tnt-six-realms-silent-pro")!;
   const srHifi = BUILTIN_SWITCH_CATALOG.find((s) => s.id === "off-tnt-six-realms-hifi")!;
-  eq("Six Realms Silent & Silent Pro have transparent electric-blue housings (and white stem on Silent Pro)", [
+  eq("Six Realms Silent & Silent Pro have transparent cyan-teal housings (and white stem on Silent Pro)", [
     srSilent.housingColor, srSilent.translucent,
     srSilentPro.housingColor, srSilentPro.translucent, srSilentPro.color,
-  ], ["#2563eb", true, "#2563eb", true, "#f8fafc"]);
+  ], ["#0891b2", true, "#0891b2", true, "#f8fafc"]);
   eq("Six Realms trio maps to KOM (#5) at standard 1.6 mm PCB", [
     matchFirmwarePreset(srSilent, undefined, 1.6).presetId,
     matchFirmwarePreset(srSilentPro, undefined, 1.6).presetId,
@@ -1248,14 +1248,17 @@ eq("Short 3.2mm S-down custom switch emits deadzoneHint & polarityWarning", [Boo
   const creamyOnAula = matchFirmwarePreset(creamyJade, undefined, 1.6, aulaCat.nativePresets);
   const geonRaw = BUILTIN_SWITCH_CATALOG.find((s) => s.id === "geon-raw-he")!;
   const geonOnAula = matchFirmwarePreset(geonRaw, undefined, 1.6, aulaCat.nativePresets);
+  const lekkerL45V2 = BUILTIN_SWITCH_CATALOG.find((s) => s.id === "lekker-l45-v2")!;
+  const lekkerOnAula = matchFirmwarePreset(lekkerL45V2, undefined, 1.6, aulaCat.nativePresets);
   const aulaPresetGroups = groupSwitches(aulaCat.allSwitches, "preset", 1.6, aulaCat.nativePresets);
   eq("matchFirmwarePreset & groupSwitches adapt to AULA's native presets without RY5088 bias", [
     astroOnAula.presetId,  // 90->480 Gs -> #0 Leobog Wing Chun (90->480 Gs)
+    geonOnAula.presetId,   // 160->720 Gs -> #1 Jade Pro (120->700 Gs)
     creamyOnAula.presetId, // 95->580 Gs -> #2 TTC KOM RGB (95->560 Gs), NOT forced to #0
-    geonOnAula.presetId,   // 120->750 Gs -> #3 Owlab Ti HE (120->750 Gs)
+    lekkerOnAula.presetId, // 100->750 Gs -> #3 Owlab Ti HE (120->750 Gs)
     aulaPresetGroups.reduce((acc, g) => acc + g.switches.length, 0),
     hexRe.test(presetAccentColor(0, aulaCat.nativePresets)),
-  ], [0, 2, 3, aulaCat.allSwitches.length, true]);
+  ], [0, 1, 2, 3, aulaCat.allSwitches.length, true]);
 
   // Generic future keyboard reporting switch options by plain name + unknown custom OEM switch
   const futureNatives = resolveNativePresets([
