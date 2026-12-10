@@ -64,7 +64,7 @@ jobs:
           mkdir out
           find src-tauri/target -path '*/release/bundle/*' \( -name '*.AppImage' -o -name '*-setup.exe' -o -name '*.dmg' \) -exec cp {} out/ \;
           ls -l out
-          test "$(ls out | wc -l)" = 1
+          test "$(ls out | wc -l)" -eq 1
 
       # Does what was built install and stay running? (There's no keyboard here, so nothing more.)
       - name: Launch test (Linux)
