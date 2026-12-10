@@ -6,8 +6,8 @@ import { type Driver, FeatureNotImplemented } from "./drivers/base";
 import type { Connection, DriverEntry, PairedDevice } from "./drivers/registry";
 import { formatEpomakerKeycode } from "./epomaker-macro";
 import {
-  BUILTIN_SWITCH_CATALOG,
   STANDARD_PCB_MM,
+  buildSwitchCatalog,
   clampPcbThickness,
   matchFirmwarePreset,
   type CatalogSwitch,
@@ -158,19 +158,20 @@ class AppState {
     }
   }
 
-  /** Switch catalogue for the connected keyboard: the RY5088 catalogue (with custom switches), or the
-   *  keyboard's own switch list for drivers without one. */
+  private readonly catalogState = $derived.by(() =>
+    buildSwitchCatalog(this.driver?.switchTypes ?? [], this.customSwitches),
+  );
+
+  /** Native firmware switch calibration presets for the connected keyboard (auto-resolved from `driver.switchTypes`). */
+  get nativeSwitchPresets(): CatalogSwitch[] {
+    return this.catalogState.nativePresets;
+  }
+
+  /** Switch catalogue for the connected keyboard: dynamic native firmware presets + 3rd-party & custom switches. */
   get allSwitches(): CatalogSwitch[] {
     const d = this.driver;
-    if (d && !d.switchCatalog) {
-      return d.switchTypes.map((s) => ({
-        id: `${d.keycodeSet ?? "kb"}-switch-${s.id}`, name: s.name, brand: "", origin: "native" as const,
-        nativePresetId: s.id, color: s.color ?? "#9aa1b2", housingColor: "#dce3ee", translucent: true, boxStem: true,
-        travelMm: parseFloat(s.travel ?? "") || 0,
-        initFluxGs: 0, bottomFluxGs: 0, sound: "thocky" as const, polarity: "N-down" as const,
-      }));
-    }
-    return [...BUILTIN_SWITCH_CATALOG, ...this.customSwitches];
+    if (d && !d.switchCatalog) return this.catalogState.nativePresets;
+    return this.catalogState.allSwitches;
   }
 
   get connected() { return this.driver !== null; }
@@ -548,12 +549,13 @@ class AppState {
   switchForKey(keyId: string): CatalogSwitch | null {
     const presetId = this.settings?.[keyId]?.switchType;
     if (presetId == null) return null;
+    const natives = this.nativeSwitchPresets;
     const labelId = this.driver?.switchCatalog ? this.keySwitchLabels[keyId] : undefined;
     if (labelId) {
       const found = this.allSwitches.find((s) => s.id === labelId);
       if (found) {
-        const effPid = matchFirmwarePreset(found, found.nativePresetId, this.pcbThicknessMm).presetId;
-        const nomPid = matchFirmwarePreset(found, found.nativePresetId, STANDARD_PCB_MM).presetId;
+        const effPid = matchFirmwarePreset(found, found.nativePresetId, this.pcbThicknessMm, natives).presetId;
+        const nomPid = matchFirmwarePreset(found, found.nativePresetId, STANDARD_PCB_MM, natives).presetId;
         if (effPid === presetId || nomPid === presetId) return found;
       }
     }
@@ -562,7 +564,7 @@ class AppState {
 
   async assignCatalogSwitch(keyIds: string[], sw: CatalogSwitch) {
     if (!keyIds.length) return false;
-    const match = matchFirmwarePreset(sw, sw.nativePresetId, this.pcbThicknessMm);
+    const match = matchFirmwarePreset(sw, sw.nativePresetId, this.pcbThicknessMm, this.nativeSwitchPresets);
     const prevLabels = { ...this.keySwitchLabels };
     const nextLabels = { ...this.keySwitchLabels };
     for (const id of keyIds) {

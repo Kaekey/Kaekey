@@ -14,11 +14,9 @@
     GROUP_BY_LABELS,
     MAX_PCB_MM,
     MIN_PCB_MM,
-    NATIVE_SWITCH_PRESETS,
     PCB_THICKNESS_PRESETS,
     SOUND_LABELS,
     STANDARD_PCB_MM,
-    SWITCH_PRESET_COLORS,
     TRAVEL_TIER_LABELS,
     estimatePcbDepthFromPeak,
     filterSwitches,
@@ -27,6 +25,7 @@
     forceTierOf,
     groupSwitches,
     matchFirmwarePreset,
+    presetAccentColor,
     sortSwitches,
     travelTierOf,
     type CatalogSwitch,
@@ -65,6 +64,13 @@
   }
 
   const switchTypes = $derived(app.driver?.switchTypes ?? []);
+  const nativePresets = $derived(app.nativeSwitchPresets);
+  const highestFluxPreset = $derived(
+    nativePresets.reduce((best, p) => (p.bottomFluxGs > best.bottomFluxGs ? p : best), nativePresets[0]),
+  );
+  const lowestFluxPreset = $derived(
+    nativePresets.reduce((best, p) => (p.bottomFluxGs < best.bottomFluxGs ? p : best), nativePresets[0]),
+  );
   const supported = $derived(switchTypes.length > 0);
   const hasCatalog = $derived(app.driver?.switchCatalog ?? false);
   const boardId = $derived(app.def?.id);
@@ -92,6 +98,12 @@
 
   $effect(() => {
     try { localStorage.setItem(GROUP_STORAGE_KEY, groupBy); } catch { /* ignore */ }
+  });
+
+  // Clear preset-ID filters when switching keyboards since firmware LUT slot IDs vary per board
+  $effect(() => {
+    void app.driver;
+    untrack(() => selectedPresets.clear());
   });
 
   // Reset collapsed state when switching grouping dimension so sections open cleanly
@@ -135,6 +147,7 @@
     },
     undefined,
     app.pcbThicknessMm,
+    nativePresets,
   ));
 
   // Live hardware fit-check for the first selected key (or most recently pressed key)
@@ -185,39 +198,42 @@
       return { tone: "ok", text: `Clean full-range travel (${fmt(fitPeak)} / ${fmt(maxTravel)} mm) on Preset #${fitPresetId}.` };
     }
     if (fitPeak < maxTravel - 0.35) {
+      const lowHint = lowestFluxPreset
+        ? `Try a lower-flux preset like #${lowestFluxPreset.nativePresetId} ${lowestFluxPreset.name.replace("Gateron Magnetic ", "")}, or adjust PCB depth below.`
+        : "Try a lower-flux preset or adjust PCB depth below.";
       return {
         tone: "warn",
-        text: `Peaked short at ${fmt(fitPeak)} / ${fmt(maxTravel)} mm — bottom flux may be weaker than Preset #${fitPresetId}. Try TTC Magneto (#5), TTC Uranus (#4), or adjust PCB depth below.`,
+        text: `Peaked short at ${fmt(fitPeak)} / ${fmt(maxTravel)} mm — bottom flux may be weaker than Preset #${fitPresetId}. ${lowHint}`,
       };
     }
     return { tone: "ok", text: `Good range (${fmt(fitPeak)} / ${fmt(maxTravel)} mm) on Preset #${fitPresetId}.` };
   });
 
-  /** Reference switches shown in the PCB depth probe selector (stock + Six Realms + popular anchors). */
+  /** Reference switches shown in the PCB depth probe selector (board stock + native LUTs + popular anchors). */
   const pcbProbeCandidates = $derived.by(() => {
+    const byId = new Map(app.allSwitches.map((s) => [s.id, s]));
+    const list: CatalogSwitch[] = [];
+    const pushUnique = (s?: CatalogSwitch) => {
+      if (s && !list.some((x) => x.id === s.id)) list.push(s);
+    };
+    if (boardId) {
+      for (const s of app.allSwitches) {
+        if (s.stockFor?.includes(boardId)) pushUnique(s);
+      }
+    }
+    for (const s of nativePresets.slice(0, 6)) pushUnique(s);
     const pinnedIds = [
-      "epomaker-creamy-jade",
-      "epomaker-duskrise",
-      "leobog-wing-chun",
       "off-tnt-six-realms-silent",
       "off-tnt-six-realms-silent-pro",
       "off-tnt-six-realms-hifi",
-      "native-1",
-      "native-2",
-      "native-5",
-      "native-4",
+      "epomaker-creamy-jade",
+      "epomaker-duskrise",
+      "leobog-wing-chun",
       "geon-raw-he",
       "owlab-ti-he",
     ];
-    const byId = new Map(app.allSwitches.map((s) => [s.id, s]));
-    const list: CatalogSwitch[] = [];
-    for (const id of pinnedIds) {
-      const s = byId.get(id);
-      if (s) list.push(s);
-    }
-    for (const s of app.customSwitches) {
-      if (!list.some((x) => x.id === s.id)) list.push(s);
-    }
+    for (const id of pinnedIds) pushUnique(byId.get(id));
+    for (const s of app.customSwitches) pushUnique(s);
     return list;
   });
 
@@ -232,6 +248,7 @@
       maxTravelMm: maxTravel,
       activePresetId: fitPresetId,
       switchSpec: pcbRefSwitch,
+      nativePresets,
     });
   });
 
@@ -285,7 +302,7 @@
       travel.set(tt, (travel.get(tt) ?? 0) + 1);
       const wf = forceTierOf(sw.forceRange);
       force.set(wf, (force.get(wf) ?? 0) + 1);
-      const pid = matchFirmwarePreset(sw, sw.nativePresetId, app.pcbThicknessMm).presetId;
+      const pid = matchFirmwarePreset(sw, sw.nativePresetId, app.pcbThicknessMm, nativePresets).presetId;
       preset.set(pid, (preset.get(pid) ?? 0) + 1);
       polarity.set(sw.polarity, (polarity.get(sw.polarity) ?? 0) + 1);
     }
@@ -324,7 +341,7 @@
       tags.push({
         key: `preset:${p}`,
         label: `LUT #${p}`,
-        color: SWITCH_PRESET_COLORS[p],
+        color: presetAccentColor(p, nativePresets),
         remove: () => selectedPresets.delete(p),
       });
     }
@@ -353,13 +370,14 @@
           polarities: selectedPolarities,
         },
         app.pcbThicknessMm,
+        nativePresets,
       ),
       sortBy,
       boardId,
     ),
   );
 
-  const groupedSwitches = $derived(groupSwitches(filteredSwitches, groupBy, app.pcbThicknessMm));
+  const groupedSwitches = $derived(groupSwitches(filteredSwitches, groupBy, app.pcbThicknessMm, nativePresets));
   const allGroupsCollapsed = $derived(
     groupedSwitches.length > 0 && groupedSwitches.every((g) => collapsedGroups.has(g.id)),
   );
@@ -423,14 +441,18 @@
     }
   }
 
-  async function testHeadroomOnJade() {
-    if (!fitKeyId || applyingId) return;
-    const jade = NATIVE_SWITCH_PRESETS[1];
-    applyingId = jade.id;
+  async function testHeadroomOnHighestFlux() {
+    if (!fitKeyId || applyingId || !highestFluxPreset) return;
+    const ref = highestFluxPreset;
+    applyingId = ref.id;
     try {
-      await app.assignCatalogSwitch([fitKeyId], jade);
+      await app.assignCatalogSwitch([fitKeyId], ref);
       fitPeak = 0;
-      toast(`Set ${app.keyName(fitKeyId)} to #1 Gateron Jade — press it all the way down to measure PCB depth`, "info", 3000);
+      toast(
+        `Set ${app.keyName(fitKeyId)} to #${ref.nativePresetId} ${ref.name.replace("Gateron Magnetic ", "")} — press it all the way down to measure PCB depth`,
+        "info",
+        3000,
+      );
     } finally {
       applyingId = null;
     }
@@ -482,13 +504,13 @@
 </script>
 
 {#snippet switchCard(sw: CatalogSwitch)}
-  {@const match = matchFirmwarePreset(sw, sw.nativePresetId, app.pcbThicknessMm)}
+  {@const match = matchFirmwarePreset(sw, sw.nativePresetId, app.pcbThicknessMm, nativePresets)}
   {@const isActive = activeSwitchId === sw.id}
   {@const isStockForBoard = Boolean(boardId && sw.stockFor?.includes(boardId))}
   <div class="sw-card" class:active={isActive} class:stock-card={isStockForBoard}>
     <div class="sw-card-head">
       <div class="row gap" style="min-width: 0">
-        <SwitchIcon stem={sw.color} housing={sw.housingColor} translucent={sw.translucent} boxStem={sw.boxStem} size={38} />
+        <SwitchIcon stem={sw.color} housing={sw.housingColor} translucent={sw.translucent} boxStem={sw.boxStem} stemShape={sw.stemShape} housingShape={sw.housingShape} size={38} />
         <div class="grow" style="min-width: 0">
           <div class="sw-name" title={sw.name}>{sw.name}</div>
           <div class="muted small">{sw.brand}{#if sw.forceRange} · {sw.forceRange}{/if}</div>
@@ -531,7 +553,7 @@
 
     {#if hasCatalog}
       <div class="sw-funnel">
-        <span class="sw-dot" style:background={SWITCH_PRESET_COLORS[match.presetId]}></span>
+        <span class="sw-dot" style:background={presetAccentColor(match.presetId, nativePresets)}></span>
         <span class="grow small">
           {#if match.quality === "native"}
             Direct flash LUT <strong>#{match.presetId}</strong>
@@ -579,8 +601,8 @@
         desc={!hasCatalog
           ? "Click any installed switch below to select all keys currently assigned to it."
           : app.driver?.switchesGlobal
-            ? "The keyboard flash stores 6 native LUT curves (#0–#5) globally across all onboard profiles. Third-party and custom switches automatically map to their closest calibration curve."
-            : "The keyboard flash stores 6 native LUT curves (#0–#5). Third-party and custom switches automatically map to their closest calibration curve."}>
+            ? `This keyboard exposes ${plural(nativePresets.length, "native LUT curve")} globally across all onboard profiles. Third-party and custom switches automatically map to their closest calibration curve.`
+            : `This keyboard exposes ${plural(nativePresets.length, "native LUT curve")} in firmware. Third-party and custom switches automatically map to their closest calibration curve.`}>
         {#snippet help()}
           <HelpTip term="Firmware LUT curves" diagram="lut"
             text="Hall-effect sensors read magnetic strength in Gauss (Gs), not millimetres. A Look-Up Table (LUT) converts each switch's magnetic field into exact travel distance. Picking the closest LUT ensures 1.00 mm really means 1.00 mm."
@@ -593,7 +615,7 @@
               <button type="button" class="sw-legend-chip" class:active aria-pressed={active}
                 onclick={() => selectKeys(item.keys)}
                 title={active ? `Click to deselect ${item.keys.length} keys` : `Click to select all ${item.keys.length} keys using ${item.sw.name}`}>
-                <SwitchIcon stem={item.sw.color} housing={item.sw.housingColor} translucent={item.sw.translucent} boxStem={item.sw.boxStem} size={18} />
+                <SwitchIcon stem={item.sw.color} housing={item.sw.housingColor} translucent={item.sw.translucent} boxStem={item.sw.boxStem} stemShape={item.sw.stemShape} housingShape={item.sw.housingShape} size={18} />
                 <span class="sw-legend-name">{item.sw.name}</span>
                 <span class="muted small">#{item.presetId} · {item.keys.length}</span>
               </button>
@@ -603,7 +625,7 @@
           <p class="muted">Reading switch assignments…</p>
         {/if}
         {#if hasCatalog}
-          <p class="note"><strong>Polarity note:</strong> RY5088 boards require <strong>N-pole down</strong> magnets. S-pole down switches will read inverted regardless of preset.</p>
+          <p class="note"><strong>Polarity note:</strong> Most Hall-effect PCBs require <strong>N-pole down</strong> magnets. S-pole down switches will read inverted regardless of preset.</p>
         {/if}
       </Card>
 
@@ -618,7 +640,7 @@
               <span>Inspecting <strong>{app.keyName(fitKeyId)}</strong></span>
               {#if fitSwitch}
                 <span>·</span>
-                <SwitchIcon stem={fitSwitch.color} housing={fitSwitch.housingColor} translucent={fitSwitch.translucent} boxStem={fitSwitch.boxStem} size={18} />
+                <SwitchIcon stem={fitSwitch.color} housing={fitSwitch.housingColor} translucent={fitSwitch.translucent} boxStem={fitSwitch.boxStem} stemShape={fitSwitch.stemShape} housingShape={fitSwitch.housingShape} size={18} />
                 <span>{fitSwitch.name}</span>
               {/if}
             </span>
@@ -699,9 +721,9 @@
                         }}>
                         Apply {pcbEstimate.estimatedPcbMm.toFixed(2)} mm
                       </button>
-                    {:else if pcbEstimate.status === "saturated" && fitKeyId && fitPresetId !== 1}
-                      <button type="button" class="btn small" disabled={applyingId !== null} onclick={testHeadroomOnJade}>
-                        Test on #1 Jade (750 Gs)
+                    {:else if pcbEstimate.status === "saturated" && fitKeyId && highestFluxPreset && fitPresetId !== highestFluxPreset.nativePresetId}
+                      <button type="button" class="btn small" disabled={applyingId !== null} onclick={testHeadroomOnHighestFlux}>
+                        Test on #{highestFluxPreset.nativePresetId} {highestFluxPreset.name.replace("Gateron Magnetic ", "")} ({highestFluxPreset.bottomFluxGs} Gs)
                       </button>
                     {/if}
                     <button type="button" class="btn small ghost" onclick={() => (fitPeak = 0)}>Re-measure press</button>
@@ -738,7 +760,7 @@
             <button class:active={originFilter === "all"} role="tab" aria-selected={originFilter === "all"}
               onclick={() => (originFilter = "all")}>All ({app.allSwitches.length})</button>
             <button class:active={originFilter === "native"} role="tab" aria-selected={originFilter === "native"}
-              onclick={() => (originFilter = "native")}>Native ({NATIVE_SWITCH_PRESETS.length})</button>
+              onclick={() => (originFilter = "native")}>Native ({nativePresets.length})</button>
             <button class:active={originFilter === "third-party"} role="tab" aria-selected={originFilter === "third-party"}
               onclick={() => (originFilter = "third-party")}>3rd Party ({thirdPartyCount})</button>
             <button class:active={originFilter === "custom"} role="tab" aria-selected={originFilter === "custom"}
@@ -871,12 +893,12 @@
           <div class="sw-filter-row">
             <span class="sw-filter-label">Firmware LUT</span>
             <div class="sw-chip-group">
-              {#each NATIVE_SWITCH_PRESETS as preset (preset.id)}
+              {#each nativePresets as preset (preset.id)}
                 {@const pid = preset.nativePresetId!}
                 {@const count = facetCounts.preset.get(pid) ?? 0}
                 <button type="button" class="sw-fchip" class:active={selectedPresets.has(pid)} class:zero={count === 0 && !selectedPresets.has(pid)}
                   aria-pressed={selectedPresets.has(pid)} onclick={() => toggleInSet(selectedPresets, pid)}>
-                  <span class="sw-dot small-dot" style:background={SWITCH_PRESET_COLORS[pid]}></span>
+                  <span class="sw-dot small-dot" style:background={presetAccentColor(pid, nativePresets)}></span>
                   <span>#{pid} {preset.name.replace("Gateron Magnetic ", "").replace(" Magnetic (Stock)", "")}</span>
                   <span class="sw-fchip-n">{count}</span>
                 </button>
@@ -1045,7 +1067,7 @@
           <div class="sw-match-preview">
             <div class="row between wrap gap">
               <div class="row gap">
-                <span class="sw-dot" style:background={SWITCH_PRESET_COLORS[customMatch.presetId]}></span>
+                <span class="sw-dot" style:background={presetAccentColor(customMatch.presetId, nativePresets)}></span>
                 <span>
                   Recommended firmware preset{pcbNonDefault ? ` (@ ${app.pcbThicknessMm.toFixed(2)} mm PCB)` : ""}:
                   <strong>#{customMatch.presetId} · {customMatch.presetName}</strong>

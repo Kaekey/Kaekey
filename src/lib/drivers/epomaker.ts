@@ -57,8 +57,7 @@ export class EpomakerDriver extends Driver {
   readonly advancedKeyTypes = EPOMAKER_ADVANCED_KEY_TYPES;
   /** Advanced keys hold one 8-bit HID usage per action: no media, mouse, Fn, macro or modifier-combo codes. */
   readonly advancedKeyCode = (code: number) => code > 0 && code <= 0xff;
-  readonly switchTypes = EPOMAKER_SWITCH_TYPES;
-  override readonly switchCatalog = true;
+  override readonly switchTypes = EPOMAKER_SWITCH_TYPES;
   /** RY5088 stores SUBOP 252 switch calibration in a single global flash sector shared across profiles. */
   override readonly switchesGlobal = true;
 

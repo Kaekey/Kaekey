@@ -10,7 +10,6 @@
   import { desktop } from "../lib/platform";
   import { pwa } from "../lib/pwa.svelte";
   import { app, type Theme } from "../lib/state.svelte";
-  import { NATIVE_SWITCH_PRESETS } from "../lib/switch-catalog";
   import type { DeviceSettings, SleepTimers } from "../lib/types";
 
   const themes: Theme[] = ["system", "dark", "light"];
@@ -100,7 +99,7 @@
   function setAllSwitches(switchId: number) {
     const keys = app.driver?.keyIds ?? [];
     if (!keys.length) return;
-    const nativeSw = app.driver?.switchCatalog ? NATIVE_SWITCH_PRESETS.find((s) => s.nativePresetId === switchId) : undefined;
+    const nativeSw = app.driver?.switchCatalog ? app.nativeSwitchPresets.find((s) => s.nativePresetId === switchId) : undefined;
     if (nativeSw) {
       void app.assignCatalogSwitch(keys, nativeSw);
       return;

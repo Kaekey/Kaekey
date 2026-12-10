@@ -5,12 +5,12 @@ import type { AdvancedKeyType, EffectDirectionControl, SwitchOption } from "../.
 
 /** Hardcoded RY5088 firmware switch calibration LUT presets (SUBOP 252, IDs 0..5). */
 export const EPOMAKER_SWITCH_TYPES: readonly SwitchOption[] = [
-  { id: 0, name: "Outemu (高特 / Stock)", travel: "3.5–4.0 mm", flux: "~100–150 → 580–800+ Gs" },
-  { id: 1, name: "Gateron Magnetic Jade (磁玉)", travel: "3.5 ± 0.2 mm", flux: "120±15 → 700–800±80 Gs" },
-  { id: 2, name: "Gateron Magnetic Jade Pro (磁玉pro)", travel: "3.5 ± 0.1 mm", flux: "120±8 → 700±30 Gs" },
-  { id: 3, name: "Gateron Magnetic Jade Gaming (磁玉gaming)", travel: "3.5 ± 0.1 mm", flux: "120±8 → 700±30 Gs" },
-  { id: 4, name: "TTC Uranus (天王 / Tianwang)", travel: "3.5 ± 0.2 mm", flux: "90±15 → 480±70 Gs" },
-  { id: 5, name: "TTC Magneto / KOM (万磁王 / WanCiWang)", travel: "3.4–3.5 mm", flux: "90–100±15 → 480–640±60 Gs" },
+  { id: 0, catalogId: "native-0", name: "Outemu (高特 / Stock)", travel: "3.5–4.0 mm", flux: "~100–150 → 580–800+ Gs" },
+  { id: 1, catalogId: "native-1", name: "Gateron Magnetic Jade (磁玉)", travel: "3.5 ± 0.2 mm", flux: "120±15 → 700–800±80 Gs" },
+  { id: 2, catalogId: "native-2", name: "Gateron Magnetic Jade Pro (磁玉pro)", travel: "3.5 ± 0.1 mm", flux: "120±8 → 700±30 Gs" },
+  { id: 3, catalogId: "native-3", name: "Gateron Magnetic Jade Gaming (磁玉gaming)", travel: "3.5 ± 0.1 mm", flux: "120±8 → 700±30 Gs" },
+  { id: 4, catalogId: "native-4", name: "TTC Uranus (天王 / Tianwang)", travel: "3.5 ± 0.2 mm", flux: "90±15 → 480±70 Gs" },
+  { id: 5, catalogId: "native-5", name: "TTC Magneto / KOM (万磁王 / WanCiWang)", travel: "3.4–3.5 mm", flux: "90–100±15 → 480–640±60 Gs" },
 ];
 
 export const EPOMAKER_EFFECT_ENTRIES: readonly [number, string][] = [

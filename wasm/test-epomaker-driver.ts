@@ -23,9 +23,11 @@ import {
 import { buildZoneTemplate, keyGroupsFor, matchingSettingKeys } from "../src/lib/key-groups.ts";
 import { renderAudioVisualizer, sampleScreenToKeys } from "../src/lib/live-fx.ts";
 import { buildQuickPresetPlan, QUICK_PRESETS } from "../src/lib/quick-presets.ts";
+import { aulaSwitchOptions } from "../src/lib/drivers/aula/switches.ts";
 import {
   BUILTIN_SWITCH_CATALOG,
   THIRD_PARTY_SWITCHES,
+  buildSwitchCatalog,
   estimatePcbDepthFromPeak,
   filterSwitches,
   fluxScaleForPcb,
@@ -34,6 +36,8 @@ import {
   groupSwitches,
   initialForceGf,
   matchFirmwarePreset,
+  presetAccentColor,
+  resolveNativePresets,
   sortSwitches,
   travelTierOf,
 } from "../src/lib/switch-catalog.ts";
@@ -1146,11 +1150,11 @@ eq("Short 3.2mm S-down custom switch emits deadzoneHint & polarityWarning", [Boo
   const astrolinkColor = BUILTIN_SWITCH_CATALOG.find((s) => s.id === "akko-astrolink")!;
   const jadeAir = BUILTIN_SWITCH_CATALOG.find((s) => s.id === "gateron-jade-air")!;
   const komPom = BUILTIN_SWITCH_CATALOG.find((s) => s.id === "ttc-kom-pom")!;
-  eq("verified colorway corrections (Astrolink gold/clear-blue, Jade Air white/clear, KOM POM opaque purple)", [
+  eq("verified colorway corrections (Astrolink navy/clear, Jade Air white/clear, KOM POM opaque purple)", [
     astrolinkColor.color, astrolinkColor.housingColor,
     jadeAir.color, jadeAir.housingColor,
     komPom.color, komPom.housingColor, komPom.translucent,
-  ], ["#eab308", "#bfdbfe", "#f8fafc", "#e2e8f0", "#a855f7", "#7e22ce", false]);
+  ], ["#1e3a5f", "#e2e8f0", "#f8fafc", "#e2e8f0", "#a855f7", "#7e22ce", false]);
 
   // Every sound profile (incl. creamy) is populated and filterable
   for (const sp of ["thocky", "creamy", "clacky", "muted", "silent"] as const) {
@@ -1215,6 +1219,58 @@ eq("Short 3.2mm S-down custom switch emits deadzoneHint & polarityWarning", [Boo
     (estThick.estimatedPcbMm ?? 0) >= 1.85 && (estThick.estimatedPcbMm ?? 0) <= 2.05,
     estThick.recommendedPresetId,
   ], ["need-press", "saturated", "ok", true, "ok", true, 4]);
+
+  // Dynamic per-keyboard native switch profiles (Epomaker, AULA, and generic future boards)
+  const epoCat = buildSwitchCatalog(EPOMAKER_SWITCH_TYPES);
+  eq("buildSwitchCatalog(EPOMAKER_SWITCH_TYPES) preserves the 6 RY5088 presets and full 148-switch catalog", [
+    epoCat.nativePresets.length,
+    epoCat.allSwitches.length,
+    drv.switchCatalog,
+  ], [6, BUILTIN_SWITCH_CATALOG.length, true]);
+
+  const aulaOpts = aulaSwitchOptions([11, 1, 2, 51]); // Yongchun, Jade Pro, TTC KOM RGB, Owlab Ti
+  const aulaCat = buildSwitchCatalog(aulaOpts);
+  const aulaIds = new Set(aulaCat.allSwitches.map((s) => s.id));
+  eq("AULA dynamic catalog promotes reported firmware switches to native with zero duplicate IDs", [
+    aulaCat.nativePresets.length,
+    aulaCat.nativePresets.map((p) => p.catalogRefId),
+    aulaCat.nativePresets[0]?.stockFor?.includes("aula-win68-he-max"),
+    aulaIds.size === aulaCat.allSwitches.length,
+    // Promoted switches are not duplicated in 3rd-party
+    aulaCat.allSwitches.filter((s) => s.id === "leobog-wing-chun" || s.id === "owlab-ti-he" || s.id === "ttc-kom-rgb").length,
+    // Non-native RY5088 presets (e.g. Outemu Stock, TTC Uranus) are demoted to 3rd-party so they stay selectable
+    aulaCat.allSwitches.some((s) => s.id === "tp-native-0" && s.origin === "third-party"),
+    aulaCat.allSwitches.some((s) => s.id === "tp-native-4" && s.origin === "third-party"),
+  ], [4, ["leobog-wing-chun", "native-2", "ttc-kom-rgb", "owlab-ti-he"], true, true, 0, true, true]);
+
+  // Matching against AULA's native presets uses AULA's curves (not hardcoded RY5088 #0..#5)
+  const astroOnAula = matchFirmwarePreset(astrolink, undefined, 1.6, aulaCat.nativePresets);
+  const creamyOnAula = matchFirmwarePreset(creamyJade, undefined, 1.6, aulaCat.nativePresets);
+  const geonRaw = BUILTIN_SWITCH_CATALOG.find((s) => s.id === "geon-raw-he")!;
+  const geonOnAula = matchFirmwarePreset(geonRaw, undefined, 1.6, aulaCat.nativePresets);
+  const aulaPresetGroups = groupSwitches(aulaCat.allSwitches, "preset", 1.6, aulaCat.nativePresets);
+  eq("matchFirmwarePreset & groupSwitches adapt to AULA's native presets without RY5088 bias", [
+    astroOnAula.presetId,  // 90->480 Gs -> #0 Leobog Wing Chun (90->480 Gs)
+    creamyOnAula.presetId, // 95->580 Gs -> #2 TTC KOM RGB (95->560 Gs), NOT forced to #0
+    geonOnAula.presetId,   // 120->750 Gs -> #3 Owlab Ti HE (120->750 Gs)
+    aulaPresetGroups.reduce((acc, g) => acc + g.switches.length, 0),
+    hexRe.test(presetAccentColor(0, aulaCat.nativePresets)),
+  ], [0, 2, 3, aulaCat.allSwitches.length, true]);
+
+  // Generic future keyboard reporting switch options by plain name + unknown custom OEM switch
+  const futureNatives = resolveNativePresets([
+    { id: 0, name: "Wooting Lekker L45 V2" },
+    { id: 1, name: "Custom OEM Magnet", travel: "3.6 mm", flux: "100->620 Gs", color: "#38bdf8" },
+  ]);
+  eq("resolveNativePresets auto-links known switches by name and parses specs for unknown OEM switches", [
+    futureNatives[0].catalogRefId,
+    futureNatives[0].bottomFluxGs,
+    futureNatives[1].name,
+    futureNatives[1].travelMm,
+    futureNatives[1].initFluxGs,
+    futureNatives[1].bottomFluxGs,
+    futureNatives[1].color,
+  ], ["lekker-l45-v2", 750, "Custom OEM Magnet", 3.6, 100, 620, "#38bdf8"]);
 }
 
 

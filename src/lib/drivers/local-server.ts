@@ -43,6 +43,8 @@ interface ServerState {
   info?: Record<string, unknown>;
   /** Switch ids the keyboard reports for per-key switch types (AULA: order 118), in its order. */
   switch_ids?: number[];
+  /** Optional rich firmware switch descriptors reported directly by a local backend driver. */
+  switch_types?: SwitchOption[];
 }
 
 const isFeature = (f: string): f is Feature => f in FEATURES;
@@ -112,7 +114,6 @@ export class LocalServerDriver extends Driver {
   override advancedKeyTypes: ReadonlySet<AdvancedKeyType> | null = null;
   override advancedKeyCode: ((code: number) => boolean) | null = null;
   override switchTypes: readonly SwitchOption[] = [];
-  override switchCatalog = false;
   override switchesGlobal = false;
   override releasePoint = true;
 
@@ -130,7 +131,6 @@ export class LocalServerDriver extends Driver {
       this.advancedKeyTypes = EPOMAKER_ADVANCED_KEY_TYPES;
       this.advancedKeyCode = (code) => code > 0 && code <= 0xff; // same limit as the WebHID driver
       this.switchTypes = EPOMAKER_SWITCH_TYPES;
-      this.switchCatalog = true;
       this.switchesGlobal = true;
     }
     if (definition.driver === "aula") this.releasePoint = false; // AULA firmware has no independent release point
@@ -139,7 +139,8 @@ export class LocalServerDriver extends Driver {
   async open() {
     const s = await api<ServerState>(this.base, "POST", "connect", { device: this.deviceId });
     this.capabilities = new Set((s.capabilities ?? []).filter(isFeature));
-    if (this.definition.driver === "aula" && Array.isArray(s.switch_ids)) this.switchTypes = aulaSwitchOptions(s.switch_ids);
+    if (Array.isArray(s.switch_types) && s.switch_types.length > 0) this.switchTypes = s.switch_types;
+    else if (this.definition.driver === "aula" && Array.isArray(s.switch_ids)) this.switchTypes = aulaSwitchOptions(s.switch_ids);
     if (this.has("remap")) { this.layers = 4; this.keycodeSet = this.definition.driver; }
     this.facts = Object.fromEntries(Object.entries(s.info ?? {}).map(([k, v]) => [k.replace(/_/g, " "), String(v)]));
   }
