@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <script>
+    // The app used to live at this address. Old bookmarks (#/page) and installed copies go straight to it.
+    if (location.hash.startsWith("#/") || matchMedia("(display-mode: standalone)").matches) {
+      location.replace("app/" + location.search + location.hash);
+    }
+    document.documentElement.classList.add("js");
+  </script>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Kaekey (変えキー): configurator for Hall-effect keyboards</title>
+  <meta name="description" content="Set actuation, rapid trigger, lighting and remaps on your Hall-effect keyboard, straight from the browser. Free, open source, no account.">
+  <link rel="canonical" href="https://kaekey.github.io/Kaekey/">
+  <meta name="theme-color" content="#8b6cff">
+  <meta name="color-scheme" content="dark light">
+
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Kaekey · 変えキー">
+  <meta property="og:title" content="Tune every key on your Hall-effect keyboard">
+  <meta property="og:description" content="Actuation, rapid trigger, lighting and remaps, set from your browser and saved on the keyboard. Free, open source, no account.">
+  <meta property="og:url" content="https://kaekey.github.io/Kaekey/">
+  <meta property="og:image" content="https://kaekey.github.io/Kaekey/og.png">
+  <meta property="og:image:type" content="image/png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Kaekey: four large keycaps spelling 変えキー, lit from violet to teal.">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Tune every key on your Hall-effect keyboard">
+  <meta name="twitter:description" content="Actuation, rapid trigger, lighting and remaps, set from your browser and saved on the keyboard. Free, open source, no account.">
+  <meta name="twitter:image" content="https://kaekey.github.io/Kaekey/og.png">
+  <meta name="twitter:image:alt" content="Kaekey: four large keycaps spelling 変えキー, lit from violet to teal.">
+
+  <!-- The icons come from the app, which build:site puts in app/. -->
+  <link rel="icon" href="app/icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="app/icons/icon-192.png">
+  <link rel="preload" href="fonts/mplus1-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="fonts/noto-sans-jp-kaekey.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="style.css">
+  <script src="main.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+
+  <header class="top wrap">
+    <a class="brand" href="./" aria-label="Kaekey, 変えキー">
+      <svg viewBox="0 0 512 512" aria-hidden="true"><defs><linearGradient id="logo" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8b6cff"/><stop offset="1" stop-color="#2fd5b5"/></linearGradient></defs><rect width="512" height="512" rx="146" fill="url(#logo)"/><path d="M302.1 216.9C313.4 229.7 327.1 247.3 332.6 258.8L358.8 243.2C352.3 231.5 338 215 326.5 203ZM183.8 203.7C178.6 216.3 167.1 231 154 239.5C160.1 243.6 170.1 251.9 175.8 257.5C190.5 246.9 204.2 229.1 213.1 211.5ZM239.4 152.6V169.8H158.8V198.7H225.1C224.8 214.7 220.7 234.3 196.6 248.6C202.3 252.5 210.5 259.7 216.1 265.8C203.3 278.2 184.7 289.2 158.2 297.3C164.7 302 173.8 313.3 177.7 320.7C189.2 316.2 199.4 311.4 208.5 306.2C213.1 311.4 218.1 316.4 223.5 320.7C202 326.1 177.5 329.4 151 330.9C156.4 337.7 163.4 351.6 165.8 359.4C197.9 356.1 228.5 350.3 254.8 340C278.3 350.5 306.9 356.1 342.5 358.5C346.4 349.8 354.5 336.1 361 328.8C334.3 327.9 311.1 325.5 291.3 320.9C306.5 310.3 319.1 297 328.2 280.5L307.6 267.1L302.4 268.2H252.9L257.8 261.6V262.1C270.2 262.1 280.2 261.9 288.5 257.5C297.2 253.2 298.9 245.8 298.9 233V198.7H353.4V169.8H272V152.6ZM268.3 198.7V232.1C268.3 234.3 267.6 234.7 265.2 234.7C262.8 234.7 255 234.7 249.2 234.5C252.4 241.2 255.7 250.6 257.2 258.4L237.4 254.5C251.8 236.9 254.2 216 254.4 198.7ZM234 292.7H280.6C273.9 299 265.9 304.2 256.8 308.8C247.9 304.2 240.3 299 234 292.7Z" fill="#fff" transform="translate(-76.8 -76.8) scale(1.3)"/></svg>
+      <span class="brand-name">Kaekey</span>
+      <span class="brand-jp" lang="ja">変えキー</span>
+    </a>
+    <nav aria-label="Main">
+      <a href="#keyboards">Keyboards</a>
+      <a href="#features">What it does</a>
+      <a href="#questions">Questions</a>
+      <a href="https://github.com/Kaekey/Kaekey">GitHub</a>
+    </nav>
+  </header>
+
+  <main id="main">
+    <section class="hero wrap">
+      <div class="pitch">
+        <h1>Tune every key <span>to 0.01&nbsp;mm</span></h1>
+        <div class="pitch-side">
+          <p class="lead">Kaekey is a free, open-source configurator for Hall-effect keyboards. It runs in your browser and saves everything on the keyboard.</p>
+          <div class="cta">
+            <a class="btn primary" href="app/">Open Kaekey</a>
+            <a class="btn" href="https://github.com/Kaekey/Kaekey/releases/latest">Download</a>
+          </div>
+          <p class="fine" id="browser-note">Opens in Chrome, Edge and other Chromium browsers. Download for Windows, Linux and macOS (untested).</p>
+          <p class="nohid" id="nohid" hidden><strong>This browser can't connect to keyboards.</strong> Use Chrome or Edge on a computer, or <a href="https://github.com/Kaekey/Kaekey/releases/latest">get the desktop app</a> for Windows, Linux or macOS (untested). You can still look around with a demo keyboard.</p>
+        </div>
+      </div>
+
+      <div class="pad" role="group" aria-label="Try it: four keys you can press">
+        <div class="screen">
+          <div class="scope"><canvas id="scope" aria-hidden="true"></canvas></div>
+          <div class="dials">
+            <div class="dial">
+              <label for="actuation">Actuation point</label><output id="actuation-out" for="actuation">1.50 mm</output>
+              <input type="range" id="actuation" min="0.1" max="3.3" step="0.01" value="1.5" autocomplete="off">
+            </div>
+            <dl class="counts">
+              <div class="c-fixed"><dt>Without rapid trigger</dt><dd id="n-fixed">2</dd></div>
+              <div class="c-rapid"><dt>With rapid trigger</dt><dd id="n-rapid">5</dd></div>
+            </dl>
+          </div>
+        </div>
+        <div class="keys">
+          <button type="button" class="key" data-code="KeyD" aria-label="変, shortcut D" style="--c:var(--led-1)"><span class="cap"><kbd>D</kbd><b lang="ja">変</b></span></button>
+          <button type="button" class="key" data-code="KeyF" aria-label="え, shortcut F" style="--c:var(--led-2)"><span class="cap"><kbd>F</kbd><b lang="ja">え</b></span></button>
+          <button type="button" class="key" data-code="KeyJ" aria-label="キ, shortcut J" style="--c:var(--led-3)"><span class="cap"><kbd>J</kbd><b lang="ja">キ</b></span></button>
+          <button type="button" class="key" data-code="KeyK" aria-label="ー, shortcut K" style="--c:var(--led-4)"><span class="cap"><kbd>K</kbd><b lang="ja">ー</b></span></button>
+        </div>
+      </div>
+
+      <div class="gloss">
+        <p><span lang="ja">変える</span> <i>kaeru</i> to change</p>
+        <p><span lang="ja">キー</span> <i>kī</i> key</p>
+      </div>
+      <p class="try">Tap a key fast<span class="by-key">, or use <kbd>D</kbd> <kbd>F</kbd> <kbd>J</kbd> <kbd>K</kbd></span>. A normal key only counts a new press after it comes back up past its actuation point. With rapid trigger, every change of direction counts.</p>
+    </section>
+
+    <section class="wrap sec" id="keyboards">
+      <div class="sec-head">
+        <h2>Two keyboards, fully supported</h2>
+        <p>The app has a demo of both, so you can try every page with nothing plugged in. <a href="app/">Try a demo</a></p>
+      </div>
+      <div class="boards">
+        <figure>
+          <svg viewBox="0 0 320 100" aria-hidden="true"><path d="M4.4 1.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM24.4 1.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM44.4 1.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM64.4 1.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM84.4 1.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM104.4 1.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM124.4 1.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM144.4 1.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM164.4 1.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM184.4 1.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM204.4 1.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM224.4 1.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM244.4 1.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM264.4 1.2h31.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-31.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM304.4 1.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM4.4 21.2h21.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-21.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM34.4 21.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM74.4 21.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM94.4 21.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM114.4 21.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM134.4 21.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM154.4 21.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM174.4 21.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM194.4 21.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM214.4 21.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM234.4 21.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM254.4 21.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM274.4 21.2h21.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-21.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM304.4 21.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM4.4 41.2h26.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-26.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM99.4 41.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM119.4 41.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM139.4 41.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM159.4 41.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM179.4 41.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM199.4 41.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM219.4 41.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM239.4 41.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM259.4 41.2h36.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-36.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM304.4 41.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM4.4 61.2h36.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-36.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM49.4 61.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM69.4 61.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM89.4 61.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM109.4 61.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM129.4 61.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM149.4 61.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM169.4 61.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM189.4 61.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM209.4 61.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM229.4 61.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM249.4 61.2h26.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-26.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM284.4 61.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM304.4 61.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM4.4 81.2h16.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-16.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM29.4 81.2h16.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-16.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM54.4 81.2h16.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-16.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM79.4 81.2h116.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-116.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM204.4 81.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM224.4 81.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM244.4 81.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM264.4 81.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM284.4 81.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM304.4 81.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2z"/><path class="lit" d="M54.4 21.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM39.4 41.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM59.4 41.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM79.4 41.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2z"/></svg>
+          <figcaption><strong>AULA WIN 68 HE MAX</strong> <span>Actuation 0.1 to 3.4&nbsp;mm</span></figcaption>
+        </figure>
+        <figure>
+          <svg viewBox="0 0 365 120" aria-hidden="true"><path d="M4.4 1.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM44.4 1.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM64.4 1.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM84.4 1.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM104.4 1.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM134.4 1.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM154.4 1.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM174.4 1.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM194.4 1.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM224.4 1.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM244.4 1.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM264.4 1.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM284.4 1.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM309.4 1.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM329.4 1.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM349.4 1.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM4.4 21.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM24.4 21.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM44.4 21.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM64.4 21.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM84.4 21.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM104.4 21.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM124.4 21.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM144.4 21.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM164.4 21.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM184.4 21.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM204.4 21.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM224.4 21.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM244.4 21.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM264.4 21.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM284.4 21.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM329.4 21.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM349.4 21.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM4.4 41.2h21.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-21.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM34.4 41.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM74.4 41.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM94.4 41.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM114.4 41.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM134.4 41.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM154.4 41.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM174.4 41.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM194.4 41.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM214.4 41.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM234.4 41.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM254.4 41.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM279.4 41.2h16.2a3.2 3.2 0 0 1 3.2 3.2v31.2a3.2 3.2 0 0 1-3.2 3.2h-16.2a3.2 3.2 0 0 1-3.2-3.2v-31.2a3.2 3.2 0 0 1 3.2-3.2zM329.4 41.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM349.4 41.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM4.4 61.2h26.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-26.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM99.4 61.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM119.4 61.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM139.4 61.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM159.4 61.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM179.4 61.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM199.4 61.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM219.4 61.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM239.4 61.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM259.4 61.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM4.4 81.2h36.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-36.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM49.4 81.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM69.4 81.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM89.4 81.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM109.4 81.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM129.4 81.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM149.4 81.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM169.4 81.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM189.4 81.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM209.4 81.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM229.4 81.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM249.4 81.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM269.4 81.2h26.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-26.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM329.4 81.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM4.4 101.2h21.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-21.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM34.4 101.2h16.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-16.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM59.4 101.2h16.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-16.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM84.4 101.2h16.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-16.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM109.4 101.2h81.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-81.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM199.4 101.2h16.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-16.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM224.4 101.2h16.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-16.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM249.4 101.2h16.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-16.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM274.4 101.2h21.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-21.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM309.4 101.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM329.4 101.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM349.4 101.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2z"/><path class="lit" d="M54.4 41.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM39.4 61.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM59.4 61.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2zM79.4 61.2h11.2a3.2 3.2 0 0 1 3.2 3.2v11.2a3.2 3.2 0 0 1-3.2 3.2h-11.2a3.2 3.2 0 0 1-3.2-3.2v-11.2a3.2 3.2 0 0 1 3.2-3.2z"/></svg>
+          <figcaption><strong>Epomaker G84 HE JIS</strong> <span>Actuation 0.1 to 3.3&nbsp;mm</span></figcaption>
+        </figure>
+      </div>
+      <p class="aside">Other models aren't recognised yet. If you can write code, the README explains <a href="https://github.com/Kaekey/Kaekey#add-a-keyboard">how to add one</a>.</p>
+    </section>
+
+    <section class="wrap sec" id="features">
+      <div class="sec-head"><h2>Change how every key behaves</h2>
+        <p>Changes apply as you make them, and Ctrl+Z takes any of them back.</p></div>
+      <div class="tour">
+        <fieldset class="tour-nav">
+          <legend class="vh">Choose a screenshot</legend>
+          <label><input type="radio" name="tour" id="t-actuation" checked><span><strong>Actuation point</strong> How far a key travels before it counts. Set it for one key or all of them.</span></label>
+          <label><input type="radio" name="tour" id="t-rapid"><span><strong>Rapid trigger</strong> Re-press without letting go all the way. Sensitivity goes down to 0.01&nbsp;mm.</span></label>
+          <label><input type="radio" name="tour" id="t-lighting"><span><strong>Lighting</strong> Pick an effect, or paint keys one by one and save the result.</span></label>
+          <label><input type="radio" name="tour" id="t-advanced"><span><strong>Advanced keys</strong> SOCD, mod-tap, toggle, dynamic keystroke and more.</span></label>
+        </fieldset>
+        <div class="tour-view">
+          <picture class="s-actuation"><source srcset="img/actuation-light.webp" media="(prefers-color-scheme: light)"><img src="img/actuation-dark.webp" width="1500" height="1050" loading="lazy" decoding="async" alt="The Actuation point page: W, A, S and D are selected and set to 0.15 mm, the rest of the keyboard shows 0.40 or 1.00 mm."></picture>
+          <picture class="s-rapid"><source srcset="img/rapid-light.webp" media="(prefers-color-scheme: light)"><img src="img/rapid-dark.webp" width="1500" height="1050" loading="lazy" decoding="async" alt="The Rapid trigger page: rapid trigger is on for 17 keys, with W, A, S and D at 0.10 mm sensitivity."></picture>
+          <picture class="s-lighting"><source srcset="img/lighting-light.webp" media="(prefers-color-scheme: light)"><img src="img/lighting-dark.webp" width="1500" height="1050" loading="lazy" decoding="async" alt="The Lighting page: the on-screen keyboard is painted as a rainbow above the effect and colour controls."></picture>
+          <picture class="s-advanced"><source srcset="img/advanced-light.webp" media="(prefers-color-scheme: light)"><img src="img/advanced-dark.webp" width="1500" height="1050" loading="lazy" decoding="async" alt="The Advanced keys page: A and D share an SOCD rule where the last key pressed wins."></picture>
+        </div>
+      </div>
+      <p class="also"><strong>Also in the app:</strong> remapping on four layers, onboard profiles, dead zones, switch types, polling rate from 125&nbsp;Hz to 8&nbsp;kHz, and a live key tester.</p>
+    </section>
+
+    <section class="wrap sec faq" id="questions">
+      <h2>Before you plug&nbsp;it&nbsp;in</h2>
+      <dl>
+        <div><dt>Can it break my keyboard?</dt>
+          <dd>Kaekey only changes settings. It never updates or flashes firmware. As with any settings tool, you use it at your own risk.</dd></div>
+        <div><dt>Where do my settings go?</dt>
+          <dd>Onto the keyboard itself. They keep working after you close Kaekey.</dd></div>
+        <div><dt>Do I need an account, or internet?</dt>
+          <dd>No account. After your first visit the web app opens offline too.</dd></div>
+        <div><dt>Which browsers work?</dt>
+          <dd>Chrome, Edge and other Chromium browsers on a computer. Firefox and Safari can't talk to USB keyboards from a web page, so use the desktop app there.</dd></div>
+        <div><dt>Anything extra on Linux?</dt>
+          <dd>Your user needs access to the keyboard. If it doesn't connect, install the <a href="https://github.com/Kaekey/Kaekey/releases/latest">udev rule from the release page</a>.</dd></div>
+        <div><dt>Is it made by AULA or Epomaker?</dt>
+          <dd>No. Kaekey is an independent project and isn't affiliated with either company.</dd></div>
+      </dl>
+    </section>
+
+    <section class="wrap sec" id="download">
+      <div class="sec-head"><h2>Get Kaekey</h2>
+        <p>The desktop app works without Chrome. On Windows and Linux it also adds screen colour sync and an audio visualizer.</p></div>
+      <ul class="get">
+        <li class="web"><strong>Browser</strong><span>Nothing to install</span><a class="btn primary" href="app/">Open Kaekey</a></li>
+        <li><strong>Windows</strong><span>Installer</span><a class="btn" href="https://github.com/Kaekey/Kaekey/releases/latest" aria-label="Download for Windows">Download</a></li>
+        <li><strong>Linux</strong><span>AppImage</span><a class="btn" href="https://github.com/Kaekey/Kaekey/releases/latest" aria-label="Download for Linux">Download</a></li>
+        <li><strong>macOS</strong><span>Untested</span><a class="btn" href="https://github.com/Kaekey/Kaekey/releases/latest" aria-label="Download for macOS (untested)">Download</a></li>
+      </ul>
+    </section>
+  </main>
+
+  <footer class="wrap">
+    <p class="foot-brand">Kaekey <span lang="ja">変えキー</span></p>
+    <p>Free software under the <a href="https://github.com/Kaekey/Kaekey/blob/main/LICENSE">GNU GPL v3 or later</a>. <a href="https://github.com/Kaekey/Kaekey">Source code on GitHub</a>.</p>
+    <p>Independent project. Product names only say which keyboards it works with.</p>
+  </footer>
+</body>
+</html>

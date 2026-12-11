@@ -1,4 +1,6 @@
-The first release of **Kaekey** (変えkey), a free, open-source configurator for analog (Hall-effect) keyboards. Set actuation, rapid trigger, dead zones, lighting, remaps and advanced keys. Everything is saved on the keyboard itself, so it keeps working without Kaekey.
+**New in this version:** the Japanese name changes from 変えkey to **変えキー** in the app and the Windows installer, and Kaekey now has [a homepage](https://kaekey.github.io/Kaekey/).
+
+**Kaekey** (変えキー) is a free, open-source configurator for analog (Hall-effect) keyboards. Set actuation, rapid trigger, dead zones, lighting, remaps and advanced keys. Everything is saved on the keyboard itself, so it keeps working without Kaekey.
 
 **Supported keyboards:** AULA WIN 68 HE MAX · Epomaker G84 HE JIS
 
@@ -6,9 +8,9 @@ The first release of **Kaekey** (変えkey), a free, open-source configurator fo
 
 | System | File | |
 |---|---|---|
-| **Windows** 10 / 11 | `Kaekey_0.1.0_x64-setup.exe` | Installer |
-| **Linux** | `Kaekey_0.1.0_amd64.AppImage` | Ubuntu 24.04, Fedora 40, Debian 13 or newer |
-| **macOS** | `Kaekey_0.1.0_universal.dmg` | **Not tested yet.** Apple Silicon and Intel |
+| **Windows** 10 / 11 | `Kaekey_0.1.1_x64-setup.exe` | Installer |
+| **Linux** | `Kaekey_0.1.1_amd64.AppImage` | Ubuntu 24.04, Fedora 40, Debian 13 or newer |
+| **macOS** | `Kaekey_0.1.1_universal.dmg` | **Not tested yet.** Apple Silicon and Intel |
 
 These builds aren't code-signed, so your system warns you the first time you open them.
 
@@ -19,8 +21,8 @@ If SmartScreen appears, click **More info → Run anyway**.
 Make the AppImage executable and run it:
 
 ```sh
-chmod +x Kaekey_0.1.0_amd64.AppImage
-./Kaekey_0.1.0_amd64.AppImage
+chmod +x Kaekey_0.1.1_amd64.AppImage
+./Kaekey_0.1.1_amd64.AppImage
 ```
 
 If Kaekey can't open your keyboard, download `70-kaekey.rules` below and run this once, then replug the keyboard:

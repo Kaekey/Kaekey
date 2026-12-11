@@ -1,0 +1,44 @@
+<!doctype html>
+<!-- Source of site/og.png, the picture in link embeds (1200x630). Re-render after editing, from the repo root:
+
+       chromium --headless=new --hide-scrollbars --window-size=1200,630 \
+         --allow-file-access-from-files --screenshot=site/og.png assets/og-image.html
+
+     Keep it under about 300 KB, and check that 変えキー reads correctly. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>
+  @font-face { font-family: "M PLUS 1"; src: url(../site/fonts/mplus1-latin.woff2); font-weight: 600 900; }
+  @font-face { font-family: "Kaekey JP"; src: url(../site/fonts/noto-sans-jp-kaekey.woff2); font-weight: 700; unicode-range: U+3048, U+308B, U+30AD, U+30FC, U+5909; }
+  * { box-sizing: border-box; margin: 0; }
+  body { position: relative; width: 1200px; height: 630px; overflow: hidden; background: #121318; color: #eceef4;
+    font-family: "M PLUS 1", "Kaekey JP", "Noto Sans CJK JP", sans-serif; }
+  header { position: absolute; left: 64px; right: 64px; top: 58px; display: flex; align-items: center; gap: 30px; }
+  header svg { width: 124px; height: 124px; }
+  h1 { font-size: 124px; font-weight: 900; letter-spacing: -.015em; line-height: 1; margin-top: -14px; }
+  .pitch { position: absolute; left: 64px; top: 210px; font-size: 46px; font-weight: 700; letter-spacing: -.02em; color: #c6cbd8; white-space: nowrap; }
+  .pad { position: absolute; left: 34px; right: 34px; top: 306px; height: 400px; padding: 22px; border-radius: 48px; background: #20222b;
+    box-shadow: inset 0 2px 0 #3d4250, inset 0 0 0 1px #2d303b; display: grid; grid-template-columns: repeat(4, 1fr); gap: 18px; }
+  .key { position: relative; height: 284px; border-radius: 34px; background: radial-gradient(90% 70% at 50% 100%, color-mix(in srgb, var(--c) 60%, transparent), transparent), #0b0c10;
+    box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--c) 55%, transparent), 0 0 40px color-mix(in srgb, var(--c) 38%, transparent); }
+  .cap { position: absolute; inset: 8px 9px 30px; border-radius: 28px; background: linear-gradient(#434959, #2e3341); box-shadow: 0 20px 0 #14161c, inset 0 2px 0 rgb(255 255 255 / .12);
+    display: grid; place-items: center; font: 700 172px/1 "Kaekey JP", "Noto Sans CJK JP", sans-serif; color: #fff; padding-bottom: 6px; }
+  .on { background: var(--c); box-shadow: 0 0 80px color-mix(in srgb, var(--c) 70%, transparent); }
+  .on .cap { inset: 24px 9px 14px; background: linear-gradient(color-mix(in srgb, var(--c) 80%, #fff), var(--c)); box-shadow: 0 5px 0 color-mix(in srgb, var(--c) 60%, #000); }
+</style>
+</head>
+<body>
+  <header>
+    <svg viewBox="0 0 512 512"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8b6cff"/><stop offset="1" stop-color="#2fd5b5"/></linearGradient></defs><rect width="512" height="512" rx="146" fill="url(#g)"/><path d="M302.1 216.9C313.4 229.7 327.1 247.3 332.6 258.8L358.8 243.2C352.3 231.5 338 215 326.5 203ZM183.8 203.7C178.6 216.3 167.1 231 154 239.5C160.1 243.6 170.1 251.9 175.8 257.5C190.5 246.9 204.2 229.1 213.1 211.5ZM239.4 152.6V169.8H158.8V198.7H225.1C224.8 214.7 220.7 234.3 196.6 248.6C202.3 252.5 210.5 259.7 216.1 265.8C203.3 278.2 184.7 289.2 158.2 297.3C164.7 302 173.8 313.3 177.7 320.7C189.2 316.2 199.4 311.4 208.5 306.2C213.1 311.4 218.1 316.4 223.5 320.7C202 326.1 177.5 329.4 151 330.9C156.4 337.7 163.4 351.6 165.8 359.4C197.9 356.1 228.5 350.3 254.8 340C278.3 350.5 306.9 356.1 342.5 358.5C346.4 349.8 354.5 336.1 361 328.8C334.3 327.9 311.1 325.5 291.3 320.9C306.5 310.3 319.1 297 328.2 280.5L307.6 267.1L302.4 268.2H252.9L257.8 261.6V262.1C270.2 262.1 280.2 261.9 288.5 257.5C297.2 253.2 298.9 245.8 298.9 233V198.7H353.4V169.8H272V152.6ZM268.3 198.7V232.1C268.3 234.3 267.6 234.7 265.2 234.7C262.8 234.7 255 234.7 249.2 234.5C252.4 241.2 255.7 250.6 257.2 258.4L237.4 254.5C251.8 236.9 254.2 216 254.4 198.7ZM234 292.7H280.6C273.9 299 265.9 304.2 256.8 308.8C247.9 304.2 240.3 299 234 292.7Z" fill="#fff" transform="translate(-76.8 -76.8) scale(1.3)"/></svg>
+    <h1>Kaekey</h1>
+  </header>
+  <p class="pitch">Tune your Hall-effect keyboard in the browser</p>
+  <div class="pad" lang="ja">
+    <div class="key on" style="--c:#8b6cff"><div class="cap">変</div></div>
+    <div class="key" style="--c:#6c8fe6"><div class="cap">え</div></div>
+    <div class="key" style="--c:#4eb2ce"><div class="cap">キ</div></div>
+    <div class="key" style="--c:#2fd5b5"><div class="cap">ー</div></div>
+  </div>
+</body>
+</html>

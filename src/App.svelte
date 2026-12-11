@@ -294,7 +294,7 @@
           <Icon name="download" /><span>Download desktop app</span>
         </a>
       {/if}
-      <p class="sidebar-foot muted">Kaekey · 変えkey{pwa.offlineReady ? " · offline ready" : ""}</p>
+      <p class="sidebar-foot muted">Kaekey · 変えキー{pwa.offlineReady ? " · offline ready" : ""}</p>
     </div>
   </aside>
 

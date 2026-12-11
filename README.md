@@ -1,10 +1,12 @@
 <p align="center"><img src="assets/logo.svg" width="96" height="96" alt="Kaekey logo"></p>
 
-<h1 align="center">Kaekey <sub>変えkey</sub></h1>
+<h1 align="center">Kaekey <sub>変えキー</sub></h1>
 
 <p align="center">A web configurator for analog (Hall-effect) keyboards. No install, no account: open it in your browser and plug in your keyboard.</p>
 
-<p align="center"><em>Kaekey</em> (変えkey, said <em>ka-e key</em>) comes from 変える, "to change": it changes how your keys behave.</p>
+<p align="center"><em>Kaekey</em> (変えキー, said <em>ka-e kī</em>) comes from 変える, "to change", and キー, "key": it changes how your keys behave.</p>
+
+<p align="center"><strong><a href="https://kaekey.github.io/Kaekey/">Homepage</a> · <a href="https://kaekey.github.io/Kaekey/app/">Open the app</a> · <a href="https://github.com/Kaekey/Kaekey/releases/latest">Download</a></strong></p>
 
 Kaekey is built with **Svelte 5 + TypeScript + Vite**. It runs entirely in the browser and talks to
 keyboards over **WebHID** (Chrome, Edge and other Chromium browsers, over HTTPS or localhost). The
@@ -42,7 +44,8 @@ Everything is saved on the keyboard itself, so it keeps working without Kaekey.
 npm install
 npm run dev        # http://127.0.0.1:5173 with hot reload
 npm run check      # type-check (svelte-check)
-npm run build      # static site in dist/
+npm run build      # the app as static files in dist/
+npm run build:site # homepage + app, as published, in _site/
 npm run preview    # serve the build at http://127.0.0.1:4173
 
 npm run test:core  # protocol cores vs golden vectors + Epomaker driver tests
@@ -52,6 +55,11 @@ npm run test:hw    # real driver + core against a plugged-in keyboard (Linux hid
 `dev`, `build` and the tests compile the AssemblyScript cores first (`npm run build:wasm`).
 `dist/` is plain static files with relative paths, so it can go on any static host. WebHID needs
 HTTPS or `localhost`.
+
+Every push to `main` publishes `_site/` to GitHub Pages (`.github/workflows/deploy.yml`): the
+homepage from `site/` at <https://kaekey.github.io/Kaekey/>, and the app at
+<https://kaekey.github.io/Kaekey/app/>. The homepage is plain HTML, CSS and JS, and isn't part of the desktop
+app. Its link preview image, `site/og.png`, is rendered from `assets/og-image.html`.
 
 Open **Devices → AULA (WebHID)** or **Devices → Epomaker (WebHID)** and pick your keyboard. After
 the first time it appears under **Paired keyboards** and reconnects automatically on reload.
@@ -151,6 +159,7 @@ src/lib/transport/       ReportTransport interface, HidBackend, WebHID and nativ
 src-tauri/               desktop app: native HID, dialogs, packaging, udev rule
 src/lib/state.svelte.ts  app state (runes) and actions (connect, apply, undo, ...)
 src/app.css              global styles and theme tokens (dark / light)
+site/                    the homepage (plain static files; og.png is the link preview image)
 wasm/ABI.md              protocol core ABI (the contract for any implementation)
 wasm/aula-core-as/       AssemblyScript implementation of the core
 wasm/fixtures/           golden vectors; wasm/test-core.ts, wasm/test-driver-hw.ts
