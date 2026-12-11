@@ -8,7 +8,7 @@
   import { isAbortError } from "./lib/drivers/base";
   import { DRIVERS, watchHidPlugIn } from "./lib/drivers/registry";
   import { keyGroupsFor, matchingSettingKeys, type MatchScope } from "./lib/key-groups";
-  import { desktop, onQuitRequested, setCloseToTray, setTrayStatus } from "./lib/platform";
+  import { desktop, onQuitRequested, RELEASES_URL, setCloseToTray, setTrayStatus } from "./lib/platform";
   import { pwa } from "./lib/pwa.svelte";
   import { route } from "./lib/router.svelte";
   import { app } from "./lib/state.svelte";
@@ -289,10 +289,10 @@
       {/each}
     </div>
     <div class="sidebar-foot-wrap">
-      {#if pwa.canInstall && !pwa.installed}
-        <button type="button" class="btn small sidebar-install" onclick={() => pwa.install()}>
-          <Icon name="download" /><span>Install offline app</span>
-        </button>
+      {#if !desktop}
+        <a class="btn small sidebar-download" href={RELEASES_URL} target="_blank" rel="noopener">
+          <Icon name="download" /><span>Download desktop app</span>
+        </a>
       {/if}
       <p class="sidebar-foot muted">Kaekey · 変えkey{pwa.offlineReady ? " · offline ready" : ""}</p>
     </div>

@@ -10,6 +10,9 @@ import { webHidBackend } from "./transport/webhid.ts";
 /** Running inside the desktop app. */
 export const desktop = isTauri();
 
+/** Where the web app sends people to get the desktop app. */
+export const RELEASES_URL = "https://github.com/Kaekey/Kaekey/releases";
+
 /** HID devices: the Rust side in the desktop app, WebHID in the browser. */
 export const hid = desktop ? nativeHidBackend : webHidBackend;
 
