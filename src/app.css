@@ -406,12 +406,12 @@ dialog::backdrop { background: rgb(5 6 10 / .6); backdrop-filter: blur(3px); }
 .meter-btn:hover { background: var(--panel-2); }
 .meter-btn.active { background: var(--accent-soft); border-color: color-mix(in oklab, var(--accent) 45%, transparent); }
 
-/* ---- save indicator, press-to-bind, help tips, PWA install --------------- */
+/* ---- save indicator, press-to-bind, help tips, app download ------------- */
 .card-title-wrap { display: inline-flex; align-items: center; gap: 7px; min-width: 0; }
 .sidebar-foot-wrap { margin-top: auto; display: grid; gap: 8px; }
 .sidebar-foot-wrap .sidebar-foot { margin: 0; }
-.sidebar-install { display: inline-flex; align-items: center; justify-content: center; gap: 6px; width: 100%; }
-.sidebar-install .icon { width: 15px; height: 15px; color: var(--accent); }
+.sidebar-download { display: inline-flex; align-items: center; justify-content: center; gap: 6px; width: 100%; }
+.sidebar-download .icon { width: 15px; height: 15px; color: var(--accent); }
 
 .save-pill { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 99px;
   border: 1px solid var(--line); background: var(--panel-2); font-size: 12.5px; font-weight: 600; white-space: nowrap; }

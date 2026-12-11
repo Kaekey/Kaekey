@@ -7,8 +7,7 @@
   import Toggle from "../components/Toggle.svelte";
   import { ACCENT_PRESETS, isDefaultAppearance, SURFACE_PRESETS } from "../lib/appearance";
   import { isAbortError } from "../lib/drivers/base";
-  import { desktop } from "../lib/platform";
-  import { pwa } from "../lib/pwa.svelte";
+  import { desktop, RELEASES_URL } from "../lib/platform";
   import { app, type Theme } from "../lib/state.svelte";
   import type { DeviceSettings, SleepTimers } from "../lib/types";
 
@@ -187,35 +186,15 @@
           <span>Keep running in the system tray when the window is closed (live lighting keeps going; quit from the tray icon)</span>
         </label>
       {/if}
-      <!-- The desktop app is already installed and offline: the web app's install / offline cache doesn't apply. -->
       {#if !desktop}
       <div class="row between wrap gap" style="padding-top: 4px; border-top: 1px solid var(--line)">
         <div class="stack" style="gap: 2px">
-          <span class="small">
-            <strong>Offline app</strong>
-            {#if pwa.installed}
-              · <span class="badge ok">Installed</span>
-            {:else if pwa.offlineReady}
-              · <span class="badge ok">Offline ready</span>
-            {/if}
-          </span>
-          <span class="note">
-            {#if pwa.installed}
-              Running as a standalone app — cached locally for offline use.
-            {:else if pwa.canInstall}
-              Install Kaekey as a lightweight desktop window that works without internet.
-            {:else if pwa.offlineReady}
-              Cached in this browser so it opens even without internet.
-            {:else}
-              In production builds, Kaekey caches itself locally for offline use (use your browser's Install App icon in the address bar).
-            {/if}
-          </span>
+          <span class="small"><strong>Desktop app</strong></span>
+          <span class="note">Download Kaekey for Windows, macOS or Linux from GitHub.</span>
         </div>
-        {#if pwa.canInstall && !pwa.installed}
-          <button type="button" class="btn small primary row gap" onclick={() => pwa.install()}>
-            <Icon name="download" /><span>Install app</span>
-          </button>
-        {/if}
+        <a class="btn small primary row gap" href={RELEASES_URL} target="_blank" rel="noopener">
+          <Icon name="download" /><span>Download</span>
+        </a>
       </div>
       {/if}
     </Card>
