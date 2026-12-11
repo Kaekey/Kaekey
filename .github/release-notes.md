@@ -1,4 +1,4 @@
-The first release of **Kaekey** (変えkey), a free, open-source configurator for analog (Hall-effect) keyboards. Set actuation, rapid trigger, dead zones, lighting, remaps and advanced keys. Everything is saved on the keyboard itself, so it keeps working without Kaekey.
+The first release of **Kaekey** (変えキー), a free, open-source configurator for analog (Hall-effect) keyboards. Set actuation, rapid trigger, dead zones, lighting, remaps and advanced keys. Everything is saved on the keyboard itself, so it keeps working without Kaekey.
 
 **Supported keyboards:** AULA WIN 68 HE MAX · Epomaker G84 HE JIS
 

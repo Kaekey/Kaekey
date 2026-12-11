@@ -12,6 +12,7 @@
     "dev": "vite",
     "prebuild": "npm run build:wasm",
     "build": "vite build",
+    "build:site": "npm run build && node scripts/build-site.ts",
     "preview": "vite preview",
     "tauri": "tauri",
     "desktop:dev": "tauri dev",
