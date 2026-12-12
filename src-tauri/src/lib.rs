@@ -2,6 +2,7 @@
 //! the browser version gets from the browser (raw HID, file/confirm dialogs), screen/audio capture
 //! for the live lighting effects, and a system tray, which only the desktop app offers.
 
+mod app_id;
 mod capture;
 #[cfg(target_os = "linux")]
 mod desktop_entry;
@@ -16,6 +17,10 @@ pub fn run() {
     // Before the window maps, so the compositor can find the icon (unpackaged Linux runs only).
     #[cfg(target_os = "linux")]
     desktop_entry::ensure();
+
+    let context = tauri::generate_context!();
+    // Before the webview starts, so it finds its saved data under the current identifier.
+    app_id::migrate(&context.config().identifier);
 
     tauri::Builder::default()
         // First, so a second launch just shows this window: two instances would fight over the keyboard.
@@ -56,6 +61,6 @@ pub fn run() {
             tray::tray_set_status,
             tray::app_quit_ready,
         ])
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("error while running Kaekey");
 }
