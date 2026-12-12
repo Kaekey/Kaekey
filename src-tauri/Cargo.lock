@@ -2104,9 +2104,10 @@ dependencies = [
 
 [[package]]
 name = "kaekey"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "ashpd",
+ "dirs",
  "hidapi",
  "libc",
  "pipewire",

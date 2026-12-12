@@ -1,6 +1,6 @@
 [package]
 name = "kaekey"
-version = "0.1.1"
+version = "0.1.2"
 description = "Configurator for analog (Hall-effect) keyboards"
 license = "GPL-3.0-or-later"
 edition = "2021"
@@ -24,6 +24,8 @@ hidapi = "2.6.7"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 realfft = "3.5.1"
+# Same version Tauri uses; for app_id.rs, which runs before Tauri can resolve paths.
+dirs = "7.0.0"
 
 # Screen and audio capture for the live lighting effects (desktop only).
 [target.'cfg(target_os = "linux")'.dependencies]
