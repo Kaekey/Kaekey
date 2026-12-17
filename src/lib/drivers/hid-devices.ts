@@ -7,12 +7,14 @@
 
 import { AulaCore } from "../core/aula-core.ts";
 import { EpomakerCore } from "../core/epomaker-core.ts";
+import { SAYO_REPORT_ID, SayoDeviceCore } from "../core/sayodevice-core.ts";
 import { EpomakerDongleTransport } from "../transport/epomaker-dongle.ts";
 import type { HidBackend, HidDeviceRef, HidFilter } from "../transport/hid-backend.ts";
 import type { KeyboardDefinition, UsbId } from "../types.ts";
 import { AulaDriver } from "./aula.ts";
 import type { Driver } from "./base.ts";
 import { EpomakerDriver, type EpomakerTiming } from "./epomaker.ts";
+import { SayoDeviceDriver } from "./sayodevice.ts";
 
 export interface HidFamily {
   /** `driver` value in keyboard definitions. */
@@ -37,6 +39,7 @@ function lazy<T>(load: () => Promise<T>): () => Promise<T> {
 // Protocol cores. Replace the .wasm files to switch implementations (e.g. Rust); see wasm/ABI.md.
 const aulaCore = lazy(() => AulaCore.load(`${import.meta.env.BASE_URL}wasm/aula_core.wasm`));
 const epomakerCore = lazy(() => EpomakerCore.load(`${import.meta.env.BASE_URL}wasm/epomaker_core.wasm`));
+const sayodeviceCore = lazy(() => SayoDeviceCore.load(`${import.meta.env.BASE_URL}wasm/sayodevice_core.wasm`));
 
 export const AULA: HidFamily = {
   driver: "aula",
@@ -92,7 +95,26 @@ export const EPOMAKER: HidFamily = {
   },
 };
 
-export const HID_FAMILIES: readonly HidFamily[] = [AULA, EPOMAKER];
+export const SAYODEVICE: HidFamily = {
+  driver: "sayodevice",
+  label: "SayoDevice",
+  usagePage: 0xff12,
+  usage: 0x0002,
+  async connect(backend, device, def) {
+    const core = await sayodeviceCore();
+    const transport = await backend.openReports(device, { reportId: SAYO_REPORT_ID });
+    try {
+      const driver = new SayoDeviceDriver(def, transport, core);
+      await driver.open();
+      return driver;
+    } catch (e) {
+      await transport.close();
+      throw e;
+    }
+  },
+};
+
+export const HID_FAMILIES: readonly HidFamily[] = [AULA, EPOMAKER, SAYODEVICE];
 
 const familyDefs = (family: HidFamily, defs: KeyboardDefinition[]) => defs.filter((d) => d.driver === family.driver);
 
