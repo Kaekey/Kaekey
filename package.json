@@ -7,7 +7,8 @@
   "scripts": {
     "build:wasm:aula": "asc wasm/aula-core-as/assembly/index.ts --outFile public/wasm/aula_core.wasm --optimize --runtime stub --use abort= --noAssert",
     "build:wasm:epomaker": "asc wasm/epomaker-core-as/assembly/index.ts --outFile public/wasm/epomaker_core.wasm --optimize --runtime stub --use abort= --noAssert",
-    "build:wasm": "npm run build:wasm:aula && npm run build:wasm:epomaker",
+    "build:wasm:sayodevice": "asc wasm/sayodevice-core-as/assembly/index.ts --outFile public/wasm/sayodevice_core.wasm --optimize --runtime stub --use abort= --noAssert",
+    "build:wasm": "npm run build:wasm:aula && npm run build:wasm:epomaker && npm run build:wasm:sayodevice",
     "predev": "npm run build:wasm",
     "dev": "vite",
     "prebuild": "npm run build:wasm",
@@ -22,8 +23,11 @@
     "test:core:aula": "npm run build:wasm:aula && node wasm/test-core.ts",
     "test:core:epomaker": "npm run build:wasm:epomaker && node wasm/test-epomaker-core.ts",
     "test:driver:epomaker": "npm run build:wasm:epomaker && node wasm/test-epomaker-driver.ts",
-    "test:core": "npm run build:wasm && node wasm/test-core.ts && node wasm/test-epomaker-core.ts && node wasm/test-epomaker-driver.ts",
-    "test:hw": "npm run build:wasm:aula && node wasm/test-driver-hw.ts"
+    "test:core:sayodevice": "npm run build:wasm:sayodevice && node wasm/test-sayodevice-core.ts",
+    "test:driver:sayodevice": "npm run build:wasm:sayodevice && node wasm/test-sayodevice-driver.ts",
+    "test:core": "npm run build:wasm && node wasm/test-core.ts && node wasm/test-epomaker-core.ts && node wasm/test-epomaker-driver.ts && node wasm/test-sayodevice-core.ts && node wasm/test-sayodevice-driver.ts",
+    "test:hw": "npm run build:wasm:aula && node wasm/test-driver-hw.ts",
+    "test:hw:sayodevice": "npm run build:wasm:sayodevice && node wasm/test-sayodevice-hw.ts"
   },
   "dependencies": {
     "@tauri-apps/api": "2.12.5"
