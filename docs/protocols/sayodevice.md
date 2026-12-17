@@ -113,13 +113,40 @@ Not required for v1 (remapping is deferred until `cmd 0x10` write traffic is cap
 
 ## Feature map
 
-| Kaekey feature (`FEATURES`) | Supported (v1) | Commands | Gaps / needs a Kaekey PR |
+| Kaekey feature (`FEATURES`) | Supported (v1) | Commands | Notes / follow-up |
 |---|---|---|---|
-| `actuation` | yes | `0x1c`, `0x0d` | **Transport gap (K5):** `ReportTransport` / `HidBackend` / `hid.rs` hardcodes Report ID `0` and 128 B buffer; SayoDevice requires numbered Report ID `0x22` (34) and 1024 B reports |
-| `rapid_trigger` | yes | `0x1c`, `0x0d` | Same transport gap |
-| `telemetry` | yes | `0x15` | Same transport gap |
+| `actuation` | yes | `0x1c`, `0x0d` | Hardware-verified on SayoDevice O3C (uses numbered Report ID `0x22` transport added in PR #11) |
+| `rapid_trigger` | yes | `0x1c`, `0x0d` | Hardware-verified on SayoDevice O3C (`rt_mode` preserves existing non-zero Full Stroke / Speed-Stable level) |
+| `telemetry` | yes | `0x15` | Hardware-verified on SayoDevice O3C; gated on `0x15` in `DeviceInfo.api_list` |
 | `deadzones` | deferred | `0x1c` (`release_level`) | SayoDevice has an independent release point (`release_level`), while `Actuation.svelte` pairs `releasePoint` with Top/Bottom deadzone sliders (`0..1 mm`). Kept out of v1 until top/bottom semantics are verified or separated |
 | `remap`, `rgb_effects`, `polling_rate`, `profiles` | deferred | `0x10`, `0x11`, `0x12`, `0x03` | Deferred for follow-up capture passes (K4) |
+
+## Implemented in v1 & extending this driver
+
+### What v1 includes
+- **Transport prerequisite (merged separately in PR #11):** optional numbered `reportId` and 1024-byte buffers across `WebHidTransport`, `NativeReportTransport` (`src-tauri/src/hid.rs`), and `HidrawTransport`.
+- **Protocol core & wrapper:** `wasm/sayodevice-core-as/assembly/index.ts`, `wasm/SAYODEVICE-ABI.md` (ABI v1), and `src/lib/core/sayodevice-core.ts` covering `0x00`, `0x01`, `0x02`, `0x0d`, `0x15`, and `0x1c`.
+- **Driver & registration:** `src/lib/drivers/sayodevice.ts`, `src/lib/drivers/sayodevice/{constants,context,magnetic}.ts`, `public/keyboards/sayodevice-o3c.json`, `HidFamily` entry in `src/lib/drivers/hid-devices.ts`, udev rule (`8089:0009`), and **Experimental** README row.
+- **3-layer verification:** observed golden vectors (`wasm/fixtures/sayodevice-o3c.json`, `wasm/test-sayodevice-core.ts`), stateful mock driver (`wasm/test-sayodevice-driver.ts`), and restore-everything hardware test (`wasm/test-sayodevice-hw.ts`).
+
+### How to add more features (Remap, Lighting, Polling Rate, Deadzones, or new models)
+1. **Capture & verify with REA (K7, K8, K10):**
+   - Record the vendor configurator (`https://sayodevice.com/`) with `webhid-logger.js` using two distinct values per setting plus restore, keeping raw captures and REA bundles outside the repo (`~/kaekey-re/sayodevice/`).
+   - Start from the commands already observed during `connect`:
+     - **Remap (`remap`):** `cmd 0x10` (`KeyInfo`, indices `0..5`) — document action encoding and add `public/keycodes/sayodevice.json` if keycodes differ from existing catalogues.
+     - **Lighting (`rgb_effects`):** `cmd 0x11` (`LedInfo`, indices `0..2`) and `cmd 0x12` (`ColorTable`, indices `0..5`).
+     - **Device options (`polling_rate` / sleep):** `cmd 0x03` (`OptionalBytes`). Test polling-rate changes last since the device re-enumerates.
+     - **Deadzones (`deadzones`):** verify `rapid_trigger_top` / `rapid_trigger_area` vs `release_level` on `cmd 0x1c` before advertising `"deadzones"`.
+   - Document every new opcode, struct offset, REA `ev_…` ID, and confidence level in this file. Never add forbidden commands (K6).
+2. **Extend the Wasm core & ABI:**
+   - Add encoders/decoders to `wasm/sayodevice-core-as/assembly/index.ts`, bump `abi_version()` if exports change, add an "Added in vN" section to `wasm/SAYODEVICE-ABI.md`, and expose typed methods in `src/lib/core/sayodevice-core.ts`.
+3. **Add driver feature modules:**
+   - Follow Kaekey's anatomy: put lighting in `src/lib/drivers/sayodevice/lighting.ts` and keymap/device settings in `src/lib/drivers/sayodevice/settings.ts`, wire one-line delegations in `src/lib/drivers/sayodevice.ts`, and gate new capabilities on `DeviceInfo.api_list` inside `open()`.
+   - For a new SayoDevice model using the same v2 protocol, add `public/keyboards/sayodevice-<model>.json`, a fixture `wasm/fixtures/sayodevice-<model>.json`, its USB ID in `src-tauri/udev/70-kaekey.rules`, and a README row (use `driverOptions` for model quirks).
+4. **Update all 3 test layers before advertising any new capability (K3, K4):**
+   - Append genuine observed encode/decode vectors (never self-generated) to `wasm/fixtures/sayodevice-o3c.json` and `wasm/test-sayodevice-core.ts`.
+   - Extend `MockSayoO3C` and add validation/read-modify-write/backup checks in `wasm/test-sayodevice-driver.ts`.
+   - Extend `wasm/test-sayodevice-hw.ts` with change → read-back → restore → whole-device comparison, and run `npm run check && npm run test:core && npm run build && npm run test:hw:sayodevice`.
 
 ## Forbidden
 
