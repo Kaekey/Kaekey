@@ -5,13 +5,16 @@ import type { FeatureReportTransport, ReportTransport } from "./types.ts";
 export class WebHidTransport implements ReportTransport {
   private readonly listeners = new Set<(data: Uint8Array) => void>();
   private readonly device: HIDDevice;
+  private readonly reportId: number;
   private readonly onInput = (e: HIDInputReportEvent) => {
+    if (this.reportId !== 0 && e.reportId !== this.reportId) return;
     const data = new Uint8Array(e.data.buffer, e.data.byteOffset, e.data.byteLength).slice();
     for (const l of this.listeners) l(data);
   };
 
-  constructor(device: HIDDevice) {
+  constructor(device: HIDDevice, reportId = 0) {
     this.device = device;
+    this.reportId = reportId;
   }
 
   async open() {
@@ -20,7 +23,7 @@ export class WebHidTransport implements ReportTransport {
   }
 
   async send(report: Uint8Array) {
-    await this.device.sendReport(0, report as Uint8Array<ArrayBuffer>);
+    await this.device.sendReport(this.reportId, report as Uint8Array<ArrayBuffer>);
   }
 
   onReport(listener: (data: Uint8Array) => void) {
@@ -98,8 +101,8 @@ export const webHidBackend: HidBackend = {
     return navigator.hid ? navigator.hid.getDevices() : [];
   },
 
-  async openReports(device) {
-    const transport = new WebHidTransport(device as HIDDevice);
+  async openReports(device, options) {
+    const transport = new WebHidTransport(device as HIDDevice, options?.reportId ?? 0);
     await transport.open();
     return transport;
   },

@@ -51,9 +51,11 @@ class NativeReportTransport implements ReportTransport {
   private readonly listeners = new Set<(data: Uint8Array) => void>();
   private id: number | null = null;
   private readonly device: NativeDevice;
+  private readonly reportId: number;
 
-  constructor(device: NativeDevice) {
+  constructor(device: NativeDevice, reportId = 0) {
     this.device = device;
+    this.reportId = reportId;
   }
 
   async open() {
@@ -63,7 +65,11 @@ class NativeReportTransport implements ReportTransport {
       const data = Uint8Array.from(msg);
       for (const l of this.listeners) l(data);
     };
-    this.id = await call<number>("hid_open_reports", { path: this.device.path, onReport: channel });
+    this.id = await call<number>("hid_open_reports", {
+      path: this.device.path,
+      onReport: channel,
+      reportId: this.reportId,
+    });
   }
 
   async send(report: Uint8Array) {
@@ -136,8 +142,8 @@ export const nativeHidBackend: HidBackend = {
   request: list,
   available: list,
 
-  async openReports(device) {
-    const transport = new NativeReportTransport(device as NativeDevice);
+  async openReports(device, options) {
+    const transport = new NativeReportTransport(device as NativeDevice, options?.reportId ?? 0);
     await transport.open();
     return transport;
   },
