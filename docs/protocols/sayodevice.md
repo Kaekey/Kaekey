@@ -58,13 +58,13 @@ Vendor software: `https://sayodevice.com/` (Flutter web UI + `sayo_lib_rs` Rust/
 
 | Cmd | Name (Kaekey terms) | Dir | Request | Reply | Units / notes | Vendor action | REA evidence | Confidence |
 |---|---|---|---|---|---|---|---|---|
-| `0x00` | device info & API list | read | `04 00 00 00` | `2b 00 00 00 <model u16> <ver u16> ... <api_list[]>` | `model=0x0004`, `ver=0x090c`, followed by supported command IDs | connect | `ev_1515b120…`, `ev_e04bc73d…` | observed |
-| `0x01` | device name | read | `04 0c 01 00` | `34 0c 01 00 <utf16le...>` | UTF-16LE product string (`"SayoDevice O3C"`) | connect | `ev_1515b120…` | observed |
-| `0x02` | system info | read | `04 00 02 00` | `30 00 02 00 <lcdW u16> <lcdH u16> <hz u16> ... <vid u16> <pid u16> ...` | `160x80 @ 60 Hz`, `0x8089:0x0009` | connect | `ev_1515b120…`, `ev_e04bc73d…` | observed |
-| `0x0d` | save to flash | write | `06 00 0d 00 96 72` | `04 00 0d 00` | Constant `0x7296` (`96 72`) payload commits settings to flash | click Save | `ev_1515b120…`, `ev_0161827d…` | observed |
-| `0x15` | live key travel | read | `05 00 15 01 <keyIdx>` | `0a 00 15 01 <k0 u16> <k1 u16> <k2 u16>` | Travel in µm (`0..4000` = `0.000..4.000 mm`) for all 3 keys simultaneously | live waveform / key tester | `ev_1515b120…` | observed |
-| `0x1c` | analog key settings (v2) | read | `04 00 1c <keyIdx>` | `1c 00 1c <keyIdx> <24-byte struct>` | `keyIdx` `0..2` (`0x03` returns status `0x10`) | connect / open Analog Key | `ev_1515b120…`, `ev_0161827d…`, `ev_1da01255…` | observed |
-| `0x1c` | analog key settings (v2) | write | `1c 00 1c <keyIdx> <24-byte struct>` | `1c 00 1c <keyIdx> <24-byte struct>` | Full 24-byte record; **must read-modify-write** to preserve calibration/polarity/switch bytes | change Trigger, Release, RT Mode, RT Trigger, RT Release, Full Stroke, Speed/Stable, Stroke | `ev_1515b120…`, `ev_0161827d…`, `ev_1da01255…` | observed |
+| `0x00` | device info & API list | read | `04 00 00 00` | `2b 00 00 00 <model u16> <ver u16> ... <api_list[]>` | `model=0x0004`, `ver=0x090c`, followed by supported command IDs | connect | `ev_1515b120…`, `ev_e04bc73d…` | verified |
+| `0x01` | device name | read | `04 0c 01 00` | `34 0c 01 00 <utf16le...>` | UTF-16LE product string (`"SayoDevice O3C"`) | connect | `ev_1515b120…` | verified |
+| `0x02` | system info | read | `04 00 02 00` | `30 00 02 00 <lcdW u16> <lcdH u16> <hz u16> ... <vid u16> <pid u16> ...` | `160x80 @ 60 Hz`, `0x8089:0x0009` | connect | `ev_1515b120…`, `ev_e04bc73d…` | verified |
+| `0x0d` | save to flash | write | `06 00 0d 00 96 72` | `04 00 0d 00` | Constant `0x7296` (`96 72`) payload commits settings to flash | click Save | `ev_1515b120…`, `ev_0161827d…` | verified |
+| `0x15` | live key travel | read | `05 00 15 01 <keyIdx>` | `0a 00 15 01 <k0 u16> <k1 u16> <k2 u16>` | Travel in µm (`0..4000` = `0.000..4.000 mm`) for all 3 keys simultaneously | live waveform / key tester | `ev_1515b120…` | verified |
+| `0x1c` | analog key settings (v2) | read | `04 00 1c <keyIdx>` | `1c 00 1c <keyIdx> <24-byte struct>` | `keyIdx` `0..2` (`0x03` returns status `0x10`) | connect / open Analog Key | `ev_1515b120…`, `ev_0161827d…`, `ev_1da01255…` | verified |
+| `0x1c` | analog key settings (v2) | write | `1c 00 1c <keyIdx> <24-byte struct>` | `1c 00 1c <keyIdx> <24-byte struct>` | Full 24-byte record; **must read-modify-write** to preserve calibration/polarity/switch bytes | change Trigger, Release, RT Mode, RT Trigger, RT Release, Full Stroke, Speed/Stable, Stroke | `ev_1515b120…`, `ev_0161827d…`, `ev_1da01255…` | verified |
 
 ### `0x1c` Analog Key (`AnalogKeyInfo2`) payload layout (24 bytes, offsets from report `byte[7]`)
 
