@@ -20,8 +20,8 @@ use serde::{Deserialize, Serialize};
 use tauri::ipc::Channel;
 use tauri::State;
 
-/// Largest report we handle (64 data bytes + report id), with room to spare.
-const BUF_LEN: usize = 128;
+/// Largest report we handle (up to 1024-byte High-Speed USB 2.0 HID reports, with headroom).
+const BUF_LEN: usize = 1025;
 /// How long the reader waits for an input report before checking for commands again.
 const READ_POLL_MS: i32 = 2;
 /// A command waiting this long for its worker means the device is wedged.
@@ -113,21 +113,36 @@ async fn ask<T: Send + 'static>(
     .map_err(err)?
 }
 
-/// hidapi wants the report id first; we only use unnumbered reports (id 0).
-fn with_report_id(data: &[u8]) -> Vec<u8> {
+/// hidapi expects the leading report id byte (0 for unnumbered descriptors).
+fn with_report_id(report_id: u8, data: &[u8]) -> Vec<u8> {
     let mut buf = Vec::with_capacity(data.len() + 1);
-    buf.push(0);
+    buf.push(report_id);
     buf.extend_from_slice(data);
     buf
 }
 
-fn handle(device: &HidDevice, command: Command) -> bool {
+/// Normalize one raw `hidapi::HidDevice::read_timeout` buffer to match WebHID's `inputreport.data`
+/// (payload without report id). For numbered report descriptors (`report_id > 0`), hidapi places
+/// the report id in byte 0; filter to `report_id` and strip it. For unnumbered descriptors
+/// (`report_id == 0`), pass the bytes through unchanged.
+fn extract_input_report(raw: &[u8], report_id: u8) -> Option<&[u8]> {
+    if report_id == 0 {
+        return Some(raw);
+    }
+    if raw.first() == Some(&report_id) {
+        Some(&raw[1..])
+    } else {
+        None
+    }
+}
+
+fn handle(device: &HidDevice, command: Command, report_id: u8) -> bool {
     match command {
         Command::Write(data, reply) => {
-            let _ = reply.send(device.write(&with_report_id(&data)).map(|_| ()).map_err(err));
+            let _ = reply.send(device.write(&with_report_id(report_id, &data)).map(|_| ()).map_err(err));
         }
         Command::SendFeature(data, reply) => {
-            let _ = reply.send(device.send_feature_report(&with_report_id(&data)).map_err(err));
+            let _ = reply.send(device.send_feature_report(&with_report_id(0, &data)).map_err(err));
         }
         Command::GetFeature(len, reply) => {
             // Every platform's hidapi puts the report id in byte 0 of the result: strip it.
@@ -147,14 +162,14 @@ fn handle(device: &HidDevice, command: Command) -> bool {
 }
 
 /// Owns one device until it is closed (or every sender is dropped).
-fn worker(device: HidDevice, commands: Receiver<Command>, mut reports: Option<Channel<Vec<u8>>>) {
+fn worker(device: HidDevice, commands: Receiver<Command>, mut reports: Option<Channel<Vec<u8>>>, report_id: u8) {
     let mut buf = [0u8; BUF_LEN];
     loop {
         let Some(channel) = reports.as_ref() else {
             // Feature-report device (or reader stopped): just serve commands.
             match commands.recv() {
                 Ok(c) => {
-                    if handle(&device, c) {
+                    if handle(&device, c, report_id) {
                         continue;
                     }
                     return;
@@ -165,7 +180,7 @@ fn worker(device: HidDevice, commands: Receiver<Command>, mut reports: Option<Ch
         // Input-report device: serve queued commands, then read briefly.
         match commands.try_recv() {
             Ok(c) => {
-                if !handle(&device, c) {
+                if !handle(&device, c, report_id) {
                     return;
                 }
                 continue;
@@ -176,8 +191,10 @@ fn worker(device: HidDevice, commands: Receiver<Command>, mut reports: Option<Ch
         match device.read_timeout(&mut buf, READ_POLL_MS) {
             Ok(0) => {}
             Ok(n) => {
-                if channel.send(buf[..n].to_vec()).is_err() {
-                    reports = None; // the page went away
+                if let Some(payload) = extract_input_report(&buf[..n], report_id) {
+                    if channel.send(payload.to_vec()).is_err() {
+                        reports = None; // the page went away
+                    }
                 }
             }
             // Unplugged: stop reading; commands now fail and the UI notices the device is gone.
@@ -228,7 +245,7 @@ fn list_api(api_lock: &Mutex<Option<HidApi>>, filters: &[Filter]) -> Result<Vec<
 
 #[cfg(test)]
 fn open(state: &HidState, path: String, reports: Option<Channel<Vec<u8>>>) -> Result<u32, String> {
-    open_inner(&state.api, &state.workers, &state.next_id, path, reports)
+    open_inner(&state.api, &state.workers, &state.next_id, path, reports, 0)
 }
 
 fn open_inner(
@@ -237,6 +254,7 @@ fn open_inner(
     next_id: &AtomicU32,
     path: String,
     reports: Option<Channel<Vec<u8>>>,
+    report_id: u8,
 ) -> Result<u32, String> {
     let c_path = CString::new(path).map_err(err)?;
     let device = with_api(api_lock, |api| api.open_path(&c_path).map_err(open_error))?;
@@ -244,7 +262,7 @@ fn open_inner(
     let (tx, rx) = mpsc::channel();
     thread::Builder::new()
         .name(format!("hid-{id}"))
-        .spawn(move || worker(device, rx, reports))
+        .spawn(move || worker(device, rx, reports, report_id))
         .map_err(err)?;
     workers.lock().map_err(err)?.insert(id, tx);
     Ok(id)
@@ -256,22 +274,25 @@ pub async fn hid_open(state: State<'_, HidState>, path: String) -> Result<u32, S
     let api = Arc::clone(&state.api);
     let workers = Arc::clone(&state.workers);
     let next_id = Arc::clone(&state.next_id);
-    tauri::async_runtime::spawn_blocking(move || open_inner(&api, &workers, &next_id, path, None))
+    tauri::async_runtime::spawn_blocking(move || open_inner(&api, &workers, &next_id, path, None, 0))
         .await
         .map_err(err)?
 }
 
 /// Open a device for output reports, streaming its input reports to `on_report`.
+/// Pass `report_id` for numbered report descriptors (defaults to 0 = unnumbered).
 #[tauri::command]
 pub async fn hid_open_reports(
     state: State<'_, HidState>,
     path: String,
     on_report: Channel<Vec<u8>>,
+    report_id: Option<u8>,
 ) -> Result<u32, String> {
     let api = Arc::clone(&state.api);
     let workers = Arc::clone(&state.workers);
     let next_id = Arc::clone(&state.next_id);
-    tauri::async_runtime::spawn_blocking(move || open_inner(&api, &workers, &next_id, path, Some(on_report)))
+    let rid = report_id.unwrap_or(0);
+    tauri::async_runtime::spawn_blocking(move || open_inner(&api, &workers, &next_id, path, Some(on_report), rid))
         .await
         .map_err(err)?
 }
@@ -309,6 +330,35 @@ pub async fn hid_close_all(state: State<'_, HidState>) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn with_report_id_prepends_id() {
+        assert_eq!(with_report_id(0, &[0x5c, 0x06]), vec![0x00, 0x5c, 0x06]);
+        assert_eq!(with_report_id(0x22, &[0x12, 0x26]), vec![0x22, 0x12, 0x26]);
+    }
+
+    #[test]
+    fn extract_input_report_handles_unnumbered_and_numbered() {
+        // Unnumbered (report_id == 0): passes payload through unchanged.
+        assert_eq!(extract_input_report(&[0x5c, 0x01, 0x02], 0), Some(&[0x5c, 0x01, 0x02][..]));
+        // Numbered (report_id > 0): filters by byte 0 and strips the report id.
+        assert_eq!(extract_input_report(&[0x22, 0x12, 0x34], 0x22), Some(&[0x12, 0x34][..]));
+        assert_eq!(extract_input_report(&[0x21, 0x00, 0xff], 0x22), None);
+        assert_eq!(extract_input_report(&[], 0x22), None);
+        // High-Speed 1024-byte numbered report fits in BUF_LEN.
+        let mut big = vec![0u8; 1024];
+        big[0] = 0x22;
+        big[1] = 0x12;
+        assert!(BUF_LEN >= big.len());
+        let stripped = extract_input_report(&big, 0x22).unwrap();
+        assert_eq!(stripped.len(), 1023);
+        assert_eq!(stripped[0], 0x12);
+    }
 }
 
 /// Against a plugged-in AULA WIN 68 HE MAX, read-only:

@@ -26,6 +26,13 @@ export interface HidFilter {
   usage?: number;
 }
 
+export interface ReportOpenOptions {
+  /** HID Report ID for numbered report descriptors (default 0 = unnumbered).
+   *  When non-zero, writes use this report id and incoming input reports are filtered
+   *  to this id with the leading report id byte stripped. */
+  reportId?: number;
+}
+
 export interface OpenableFeatureTransport extends FeatureReportTransport {
   open(): Promise<void>;
 }
@@ -40,8 +47,8 @@ export interface HidBackend {
   request(filters: HidFilter[]): Promise<HidDeviceRef[]>;
   /** Devices usable without a prompt: granted earlier (browser) or plugged in (desktop). */
   available(filters: HidFilter[]): Promise<HidDeviceRef[]>;
-  /** Open for output reports + input reports (AULA style). */
-  openReports(device: HidDeviceRef): Promise<ReportTransport>;
+  /** Open for output reports + input reports (AULA / numbered-report style). */
+  openReports(device: HidDeviceRef, options?: ReportOpenOptions): Promise<ReportTransport>;
   /** A feature-report transport, not yet opened (Epomaker style). */
   featureTransport(device: HidDeviceRef): OpenableFeatureTransport;
   /** Call `onLost` once if the device goes away. Returns a function that stops watching. */
