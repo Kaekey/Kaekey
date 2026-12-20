@@ -18,6 +18,7 @@ keyboard protocol lives in a small **WebAssembly** core.
 |---|---|
 | AULA WIN 68 HE MAX | Full support |
 | Epomaker G84 HE JIS | Full support |
+| SayoDevice O3C | Experimental |
 
 More can be added with a JSON definition and a driver (see below). **Demo devices** let you try
 every page without hardware.

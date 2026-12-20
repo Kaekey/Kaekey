@@ -1,0 +1,28 @@
+{
+ "id": "sayodevice-o3c",
+ "name": "SayoDevice O3C",
+ "vendor": "SayoDevice",
+ "driver": "sayodevice",
+ "usb": [
+  {
+   "vid": 32905,
+   "pid": 9,
+   "usagePage": 65298,
+   "usage": 2
+  }
+ ],
+ "travel": {
+  "min": 0.05,
+  "max": 4.0,
+  "step": 0.01,
+  "rtMin": 0.01,
+  "rtMax": 4.0
+ },
+ "layout": [
+  [
+   { "id": "k1", "label": "K1", "name": "Key 1", "index": 0 },
+   { "id": "k2", "label": "K2", "name": "Key 2", "index": 1 },
+   { "id": "k3", "label": "K3", "name": "Key 3", "index": 2 }
+  ]
+ ]
+}
