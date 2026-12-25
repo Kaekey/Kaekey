@@ -5,7 +5,7 @@
   import Icon from "../components/Icon.svelte";
   import Slider from "../components/Slider.svelte";
   import Toggle from "../components/Toggle.svelte";
-  import { ACCENT_PRESETS, isDefaultAppearance, SURFACE_PRESETS } from "../lib/appearance";
+  import { ACCENT_PRESETS, CORNER_STYLES, isDefaultAppearance, SURFACE_PRESETS } from "../lib/appearance";
   import { isAbortError } from "../lib/drivers/base";
   import { desktop, RELEASES_URL } from "../lib/platform";
   import { app, type Theme } from "../lib/state.svelte";
@@ -110,12 +110,10 @@
 
 <div class="page">
   <div class="grid two">
-    <Card title="App & appearance" desc={desktop
-      ? "Theme, accent & background colours, auto-connect, and the system tray."
-      : "Theme, accent & background colours, auto-connect, and offline desktop install."}>
+    <Card title="App & appearance">
       {#snippet actions()}
         {#if !isDefaultAppearance(app.appearance)}
-          <button type="button" class="btn small ghost" onclick={() => app.resetAppearance()}>Reset colours</button>
+          <button type="button" class="btn small ghost" onclick={() => app.resetAppearance()}>Reset appearance</button>
         {/if}
       {/snippet}
       <div class="field">
@@ -135,7 +133,8 @@
             <button type="button" class="theme-chip" class:active={app.appearance.accentId === p.id}
               role="radio" aria-checked={app.appearance.accentId === p.id} title={p.name}
               onclick={() => app.setAppearance({ accentId: p.id })}>
-              <span class="theme-dot" style:background="linear-gradient(135deg, {p.accent}, {p.accent2})"></span>
+              <span class="theme-dot"
+                style:background={app.appearance.gradients ? `linear-gradient(135deg, ${p.accent}, ${p.accent2})` : p.accent}></span>
               <span>{p.name.split(" ").at(-1)}</span>
             </button>
           {/each}
@@ -158,7 +157,10 @@
             <button type="button" class="theme-chip" class:active={app.appearance.surfaceId === s.id}
               role="radio" aria-checked={app.appearance.surfaceId === s.id} title={s.name}
               onclick={() => app.setAppearance({ surfaceId: s.id })}>
-              <span class="theme-dot" style:background="linear-gradient(135deg, {bgA}, {bgB})"></span>
+              <span class="theme-dot"
+                style:background={app.appearance.gradients
+                  ? `linear-gradient(135deg, ${bgA}, ${bgB})`
+                  : `linear-gradient(135deg, ${bgA} 50%, ${bgB} 50%)`}></span>
               <span>{s.name.split(" ").at(-1)}</span>
             </button>
           {/each}
@@ -172,26 +174,39 @@
         </div>
       </div>
 
+      <div class="field">
+        <span>Corner style</span>
+        <div class="segmented" role="radiogroup" aria-label="Corner style">
+          {#each CORNER_STYLES as c (c.id)}
+            <button class:active={app.appearance.corners === c.id} role="radio" aria-checked={app.appearance.corners === c.id}
+              onclick={() => app.setAppearance({ corners: c.id })}>{c.name}</button>
+          {/each}
+        </div>
+      </div>
+
+      <label class="row gap">
+        <Toggle label="Enable decorative gradients" checked={app.appearance.gradients}
+          onchange={(on) => app.setAppearance({ gradients: on })} />
+        <span>Decorative gradients</span>
+      </label>
+
       <label class="row gap">
         <Toggle label="Auto-connect granted keyboard" checked={app.autoConnect}
           onchange={(on) => app.setAutoConnect(on)} />
         <span>{desktop
-          ? "Auto-connect the keyboard on start and when it's plugged in"
-          : "Auto-connect previously granted keyboard on page load and plug-in"}</span>
+          ? "Auto-connect keyboard on start and plug-in"
+          : "Auto-connect granted keyboard on load and plug-in"}</span>
       </label>
       {#if desktop}
         <label class="row gap">
           <Toggle label="Keep running in the system tray" checked={app.closeToTray}
             onchange={(on) => app.setCloseToTray(on)} />
-          <span>Keep running in the system tray when the window is closed (live lighting keeps going; quit from the tray icon)</span>
+          <span>Keep running in system tray on close</span>
         </label>
       {/if}
       {#if !desktop}
-      <div class="row between wrap gap" style="padding-top: 4px; border-top: 1px solid var(--line)">
-        <div class="stack" style="gap: 2px">
-          <span class="small"><strong>Desktop app</strong></span>
-          <span class="note">Download Kaekey for Windows, macOS or Linux from GitHub.</span>
-        </div>
+      <div class="row between wrap gap" style="padding-top: 8px; border-top: 1px solid var(--line)">
+        <span class="small"><strong>Desktop app</strong></span>
         <a class="btn small primary row gap" href={RELEASES_URL} target="_blank" rel="noopener">
           <Icon name="download" /><span>Download</span>
         </a>
@@ -206,7 +221,7 @@
       {/if}
     </Card>
     <FeatureGate feature="polling_rate">
-      <Card title="Polling rate" desc="How often the keyboard reports to the computer. Higher is faster but uses more CPU.">
+      <Card title="Polling rate">
         {#snippet help()}
           <HelpTip term="Polling rate"
             text="1 kHz checks the keyboard every 1.0 ms; 8 kHz checks every 0.125 ms. Higher rates slightly lower input jitter in high-refresh competitive games at the cost of a bit more USB/CPU overhead."
@@ -219,7 +234,7 @@
                 onclick={() => setPolling(r)}>{hz(r)}</button>
             {/each}
           </div>
-          <p class="note">Changing it makes the keyboard reconnect over USB for a second; Kaekey reconnects to it automatically.</p>
+          <p class="note">Changing it briefly reconnects the keyboard over USB.</p>
         {:else if deviceError}
           <div class="row between wrap gap">
             <p class="note warn-text">Couldn't read device settings: {deviceError}</p>
@@ -231,7 +246,7 @@
       </Card>
     </FeatureGate>
     {#if hasTuning && device}
-      <Card title="Keyboard tuning" desc="Hardware debounce, Rapid Trigger stability filtering, switch curve, and convenience options.">
+      <Card title="Keyboard tuning">
         {#if device.debounce !== undefined}
           <div class="field">
             <span class="row" style="gap: 6px">
@@ -309,7 +324,7 @@
     {/if}
     {#if device?.sleepTimers}
       {@const t = device.sleepTimers}
-      <Card title="Wireless sleep timers" desc="Separate backlight-off and deep-sleep timeouts for Bluetooth and 2.4 GHz wireless modes.">
+      <Card title="Wireless sleep timers">
         <div class="fields">
           <label class="field">
             <span>Bluetooth backlight off</span>

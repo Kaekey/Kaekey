@@ -3,8 +3,9 @@
 
 import { hexToRgb, inkFor } from "./util.ts";
 
-export type AccentPresetId = "violet" | "cyan" | "emerald" | "crimson" | "amber" | "rose" | "custom";
+export type AccentPresetId = "blue" | "violet" | "cyan" | "emerald" | "crimson" | "amber" | "rose" | "custom";
 export type SurfacePresetId = "default" | "oled" | "nord" | "warm" | "forest" | "custom";
+export type CornerStyle = "sharp" | "crisp" | "rounded";
 
 export interface AccentPreset {
   id: Exclude<AccentPresetId, "custom">;
@@ -23,35 +24,56 @@ export interface SurfacePreset {
   lightSwatch: string;
 }
 
+export interface CornerPreset {
+  id: CornerStyle;
+  name: string;
+  radius: string;
+  radiusS: string;
+  radiusXs: string;
+  radiusTag: string;
+  radiusFrame: string;
+}
+
 export interface AppearancePrefs {
   accentId: AccentPresetId;
   customAccent: string;
   surfaceId: SurfacePresetId;
   customBg: string;
+  corners: CornerStyle;
+  gradients: boolean;
 }
 
 export const DEFAULT_APPEARANCE: AppearancePrefs = {
-  accentId: "violet",
-  customAccent: "#8b6cff",
+  accentId: "blue",
+  customAccent: "#3b82f6",
   surfaceId: "default",
-  customBg: "#121318",
+  customBg: "#141518",
+  corners: "crisp",
+  gradients: false,
 };
 
 export const ACCENT_PRESETS: readonly AccentPreset[] = [
+  { id: "blue", name: "Studio Blue", accent: "#3b82f6", accent2: "#22b8cf" },
   { id: "violet", name: "Kaekey Violet", accent: "#8b6cff", accent2: "#2fd5b5" },
-  { id: "cyan", name: "Electric Cyan", accent: "#22d3ee", accent2: "#60a5fa" },
-  { id: "emerald", name: "Emerald", accent: "#3ddc97", accent2: "#22d3ee" },
-  { id: "crimson", name: "Crimson", accent: "#f43f5e", accent2: "#fb923c" },
-  { id: "amber", name: "Amber", accent: "#f59e0b", accent2: "#fb7185" },
-  { id: "rose", name: "Sakura", accent: "#ec4899", accent2: "#a78bfa" },
+  { id: "cyan", name: "Electric Cyan", accent: "#06b6d4", accent2: "#60a5fa" },
+  { id: "emerald", name: "Emerald", accent: "#2ea875", accent2: "#22d3ee" },
+  { id: "crimson", name: "Crimson", accent: "#e5485f", accent2: "#fb923c" },
+  { id: "amber", name: "Amber", accent: "#d98218", accent2: "#fb7185" },
+  { id: "rose", name: "Sakura", accent: "#db4d8e", accent2: "#a78bfa" },
 ];
 
 export const SURFACE_PRESETS: readonly SurfacePreset[] = [
-  { id: "default", name: "Default Slate", darkBg: "#121318", lightBg: "#f3f4f8", darkSwatch: "#363a4d", lightSwatch: "#cfd5e3" },
-  { id: "oled", name: "Midnight OLED", darkBg: "#07080c", lightBg: "#f8f9fc", darkSwatch: "#171922", lightSwatch: "#e2e6f0" },
+  { id: "default", name: "Default Graphite", darkBg: "#141518", lightBg: "#f4f4f6", darkSwatch: "#2d3139", lightSwatch: "#d4d7df" },
+  { id: "oled", name: "Midnight OLED", darkBg: "#07080a", lightBg: "#f8f9fb", darkSwatch: "#181a20", lightSwatch: "#e2e5ed" },
   { id: "nord", name: "Cool Nord", darkBg: "#171c26", lightBg: "#edf2f7", darkSwatch: "#3e557c", lightSwatch: "#b7cde6" },
   { id: "warm", name: "Warm Charcoal", darkBg: "#181513", lightBg: "#f6f2ed", darkSwatch: "#524236", lightSwatch: "#dccab6" },
   { id: "forest", name: "Deep Forest", darkBg: "#0f1714", lightBg: "#edf5f1", darkSwatch: "#255742", lightSwatch: "#b3dac7" },
+];
+
+export const CORNER_STYLES: readonly CornerPreset[] = [
+  { id: "sharp", name: "Sharp", radius: "2px", radiusS: "2px", radiusXs: "1px", radiusTag: "2px", radiusFrame: "3px" },
+  { id: "crisp", name: "Crisp", radius: "6px", radiusS: "4px", radiusXs: "3px", radiusTag: "4px", radiusFrame: "8px" },
+  { id: "rounded", name: "Rounded", radius: "12px", radiusS: "8px", radiusXs: "6px", radiusTag: "99px", radiusFrame: "14px" },
 ];
 
 const HEX_RE = /^#[0-9a-f]{6}$/i;
@@ -59,6 +81,10 @@ const HEX_RE = /^#[0-9a-f]{6}$/i;
 export function normalizeHex(hex: string | null | undefined, fallback: string): string {
   const s = (hex ?? "").trim();
   return HEX_RE.test(s) ? s.toLowerCase() : fallback;
+}
+
+export function normalizeCornerStyle(val: unknown): CornerStyle {
+  return val === "sharp" || val === "crisp" || val === "rounded" ? val : DEFAULT_APPEARANCE.corners;
 }
 
 function rgbToHex(r: number, g: number, b: number): string {
@@ -79,7 +105,7 @@ export function hexLuminance(hex: string): number {
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 }
 
-/** Shift a hex colour's hue subtly to build a harmonious secondary gradient stop. */
+/** Shift a hex colour's hue subtly to build a harmonious secondary stop (used when gradients are enabled). */
 function shiftCompanion(hex: string): string {
   const [r, g, b] = hexToRgb(hex).map((v) => v / 255);
   const max = Math.max(r, g, b);
@@ -116,6 +142,7 @@ export const APPEARANCE_CSS_KEYS = [
   "--bg", "--bg-elev", "--panel", "--panel-2", "--line",
   "--text", "--muted", "--faint",
   "--key", "--key-top", "--key-text", "--case",
+  "--radius", "--radius-s", "--radius-xs", "--radius-tag", "--radius-frame",
 ] as const;
 
 export interface ResolvedAppearance {
@@ -123,10 +150,12 @@ export interface ResolvedAppearance {
   themeColor: string;
   /** Effective color-scheme implied by a custom background (null when using default/preset). */
   forcedScheme: "dark" | "light" | null;
+  /** Whether optional thematic gradients are enabled. */
+  gradients: boolean;
 }
 
 /**
- * Compute CSS variable overrides for the active accent & surface preference.
+ * Compute CSS variable overrides for the active accent, surface, corner, and gradient preferences.
  * Automatically preserves readable text contrast even when custom colours are chosen.
  */
 export function computeAppearance(
@@ -141,23 +170,23 @@ export function computeAppearance(
     vars["--accent"] = accent;
     vars["--accent-2"] = shiftCompanion(accent);
     vars["--accent-ink"] = inkFor(hexToRgb(accent));
-    vars["--accent-soft"] = `color-mix(in oklab, ${accent} 22%, transparent)`;
-  } else if (prefs.accentId !== "violet") {
+    vars["--accent-soft"] = `color-mix(in oklab, ${accent} 16%, transparent)`;
+  } else if (prefs.accentId !== DEFAULT_APPEARANCE.accentId) {
     const preset = ACCENT_PRESETS.find((p) => p.id === prefs.accentId) ?? ACCENT_PRESETS[0];
     vars["--accent"] = preset.accent;
     vars["--accent-2"] = preset.accent2;
     vars["--accent-ink"] = inkFor(hexToRgb(preset.accent));
-    vars["--accent-soft"] = `color-mix(in oklab, ${preset.accent} 22%, transparent)`;
+    vars["--accent-soft"] = `color-mix(in oklab, ${preset.accent} 16%, transparent)`;
   }
 
   // ---- Background surface ----
-  let themeColor = effectiveMode === "light" ? "#f3f4f8" : "#121318";
+  let themeColor = effectiveMode === "light" ? "#f4f4f6" : "#141518";
   let forcedScheme: "dark" | "light" | null = null;
 
   if (prefs.surfaceId !== "default") {
     let baseBg: string;
     if (prefs.surfaceId === "custom") {
-      baseBg = normalizeHex(prefs.customBg, effectiveMode === "light" ? "#f3f4f8" : "#121318");
+      baseBg = normalizeHex(prefs.customBg, effectiveMode === "light" ? "#f4f4f6" : "#141518");
     } else {
       const preset = SURFACE_PRESETS.find((p) => p.id === prefs.surfaceId) ?? SURFACE_PRESETS[0];
       baseBg = effectiveMode === "light" ? preset.lightBg : preset.darkBg;
@@ -196,9 +225,23 @@ export function computeAppearance(
     }
   }
 
-  return { vars, themeColor, forcedScheme };
+  // ---- Corner geometry ----
+  const corners = normalizeCornerStyle(prefs.corners);
+  if (corners !== DEFAULT_APPEARANCE.corners) {
+    const preset = CORNER_STYLES.find((c) => c.id === corners) ?? CORNER_STYLES[1];
+    vars["--radius"] = preset.radius;
+    vars["--radius-s"] = preset.radiusS;
+    vars["--radius-xs"] = preset.radiusXs;
+    vars["--radius-tag"] = preset.radiusTag;
+    vars["--radius-frame"] = preset.radiusFrame;
+  }
+
+  return { vars, themeColor, forcedScheme, gradients: Boolean(prefs.gradients) };
 }
 
 export function isDefaultAppearance(prefs: AppearancePrefs): boolean {
-  return prefs.accentId === "violet" && prefs.surfaceId === "default";
+  return prefs.accentId === DEFAULT_APPEARANCE.accentId
+    && prefs.surfaceId === DEFAULT_APPEARANCE.surfaceId
+    && normalizeCornerStyle(prefs.corners) === DEFAULT_APPEARANCE.corners
+    && !prefs.gradients;
 }

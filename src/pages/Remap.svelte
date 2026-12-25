@@ -170,15 +170,16 @@
   <SelectionHint what="remapping" />
   <div class="grid two">
     <FeatureGate feature="remap">
-      <Card title="Remap keys" desc="Pick keys on the keyboard, then choose what they send. Saved on the keyboard (current profile and OS mode).">
+      <Card title="Remap keys">
         <div class="segmented" role="radiogroup" aria-label="Layer">
           {#each { length: layers } as _, l}
             <button class:active={app.remap.layer === l} role="radio" aria-checked={app.remap.layer === l}
               onclick={() => { app.remap.layer = l; app.remap.map = null; }}>{layerName(l)}</button>
           {/each}
         </div>
-        <p class="note">{app.remap.layer === 0 ? "What each key sends normally."
-          : `What keys send while Fn${app.remap.layer} is held. “Fn / transparent” falls through to the base layer.`}</p>
+        {#if app.remap.layer > 0}
+          <p class="note">Active while Fn{app.remap.layer} is held. “Fn / transparent” falls through to the base layer.</p>
+        {/if}
         {#if !map}
           {#if mapError}
             <div class="row between wrap gap">
@@ -249,7 +250,7 @@
 
     <div class="stack" style="gap: 16px">
       <FeatureGate feature="os_mode">
-        <Card title="Win / Mac mode" desc="The keyboard keeps a separate keymap for each mode.">
+        <Card title="Win / Mac mode">
           {#if device}
             <div class="segmented" role="radiogroup" aria-label="OS mode">
               <button class:active={device.osMode === "win"} role="radio" aria-checked={device.osMode === "win"}
@@ -273,7 +274,7 @@
       </FeatureGate>
 
       {#if isEpomaker && (device?.fnIndex !== undefined || baseMap)}
-        <Card title="Fn key position & layer" desc="Choose which Fn layer holding Fn activates, or relocate the physical Fn key to another key (e.g. Caps Lock).">
+        <Card title="Fn key position & layer">
           {#if device?.fnIndex !== undefined}
             <div class="field">
               <span>Active Fn layer (when Fn is held)</span>

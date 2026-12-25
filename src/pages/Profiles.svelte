@@ -136,8 +136,7 @@
 <div class="page">
   <div class="grid two">
     <FeatureGate feature="profiles">
-      <Card title="Onboard profiles"
-        desc="Each profile keeps its own actuation, rapid trigger, keymap, advanced keys and lighting. Switching applies it right away.">
+      <Card title="Onboard profiles">
         {#if app.profiles}
           {@const canRename = app.driver?.canRenameProfiles ?? true}
           <ul class="list">
@@ -191,8 +190,7 @@
       </Card>
     </FeatureGate>
 
-    <Card title="Backup & restore (JSON)"
-      desc="Export the current profile's actuation, deadzones, rapid trigger, keymaps, macros, advanced keys, lighting and device tuning to a JSON file, or restore one.">
+    <Card title="Backup & restore (JSON)">
       <div class="row gap wrap">
         <button class="btn primary" disabled={!app.driver || busy} onclick={doExport}>Export JSON</button>
         <button class="btn" disabled={!app.driver || busy} onclick={() => fileInput?.click()}>Import JSON…</button>

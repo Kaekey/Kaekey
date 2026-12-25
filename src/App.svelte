@@ -9,7 +9,6 @@
   import { DRIVERS, watchHidPlugIn } from "./lib/drivers/registry";
   import { keyGroupsFor, matchingSettingKeys, type MatchScope } from "./lib/key-groups";
   import { desktop, onQuitRequested, RELEASES_URL, setCloseToTray, setTrayStatus } from "./lib/platform";
-  import { pwa } from "./lib/pwa.svelte";
   import { route } from "./lib/router.svelte";
   import { app } from "./lib/state.svelte";
   import { toast } from "./lib/toasts.svelte";
@@ -139,6 +138,8 @@
     }
     if (resolved.forcedScheme) root.style.colorScheme = resolved.forcedScheme;
     else root.style.removeProperty("color-scheme");
+    if (resolved.gradients) root.dataset.gradients = "on";
+    else delete root.dataset.gradients;
 
     const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
     if (meta) meta.content = resolved.themeColor;
@@ -294,7 +295,7 @@
           <Icon name="download" /><span>Download desktop app</span>
         </a>
       {/if}
-      <p class="sidebar-foot muted">Kaekey · 変えキー{pwa.offlineReady ? " · offline ready" : ""}</p>
+      <p class="sidebar-foot muted">Kaekey · 変えキー</p>
     </div>
   </aside>
 
@@ -384,8 +385,6 @@
         <div class="row gap">
           {#if app.selection.size}
             <span class="muted small">{app.selection.size} selected</span>
-          {:else}
-            <span class="muted small">Click or drag box to select</span>
           {/if}
           <button class="btn small" onclick={() => app.selectAll()}>Select all</button>
           <button class="btn small ghost" disabled={!app.selection.size} onclick={() => app.selection.clear()}>Clear</button>
@@ -396,10 +395,7 @@
     {#if app.defsError}
       <EmptyState icon="info" title="Couldn't load keyboard definitions" text={app.defsError} />
     {:else if !app.connected && page.keyboard !== "hidden"}
-      <EmptyState icon="keyboard" title="No keyboard connected"
-        text={desktop
-          ? "Plug in your keyboard and choose it, or pick a demo device to explore."
-          : "Connect your keyboard (Chrome, Edge or another Chromium browser), or pick a demo device to explore."}>
+      <EmptyState icon="keyboard" title="No keyboard connected">
         <button class="btn primary" onclick={() => (app.deviceDialogOpen = true)}>Choose a device</button>
       </EmptyState>
     {:else}

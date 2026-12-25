@@ -165,7 +165,7 @@
     display: grid;
     gap: 8px;
     padding: 12px;
-    border-radius: 11px;
+    border-radius: var(--radius-s);
     border: 1px solid var(--line);
     background: var(--bg);
   }

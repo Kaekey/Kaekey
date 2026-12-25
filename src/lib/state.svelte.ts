@@ -1,7 +1,7 @@
 // Global app state (Svelte 5 runes) and the actions that change it.
 
 import { SvelteSet } from "svelte/reactivity";
-import { DEFAULT_APPEARANCE, normalizeHex, type AppearancePrefs } from "./appearance";
+import { DEFAULT_APPEARANCE, normalizeCornerStyle, normalizeHex, type AppearancePrefs } from "./appearance";
 import { type Driver, FeatureNotImplemented } from "./drivers/base";
 import type { Connection, DriverEntry, PairedDevice } from "./drivers/registry";
 import { formatEpomakerKeycode } from "./epomaker-macro";
@@ -83,7 +83,7 @@ class AppState {
   peaks = $state<KeyMap<number>>({});
   selection = new SvelteSet<string>();
   /** Per-session UI choices that should survive page switches. */
-  ui = $state({ split: false, color: "#7c5cff" });
+  ui = $state({ split: false, color: "#3b82f6" });
   theme = $state<Theme>((store.get("theme") as Theme) ?? "system");
   effectiveTheme = $state<"dark" | "light">("dark");
   appearance = $state<AppearancePrefs>(AppState.readAppearance());
@@ -142,6 +142,8 @@ class AppState {
         customAccent: normalizeHex(parsed.customAccent, DEFAULT_APPEARANCE.customAccent),
         surfaceId: parsed.surfaceId ?? DEFAULT_APPEARANCE.surfaceId,
         customBg: normalizeHex(parsed.customBg, DEFAULT_APPEARANCE.customBg),
+        corners: normalizeCornerStyle(parsed.corners),
+        gradients: Boolean(parsed.gradients),
       };
     } catch {
       return { ...DEFAULT_APPEARANCE };
@@ -810,6 +812,8 @@ class AppState {
       ...patch,
       customAccent: normalizeHex(patch.customAccent ?? this.appearance.customAccent, DEFAULT_APPEARANCE.customAccent),
       customBg: normalizeHex(patch.customBg ?? this.appearance.customBg, DEFAULT_APPEARANCE.customBg),
+      corners: normalizeCornerStyle(patch.corners ?? this.appearance.corners),
+      gradients: Boolean(patch.gradients ?? this.appearance.gradients),
     };
     this.appearance = next;
     store.set("appearance", JSON.stringify(next));

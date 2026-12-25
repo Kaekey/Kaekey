@@ -132,7 +132,7 @@
   let customForce = $state("");
   let customSound = $state<SoundProfile>("creamy");
   let customPolarity = $state<MagnetPolarity>("N-down");
-  let customColor = $state("#8b6cff");
+  let customColor = $state("#3b82f6");
   let customHousingColor = $state("#e2e8f0");
   let customTranslucent = $state(true);
   let customBoxStem = $state(true);
@@ -629,8 +629,7 @@
         {/if}
       </Card>
 
-      <Card title="Live calibration fit-check"
-        desc="Press a key all the way down to verify your chosen preset tracks its full physical stroke cleanly.">
+      <Card title="Live calibration fit-check">
         {#snippet actions()}
           <button class="btn small ghost" onclick={() => (fitPeak = 0)}>Reset peak</button>
         {/snippet}
@@ -738,8 +737,7 @@
       </Card>
     </div>
 
-    <Card title="Switch selector"
-      desc="Organise switches into sections by any characteristic and combine filters to narrow down your physical switches.">
+    <Card title="Switch selector">
       {#snippet actions()}
         <div class="row gap wrap">
           <span class="muted small">
@@ -1183,7 +1181,7 @@
     align-items: center;
     gap: 7px;
     padding: 6px 10px;
-    border-radius: 9px;
+    border-radius: var(--radius-s);
     border: 1px solid var(--line);
     background: var(--panel-2);
     cursor: pointer;
@@ -1215,7 +1213,7 @@
     margin: 0;
     font-size: 13px;
     padding: 8px 10px;
-    border-radius: 8px;
+    border-radius: var(--radius-s);
     background: var(--panel-2);
     border: 1px solid var(--line);
     color: var(--muted);
@@ -1258,7 +1256,7 @@
     display: grid;
     gap: 8px;
     padding: 10px;
-    border-radius: 9px;
+    border-radius: var(--radius-s);
     border: 1px solid var(--line);
     background: var(--bg);
   }
@@ -1292,7 +1290,7 @@
     width: 22px;
     height: 22px;
     border: 0;
-    border-radius: 6px;
+    border-radius: var(--radius-xs);
     background: transparent;
     color: var(--muted);
     cursor: pointer;
@@ -1310,7 +1308,7 @@
     align-items: center;
     gap: 7px;
     padding: 2px 3px 2px 10px;
-    border-radius: 9px;
+    border-radius: var(--radius-s);
     border: 1px solid var(--line);
     background: var(--bg);
     max-width: 100%;
@@ -1325,7 +1323,7 @@
     border: 0;
     background: var(--panel-2);
     padding: 5px 8px;
-    border-radius: 7px;
+    border-radius: var(--radius-xs);
     font-size: 13px;
     cursor: pointer;
   }
@@ -1344,7 +1342,7 @@
     min-width: 19px;
     height: 19px;
     padding: 0 5px;
-    border-radius: 99px;
+    border-radius: var(--radius-tag);
     background: var(--accent);
     color: var(--accent-ink);
     font-size: 11px;
@@ -1367,7 +1365,7 @@
     display: grid;
     gap: 10px;
     padding: 14px 16px;
-    border-radius: 12px;
+    border-radius: var(--radius);
     border: 1px solid var(--line);
     background: var(--bg);
   }
@@ -1400,7 +1398,7 @@
     align-items: center;
     gap: 6px;
     padding: 4px 10px;
-    border-radius: 8px;
+    border-radius: var(--radius-s);
     border: 1px solid var(--line);
     background: var(--panel);
     color: var(--text);
@@ -1455,7 +1453,7 @@
     align-items: center;
     gap: 6px;
     padding: 3px 9px;
-    border-radius: 99px;
+    border-radius: var(--radius-tag);
     border: 1px solid color-mix(in oklab, var(--accent) 55%, var(--line));
     background: var(--accent-soft);
     color: var(--text);
@@ -1474,7 +1472,7 @@
     gap: 16px;
   }
   .sw-section {
-    border-radius: 13px;
+    border-radius: var(--radius);
     border: 1px solid var(--line);
     background: color-mix(in oklab, var(--bg) 62%, var(--panel));
     overflow: hidden;
@@ -1500,10 +1498,10 @@
     background: var(--panel-2);
   }
   .sw-section-bar {
-    width: 4px;
+    width: 3px;
     align-self: stretch;
     min-height: 24px;
-    border-radius: 99px;
+    border-radius: var(--radius-xs);
     flex: none;
   }
   .sw-section-titles {
@@ -1526,7 +1524,7 @@
     font-weight: 600;
     color: var(--muted);
     padding: 3px 9px;
-    border-radius: 99px;
+    border-radius: var(--radius-tag);
     background: var(--bg);
     border: 1px solid var(--line);
     white-space: nowrap;
@@ -1542,7 +1540,7 @@
     justify-items: center;
     text-align: center;
     padding: 36px 18px;
-    border-radius: 12px;
+    border-radius: var(--radius);
     border: 1px dashed var(--line);
     background: var(--bg);
   }
@@ -1556,7 +1554,7 @@
     display: grid;
     gap: 12px;
     padding: 16px;
-    border-radius: 12px;
+    border-radius: var(--radius);
     border: 1px dashed var(--accent);
     background: color-mix(in oklab, var(--accent) 6%, var(--bg));
   }
@@ -1575,7 +1573,7 @@
     height: 24px;
     padding: 0;
     border: 1px solid var(--line);
-    border-radius: 6px;
+    border-radius: var(--radius-xs);
     background: transparent;
     cursor: pointer;
   }
@@ -1583,7 +1581,7 @@
     display: grid;
     gap: 6px;
     padding: 10px 12px;
-    border-radius: 9px;
+    border-radius: var(--radius-s);
     border: 1px solid var(--line);
     background: var(--panel);
   }
@@ -1601,7 +1599,7 @@
     flex-direction: column;
     gap: 10px;
     padding: 14px;
-    border-radius: 12px;
+    border-radius: var(--radius);
     border: 1px solid var(--line);
     background: var(--panel-2);
     transition: border-color .15s, box-shadow .15s;
@@ -1635,7 +1633,7 @@
   .sw-pill {
     font-size: 11.5px;
     padding: 2px 7px;
-    border-radius: 6px;
+    border-radius: var(--radius-xs);
     background: var(--bg);
     border: 1px solid var(--line);
     color: var(--muted);
@@ -1656,7 +1654,7 @@
     align-items: center;
     gap: 7px;
     padding: 6px 8px;
-    border-radius: 8px;
+    border-radius: var(--radius-s);
     background: var(--panel);
     border: 1px solid var(--line);
     margin-top: auto;
@@ -1679,7 +1677,7 @@
     gap: 8px;
     min-height: 190px;
     padding: 20px;
-    border-radius: 12px;
+    border-radius: var(--radius);
     border: 2px dashed var(--line);
     background: color-mix(in oklab, var(--panel-2) 45%, transparent);
     cursor: pointer;
@@ -1695,7 +1693,7 @@
     align-items: center;
     gap: 14px;
     padding: 14px 16px;
-    border-radius: 12px;
+    border-radius: var(--radius);
     border: 1.5px dashed var(--line);
     background: color-mix(in oklab, var(--panel-2) 45%, transparent);
     cursor: pointer;
@@ -1708,7 +1706,7 @@
   .sw-add-plus {
     width: 42px;
     height: 42px;
-    border-radius: 50%;
+    border-radius: var(--radius-s);
     display: grid;
     place-items: center;
     font-size: 26px;

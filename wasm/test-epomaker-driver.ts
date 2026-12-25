@@ -1831,9 +1831,17 @@ eq("Short 3.2mm S-down custom switch emits deadzoneHint & polarityWarning", [Boo
     resolveDomCodeKeycode("UnknownCode", epomakerCat),
   ], [null, null]);
 
-  // Appearance presets & custom accent/surface contrast derivation
+  // Appearance presets & custom accent/surface/corner/gradient derivation
   const defDark = computeAppearance(DEFAULT_APPEARANCE, "dark");
-  eq("default appearance emits zero CSS overrides", [Object.keys(defDark.vars).length, isDefaultAppearance(DEFAULT_APPEARANCE)], [0, true]);
+  eq("default appearance emits zero CSS overrides and disables gradients", [
+    Object.keys(defDark.vars).length, isDefaultAppearance(DEFAULT_APPEARANCE), defDark.gradients,
+  ], [0, true, false]);
+  const sharp = computeAppearance({ ...DEFAULT_APPEARANCE, corners: "sharp" }, "dark");
+  const rounded = computeAppearance({ ...DEFAULT_APPEARANCE, corners: "rounded", gradients: true }, "dark");
+  eq("corner styles emit radius tokens and gradients opt-in toggles cleanly", [
+    sharp.vars["--radius"], sharp.vars["--radius-tag"], isDefaultAppearance({ ...DEFAULT_APPEARANCE, corners: "sharp" }),
+    rounded.vars["--radius"], rounded.vars["--radius-tag"], rounded.gradients, isDefaultAppearance({ ...DEFAULT_APPEARANCE, gradients: true }),
+  ], ["2px", "2px", false, "12px", "99px", true, false]);
   const brightAccent = computeAppearance({ ...DEFAULT_APPEARANCE, accentId: "custom", customAccent: "#facc15" }, "dark");
   eq("bright custom accent picks dark button ink (#111) and companion accent-2", [
     brightAccent.vars["--accent"], brightAccent.vars["--accent-ink"], Boolean(brightAccent.vars["--accent-2"]),
