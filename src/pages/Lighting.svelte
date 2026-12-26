@@ -598,7 +598,7 @@
 <div class="page">
   <div class="grid two">
     <FeatureGate feature="rgb_effects">
-      <Card title="Lighting effect" desc="Saved on the keyboard (per profile).">
+      <Card title="Lighting effect">
         {#snippet actions()}
           {#if s}<Toggle label="Lighting on" checked={s.on} onchange={(on) => set({ on }, on ? "Lighting on" : "Lighting off")} />{/if}
         {/snippet}
@@ -678,7 +678,7 @@
     </FeatureGate>
 
     {#if info && s && app.driver?.has("rgb_effects")}
-      <Card title="Colours" desc={isCustom ? "The custom effect shows the per-key colours saved below." : "Colour slots used by the static and animated effects."}>
+      <Card title="Colours">
         <div class="slots">
           {#each s.colors as c, i}
             <label class="slot" class:active={(isStatic && s.staticColor === i) || (!isStatic && s.effectColor === i + 1)}>
@@ -770,8 +770,7 @@
     {/if}
 
     <FeatureGate feature="rgb_live">
-      <Card title="Live angled wave (360°)"
-        desc="Stream a wave at any angle (0°–359°) directly to the keyboard's RAM while this page is open.">
+      <Card title="Live angled wave (360°)">
         {#snippet actions()}
           <div class="row gap">
             {#if waveRunning}<span class="badge ok">Live</span>{/if}
@@ -819,8 +818,7 @@
     </FeatureGate>
 
     <FeatureGate feature="rgb_live">
-      <Card title="Paint keys"
-        desc="Paint keys instantly. Painted colours are temporary until you save them as the keyboard's per-key colours.">
+      <Card title="Paint keys">
         <div class="row gap">
           <input type="color" aria-label="Colour" bind:value={app.ui.color} />
           <code>{app.ui.color.toUpperCase()}</code>
@@ -892,8 +890,7 @@
     <!-- Screen sync and the audio visualizer capture natively: desktop app only. -->
     {#if desktop}
       <FeatureGate feature="rgb_live">
-        <Card title="Screen colour sync (Ambilight)"
-          desc="Mirror the colours on your screen onto your keyboard keys in real time.">
+        <Card title="Screen colour sync (Ambilight)">
           {#snippet actions()}
             <div class="row gap">
               <span class="badge exp">Experimental</span>
@@ -919,8 +916,7 @@
       </FeatureGate>
 
       <FeatureGate feature="rgb_live">
-        <Card title="Audio visualizer"
-          desc="React to music or voice in real time: whatever your computer is playing, or your microphone.">
+        <Card title="Audio visualizer">
           {#snippet actions()}
             <div class="row gap wrap">
               <span class="badge exp">Experimental</span>

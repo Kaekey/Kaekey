@@ -14,7 +14,7 @@
   <SelectionHint what="rapid trigger" />
   <div class="grid three">
     <FeatureGate feature="rapid_trigger">
-      <Card title="Rapid trigger" desc="Keys re-trigger the moment they change direction, so fast taps and releases register sooner.">
+      <Card title="Rapid trigger">
         {#snippet help()}
           <HelpTip term="Rapid Trigger" diagram="rt"
             text="Normal keys only reset after rising back above a fixed actuation point. Rapid Trigger resets the instant a key moves upward by the release distance, and re-triggers the instant it moves down again."
@@ -25,7 +25,7 @@
       </Card>
     </FeatureGate>
     <FeatureGate feature="rapid_trigger">
-      <Card title="Sensitivity" desc="How far the key must move back or forth to re-trigger.">
+      <Card title="Sensitivity">
         {#snippet help()}
           <HelpTip term="Press vs Release sensitivity"
             text="Lower numbers feel snappier because a smaller finger movement triggers or resets the key. Split press/release if you want instant counter-strafing (small release) without accidental re-presses (slightly larger press)."
@@ -45,9 +45,9 @@
       </Card>
     </FeatureGate>
     <FeatureGate feature="continuous_rt">
-      <Card title="Continuous rapid trigger" desc="Rapid trigger stays active until the key returns all the way up, not just above the actuation point.">
+      <Card title="Continuous rapid trigger">
         {#snippet actions()}<span class="badge ok">Always on</span>{/snippet}
-        <p class="note">Built into the {app.def?.name} firmware: it re-arms only at the top of the travel, so there's nothing to switch.</p>
+        <p class="note">Built into the {app.def?.name} firmware; re-arms only at the top of travel.</p>
       </Card>
     </FeatureGate>
   </div>

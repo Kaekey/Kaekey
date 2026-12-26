@@ -1831,9 +1831,30 @@ eq("Short 3.2mm S-down custom switch emits deadzoneHint & polarityWarning", [Boo
     resolveDomCodeKeycode("UnknownCode", epomakerCat),
   ], [null, null]);
 
-  // Appearance presets & custom accent/surface contrast derivation
+  // Appearance presets & custom solid/gradient accent, surface, and corner derivation
   const defDark = computeAppearance(DEFAULT_APPEARANCE, "dark");
-  eq("default appearance emits zero CSS overrides", [Object.keys(defDark.vars).length, isDefaultAppearance(DEFAULT_APPEARANCE)], [0, true]);
+  eq("default appearance emits zero CSS overrides and disables gradients", [
+    Object.keys(defDark.vars).length, isDefaultAppearance(DEFAULT_APPEARANCE), defDark.gradients,
+  ], [0, true, false]);
+  const sharp = computeAppearance({ ...DEFAULT_APPEARANCE, corners: "sharp" }, "dark");
+  const gradPreset = computeAppearance({ ...DEFAULT_APPEARANCE, corners: "rounded", accentMode: "gradient", gradientId: "kaekey" }, "dark");
+  eq("corner styles and curated gradient presets emit expected CSS tokens", [
+    sharp.vars["--radius"], sharp.vars["--radius-tag"], isDefaultAppearance({ ...DEFAULT_APPEARANCE, corners: "sharp" }),
+    gradPreset.vars["--radius"], gradPreset.vars["--radius-tag"], gradPreset.gradients,
+    gradPreset.vars["--accent"], gradPreset.vars["--accent-2"],
+    gradPreset.vars["--accent-gradient"], isDefaultAppearance({ ...DEFAULT_APPEARANCE, accentMode: "gradient" }),
+  ], ["2px", "2px", false, "12px", "99px", true, "#8b6cff", "#2fd5b5", "linear-gradient(135deg, #8b6cff, #2fd5b5)", false]);
+  const customGrad = computeAppearance({
+    ...DEFAULT_APPEARANCE,
+    accentMode: "gradient",
+    gradientId: "custom",
+    customGradientFrom: "#facc15",
+    customGradientTo: "#fde047",
+    customGradientAngle: 90,
+  }, "dark");
+  eq("custom gradient emits custom stops, angle, and dark ink on bright stops", [
+    customGrad.vars["--accent-gradient"], customGrad.vars["--accent-angle"], customGrad.vars["--accent-ink"], customGrad.gradients,
+  ], ["linear-gradient(90deg, #facc15, #fde047)", "90deg", "#111", true]);
   const brightAccent = computeAppearance({ ...DEFAULT_APPEARANCE, accentId: "custom", customAccent: "#facc15" }, "dark");
   eq("bright custom accent picks dark button ink (#111) and companion accent-2", [
     brightAccent.vars["--accent"], brightAccent.vars["--accent-ink"], Boolean(brightAccent.vars["--accent-2"]),

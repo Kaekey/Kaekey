@@ -65,7 +65,7 @@
   <SelectionHint what="the actuation point" />
   <div class="grid two">
     <FeatureGate feature="actuation">
-      <Card title="Set actuation point" desc="Lower values register earlier (lighter touch); higher values need a deeper press.">
+      <Card title="Actuation point">
         {#snippet actions()}
           <div class="row gap">
             <button class="btn small ghost" disabled={selected.length === 0}
@@ -82,7 +82,7 @@
       </Card>
     </FeatureGate>
     <FeatureGate feature="telemetry">
-      <Card title="Live feedback" desc="Press a selected key to see where it actuates.">
+      <Card title="Live feedback">
         <div class="feedback">
           {#each watched as id (id)}
             {@const act = app.settings?.[id]?.actuation ?? max}
@@ -98,10 +98,7 @@
 
   {#if app.driver?.has("deadzones")}
     <FeatureGate feature="deadzones">
-      <Card title={releasePoint ? "Deadzones & release travel" : "Deadzones"}
-        desc={releasePoint
-          ? "Ignore tiny sensor noise at the top or bottom of a keypress, or set an independent release point."
-          : "Ignore tiny sensor noise at the top or bottom of a keypress."}>
+      <Card title={releasePoint ? "Deadzones & release travel" : "Deadzones"}>
         {#snippet help()}
           <HelpTip term="Deadzones & Release point" diagram="deadzone"
             text="Top deadzone ignores tiny keycap wobble at rest; bottom deadzone adds cushion at full press so minor flux variations don't drop your key. Release point lets a key release higher or lower than where it actuated."
@@ -154,7 +151,7 @@
       </Card>
     </FeatureGate>
   {:else if app.driver?.has("actuation")}
-    <Card title="Travel & actuation diagram" desc="Visual overview of the selected key's actuation point, rapid trigger delta, and live press depth.">
+    <Card title="Travel & actuation diagram">
       <TravelDiagram
         label={firstId ? app.keyName(firstId) : "Select a key"}
         {max}
@@ -171,7 +168,7 @@
   {/if}
 
   {#if switchTypes.length > 0 && !switchCatalog}
-    <Card title="Switch type" desc="Tell the keyboard which magnetic switch each key has, so it reads the travel correctly.">
+    <Card title="Switch type">
       <label class="field">
         <span>Selected keys</span>
         <select class="input" value={selectedSwitch} {disabled} onchange={(e) => setSwitch(+e.currentTarget.value)}>
@@ -196,8 +193,7 @@
       {/if}
     </Card>
   {:else if switchTypes.length > 0}
-    <Card title="Installed magnetic switches"
-      desc="Assign native, third-party, or custom Hall-effect switch calibration profiles per key in the Switch Selector.">
+    <Card title="Installed magnetic switches">
       {#snippet actions()}
         <a class="btn small primary" href="#/switches">Open Switch Selector →</a>
       {/snippet}

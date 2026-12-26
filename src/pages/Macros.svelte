@@ -315,7 +315,7 @@
   <SelectionHint what="binding a macro" />
   <FeatureGate feature="macros">
     <div class="grid two">
-      <Card title="Onboard macro slots" desc="Stored directly in keyboard flash (15 slots, 256 bytes each).">
+      <Card title="Onboard macro slots">
         {#if info}
           <ul class="list macro-slots">
             {#each info.slots as s (s.slot)}
@@ -349,7 +349,7 @@
         {/if}
       </Card>
 
-      <Card title="Edit Macro M{activeSlot + 1}" desc="Record keystrokes live or build a sequence manually, then save and bind it to a key.">
+      <Card title="Edit Macro M{activeSlot + 1}">
         {#if info}
           <div class="row between wrap gap">
             <div class="row gap wrap">

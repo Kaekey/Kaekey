@@ -16,17 +16,17 @@
         <li>Change settings in the cards below the keyboard. Changes apply right away; Ctrl+Z undoes them.</li>
       </ol>
     </Card>
-    <Card title="Roadmap" desc="Features with a place in the app but no driver support yet (search the code for the TODO tag).">
-      {#if todo.length}
-        <ul class="roadmap">
-          {#each todo as [id, f]}<li><span>{f.label}</span><code>TODO({id})</code></li>{/each}
-        </ul>
-      {:else}
-        <p class="muted">Nothing left: every feature in the app is implemented by at least one driver.</p>
-      {/if}
-      {#if missing.length}
-        <p class="note">Not available on {app.def?.name}: {missing.map(([, f]) => f.label).join(", ")}.</p>
-      {/if}
-    </Card>
+    {#if todo.length || missing.length}
+      <Card title="Board feature support">
+        {#if todo.length}
+          <ul class="roadmap">
+            {#each todo as [id, f]}<li><span>{f.label}</span><code>{id}</code></li>{/each}
+          </ul>
+        {/if}
+        {#if missing.length}
+          <p class="note">Not available on {app.def?.name}: {missing.map(([, f]) => f.label).join(", ")}.</p>
+        {/if}
+      </Card>
+    {/if}
   </div>
 </div>

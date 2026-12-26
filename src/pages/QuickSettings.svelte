@@ -94,11 +94,10 @@
 
 <div class="page">
   {#if app.driver?.has("actuation")}
-    <Card title="Quick presets"
-      desc="One-click setups for the current profile. Every preset is saved straight to the keyboard and can be undone with Ctrl+Z.">
+    <Card title="Quick presets">
       <div class="preset-grid">
         {#each QUICK_PRESETS as p (p.id)}
-          <div class="preset-card" style:--preset-accent={p.accent}>
+          <div class="preset-cell">
             <div class="preset-top">
               <strong>{p.name}</strong>
               <button type="button" class="btn small primary" disabled={applyingPreset !== null}
@@ -106,16 +105,15 @@
                 {applyingPreset === p.id ? "Applying…" : "Apply"}
               </button>
             </div>
-            <p class="muted small preset-desc">{p.tagline}</p>
-            <div class="preset-tags">
+            <ul class="preset-specs">
               {#each p.highlights as h}
-                <span class="preset-tag">{h}</span>
+                <li>{h}</li>
               {/each}
-            </div>
+            </ul>
             {#if p.supportsSocdOption && supportsSocd}
               <label class="preset-opt">
                 <input type="checkbox" bind:checked={includeSocd} />
-                <span>Also enable A/D SOCD (Snap Tap) <small class="muted">— note: restricted in CS2</small></span>
+                <span>Include A/D SOCD <small class="muted">(restricted in CS2)</small></span>
               </label>
             {/if}
           </div>
@@ -127,19 +125,19 @@
   <SelectionHint what="actuation and rapid trigger" />
   <div class="grid three">
     <FeatureGate feature="actuation">
-      <Card title="Actuation point" desc="How far a key travels before it registers.">
+      <Card title="Actuation point">
         <ActuationControl />
       </Card>
     </FeatureGate>
     <FeatureGate feature="rapid_trigger">
-      <Card title="Rapid trigger" desc="Re-trigger as soon as the key reverses direction, instead of at a fixed point.">
+      <Card title="Rapid trigger">
         {#snippet actions()}<RapidTriggerToggle />{/snippet}
         <RapidTriggerSensitivity />
       </Card>
     </FeatureGate>
     <FeatureGate feature="low_latency"
       why="{app.def?.name ?? 'This keyboard'} doesn't offer a low-latency mode (the official app only shows it on some AULA models).">
-      <Card title="Low-latency mode" desc="Prioritise input speed; actuation precision drops slightly.">
+      <Card title="Low-latency mode" desc="Faster input response; slightly less actuation precision.">
         {#snippet actions()}
           <Toggle label="Low-latency mode" checked={!!superResponse} disabled={superResponse == null} onchange={setLowLatency} />
         {/snippet}
@@ -151,18 +149,19 @@
 <style>
   .preset-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-    gap: 10px;
-  }
-  .preset-card {
-    display: grid;
-    gap: 8px;
-    align-content: start;
-    padding: 12px 14px;
-    border-radius: 12px;
+    grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+    gap: 1px;
+    background: var(--line);
     border: 1px solid var(--line);
-    border-top: 3px solid var(--preset-accent, var(--accent));
-    background: var(--panel-2);
+    border-radius: var(--radius-s);
+    overflow: hidden;
+  }
+  .preset-cell {
+    display: grid;
+    gap: 10px;
+    align-content: start;
+    padding: 13px 14px;
+    background: var(--panel);
   }
   .preset-top {
     display: flex;
@@ -170,16 +169,15 @@
     justify-content: space-between;
     gap: 8px;
   }
-  .preset-desc { margin: 0; line-height: 1.4; }
-  .preset-tags { display: flex; flex-wrap: wrap; gap: 5px; }
-  .preset-tag {
-    font-size: 11.5px;
-    padding: 2px 7px;
-    border-radius: 99px;
-    background: var(--panel);
-    border: 1px solid var(--line);
+  .preset-specs {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    gap: 3px;
+    font-size: 12.5px;
     color: var(--muted);
-    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
   }
   .preset-opt {
     display: flex;
@@ -187,7 +185,7 @@
     gap: 7px;
     font-size: 12px;
     color: var(--text);
-    padding-top: 4px;
+    padding-top: 8px;
     border-top: 1px solid var(--line);
     cursor: pointer;
   }

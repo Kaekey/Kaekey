@@ -151,8 +151,7 @@
 
 <div class="page">
   <FeatureGate feature="telemetry">
-    <Card title="Travel waveform & press debugger"
-      desc="High-rate analog depth graph for the active key (click any key below to lock it for maximum polling speed).">
+    <Card title="Travel waveform & press debugger">
       {#snippet actions()}
         <div class="row gap wrap">
           {#if app.driver?.wireless}
@@ -198,7 +197,7 @@
     </Card>
 
     <div class="grid two">
-      <Card title="Live travel" desc="Press keys to see how far each one moves, in millimetres.">
+      <Card title="Live travel">
         <div class="feedback">
           {#each top(app.telemetry) as [id, v] (id)}
             <button type="button" class="meter-btn" class:active={watchedId === id} onclick={() => inspectKey(id)}>
@@ -209,7 +208,7 @@
           {/each}
         </div>
       </Card>
-      <Card title="Peak travel" desc="Deepest press per key since you opened this page.">
+      <Card title="Peak travel">
         {#snippet actions()}
           <button class="btn small ghost" onclick={() => { app.peaks = {}; clearWave(); }}>Reset</button>
         {/snippet}
