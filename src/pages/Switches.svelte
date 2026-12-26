@@ -510,7 +510,7 @@
   <div class="sw-card" class:active={isActive} class:stock-card={isStockForBoard}>
     <div class="sw-card-head">
       <div class="row gap" style="min-width: 0">
-        <SwitchIcon stem={sw.color} housing={sw.housingColor} translucent={sw.translucent} boxStem={sw.boxStem} stemShape={sw.stemShape} housingShape={sw.housingShape} size={38} />
+        <SwitchIcon {sw} size={38} />
         <div class="grow" style="min-width: 0">
           <div class="sw-name" title={sw.name}>{sw.name}</div>
           <div class="muted small">{sw.brand}{#if sw.forceRange}, {sw.forceRange}{/if}</div>
@@ -604,7 +604,7 @@
               <button type="button" class="sw-legend-chip" class:active aria-pressed={active}
                 onclick={() => selectKeys(item.keys)}
                 title={active ? `Click to deselect ${item.keys.length} keys` : `Click to select all ${item.keys.length} keys using ${item.sw.name}`}>
-                <SwitchIcon stem={item.sw.color} housing={item.sw.housingColor} translucent={item.sw.translucent} boxStem={item.sw.boxStem} stemShape={item.sw.stemShape} housingShape={item.sw.housingShape} size={18} />
+                <SwitchIcon sw={item.sw} size={18} />
                 <span class="sw-legend-name">{item.sw.name}</span>
                 <span class="muted small">#{item.presetId} ({item.keys.length})</span>
               </button>
@@ -627,7 +627,7 @@
             <span class="row" style="gap: 6px">
               <span>Inspecting <strong>{app.keyName(fitKeyId)}</strong></span>
               {#if fitSwitch}
-                <SwitchIcon stem={fitSwitch.color} housing={fitSwitch.housingColor} translucent={fitSwitch.translucent} boxStem={fitSwitch.boxStem} stemShape={fitSwitch.stemShape} housingShape={fitSwitch.housingShape} size={18} />
+                <SwitchIcon sw={fitSwitch} size={18} />
                 <span>{fitSwitch.name}</span>
               {/if}
             </span>

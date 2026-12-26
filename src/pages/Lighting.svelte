@@ -17,7 +17,7 @@
   import type {
     EffectDirectionControl, KeyMap, LightingInfo, LightingSettings, Rgb, SideLightingInfo, SideLightingSettings,
   } from "../lib/types";
-  import { hexToRgb, hslToRgb, plural } from "../lib/util";
+  import { hexToRgb, hslToRgb, plural, rgbToHex as toHex } from "../lib/util";
   import { keyCenters, renderAngledWave } from "../lib/wave";
 
   const swatches = ["#ff3b5c", "#ff9f1a", "#ffe14d", "#3ddc84", "#22d3ee", "#7c5cff", "#ff5cf0", "#ffffff"];
@@ -31,7 +31,6 @@
   ];
   const allKeys = $derived(app.def!.layout.flat());
   const centers = $derived(keyCenters(app.def!.layout));
-  const toHex = ([r, g, b]: Rgb) => "#" + [r, g, b].map((v) => v.toString(16).padStart(2, "0")).join("");
 
   const DEFAULT_ANGLE_2WAY: EffectDirectionControl = {
     kind: "angle",

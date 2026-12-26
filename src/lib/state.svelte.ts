@@ -13,6 +13,7 @@ import {
 import { type Driver, FeatureNotImplemented } from "./drivers/base";
 import type { Connection, DriverEntry, PairedDevice } from "./drivers/registry";
 import { formatEpomakerKeycode } from "./epomaker-macro";
+import { normalizeSwitchView, type SwitchViewMode } from "./key-meta";
 import {
   STANDARD_PCB_MM,
   buildSwitchCatalog,
@@ -47,6 +48,7 @@ const HISTORY_LIMIT = 50;
 const RECONNECT_MS = 10_000;
 
 export type Theme = "system" | "dark" | "light";
+export type { SwitchViewMode };
 
 /** Outcome of the latest keyboard write, shown in the header. */
 export interface SaveStatus {
@@ -95,6 +97,7 @@ class AppState {
   theme = $state<Theme>((store.get("theme") as Theme) ?? "system");
   effectiveTheme = $state<"dark" | "light">("dark");
   appearance = $state<AppearancePrefs>(AppState.readAppearance());
+  switchView = $state<SwitchViewMode>(AppState.readSwitchView());
   navCollapsed = $state(store.get("navCollapsed") === "1");
   deviceDialogOpen = $state(false);
   connecting = $state(false);
@@ -161,6 +164,10 @@ class AppState {
     } catch {
       return { ...DEFAULT_APPEARANCE };
     }
+  }
+
+  private static readSwitchView(): SwitchViewMode {
+    return normalizeSwitchView(store.get("switchView"));
   }
 
   private static readCustomSwitches(): CatalogSwitch[] {
@@ -839,6 +846,11 @@ class AppState {
   resetAppearance() {
     this.appearance = { ...DEFAULT_APPEARANCE };
     store.set("appearance", null);
+  }
+
+  setSwitchView(mode: SwitchViewMode) {
+    this.switchView = mode;
+    store.set("switchView", mode === "caps-off" ? null : mode);
   }
 
   toggleNav() {

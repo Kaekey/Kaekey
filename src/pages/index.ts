@@ -3,6 +3,7 @@
 
 import type { Component } from "svelte";
 import type { IconName } from "../lib/icons";
+import { advancedForKey, advancedShortBadge, formatRapidTrigger, remapCodeForKey } from "../lib/key-meta";
 import type { OverlayFn } from "../lib/overlay";
 import { app } from "../lib/state.svelte";
 import { fmt } from "../lib/util";
@@ -37,14 +38,10 @@ export interface PageDef {
 
 const travel = () => app.def?.travel.max ?? 1;
 const shortName = (n: string) => (n.length > 6 ? n.slice(0, 5) + "…" : n);
-const ADV_SHORT: Record<string, string> = {
-  mod_tap: "MT", toggle: "TGL", release: "REL", dks: "DKS", multi_point: "MPT", socd: "SOCD", depth_duel: "DUEL", combo_burst: "CMB", macro: "MAC",
-};
 
 function keyMeta(id: string) {
   const s = app.settings?.[id];
-  const a = app.advanced.find((x) => x.key === id || ("other" in x && x.other === id));
-  const adv = a ? (ADV_SHORT[a.type] ?? "ADV") : undefined;
+  const adv = advancedShortBadge(advancedForKey(app.advanced, id));
   const swObj = app.switchForKey(id);
   const sw = !!(s?.switchType && app.driver?.switchTypes.length);
   const parts: string[] = [];
@@ -88,16 +85,15 @@ export const PAGES: PageDef[] = [
     overlay: (id) => {
       const { s, adv, sw, tooltip } = keyMeta(id);
       if (!s) return { adv, tooltip };
-      const sub = !s.rt ? "" : s.rtPress === s.rtRelease ? fmt(s.rtPress) : `${fmt(s.rtPress)}/${fmt(s.rtRelease)}`;
-      return { sub, dot: s.rt, adv, sw, tooltip };
+      return { sub: formatRapidTrigger(s), dot: s.rt, adv, sw, tooltip };
     } },
   { id: "lighting", title: "Lighting", icon: "light", group: "Configure", keyboard: "select", component: Lighting,
     overlay: (id) => { const c = app.liveColors[id]; return c ? { bg: c } : {}; } },
   { id: "remap", title: "Remap", icon: "remap", group: "Configure", keyboard: "select", component: Remap,
     overlay: (id) => {
       const { adv, tooltip } = keyMeta(id);
-      const code = app.remap.map?.[id];
-      if (code == null || code === app.defaultKeycode(id, app.remap.layer)) return { adv, tooltip };
+      const code = remapCodeForKey(app.remap, id, (k, l) => app.defaultKeycode(k, l));
+      if (code == null) return { adv, tooltip };
       return { sub: shortName(app.keycodeName(code)), dot: true, adv, tooltip };
     } },
   { id: "advanced", title: "Advanced keys", icon: "advanced", group: "Configure", keyboard: "select", component: AdvancedKeys,

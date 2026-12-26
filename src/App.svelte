@@ -8,6 +8,7 @@
   import { isAbortError } from "./lib/drivers/base";
   import { DRIVERS, watchHidPlugIn } from "./lib/drivers/registry";
   import { keyGroupsFor, matchingSettingKeys, type MatchScope } from "./lib/key-groups";
+  import { resolveSwitchDisplay, SWITCH_VIEW_OPTIONS } from "./lib/key-meta";
   import { desktop, onQuitRequested, RELEASES_URL, setCloseToTray, setTrayStatus } from "./lib/platform";
   import { route } from "./lib/router.svelte";
   import { app } from "./lib/state.svelte";
@@ -16,6 +17,10 @@
 
   const page = $derived(PAGES.find((p) => p.id === route.id) ?? PAGES[0]);
   const showKeyboard = $derived(app.connected && page.keyboard !== "hidden");
+  const hasSwitchView = $derived(
+    app.connected && (app.driver?.switchTypes.length ?? 0) > 0 && page.id !== "lighting",
+  );
+  const switchDisplay = $derived(resolveSwitchDisplay(app.switchView, hasSwitchView, page.id));
   const keyGroups = $derived(app.def ? keyGroupsFor(app.def) : []);
   const matchScope = $derived<MatchScope>(
     page.id === "switches" ? "switch"
@@ -369,19 +374,45 @@
 
     {#if showKeyboard && app.def}
       <section class="kb-area" aria-label="Keyboard">
-        <Keyboard def={app.def} overlay={page.overlay} mode={page.keyboard === "select" ? "select" : "view"} />
-        {#if page.keyboard === "select" && keyGroups.length}
-          <div class="select-bar" role="toolbar" aria-label="Quick key selection">
-            {#each keyGroups as grp (grp.id)}
-              <button type="button" class="sel-chip" class:active={isGroupActive(grp.keys)}
-                title="Select {grp.label} ({grp.keys.length} keys · Shift+click to add/remove)"
-                onclick={(e) => pickGroup(grp.keys, e.shiftKey)}>{grp.label}</button>
-            {/each}
-            <span class="select-sep" aria-hidden="true"></span>
-            <button type="button" class="sel-chip" disabled={!app.selection.size || !app.settings}
-              title={matchScopeTitle} onclick={selectSameSettings}>Same settings</button>
-            <button type="button" class="sel-chip" disabled={!app.selection.size}
-              title="Invert current selection" onclick={invertSelection}>Invert</button>
+        <Keyboard
+          def={app.def}
+          overlay={page.overlay}
+          mode={page.keyboard === "select" ? "select" : "view"}
+          {switchDisplay}
+          pageId={page.id}
+        />
+        {#if (page.keyboard === "select" && keyGroups.length) || hasSwitchView}
+          <div class="kb-controls">
+            {#if page.keyboard === "select" && keyGroups.length}
+              <div class="select-bar" role="toolbar" aria-label="Quick key selection">
+                {#each keyGroups as grp (grp.id)}
+                  <button type="button" class="sel-chip" class:active={isGroupActive(grp.keys)}
+                    title="Select {grp.label} ({grp.keys.length} keys · Shift+click to add/remove)"
+                    onclick={(e) => pickGroup(grp.keys, e.shiftKey)}>{grp.label}</button>
+                {/each}
+                <span class="select-sep" aria-hidden="true"></span>
+                <button type="button" class="sel-chip" disabled={!app.selection.size || !app.settings}
+                  title={matchScopeTitle} onclick={selectSameSettings}>Same settings</button>
+                <button type="button" class="sel-chip" disabled={!app.selection.size}
+                  title="Invert current selection" onclick={invertSelection}>Invert</button>
+              </div>
+            {/if}
+            {#if hasSwitchView}
+              <div class="kb-view-bar" role="group" aria-label="Switch graphics view">
+                <span class="kb-view-label">Switch view</span>
+                <div class="segmented kb-view-seg">
+                  {#each SWITCH_VIEW_OPTIONS as opt (opt.id)}
+                    <button
+                      type="button"
+                      class:active={app.switchView === opt.id}
+                      aria-pressed={app.switchView === opt.id}
+                      title={opt.title}
+                      onclick={() => app.setSwitchView(opt.id)}
+                    >{opt.label}</button>
+                  {/each}
+                </div>
+              </div>
+            {/if}
           </div>
         {/if}
       </section>
