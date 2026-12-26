@@ -516,18 +516,14 @@
           <div class="muted small">{sw.brand}{#if sw.forceRange}, {sw.forceRange}{/if}</div>
         </div>
       </div>
-      <div class="row" style="gap: 4px; flex: none">
+      <div class="row" style="gap: 6px; flex: none">
         {#if isStockForBoard}
-          <span class="badge ok" title="Ships as a stock switch on {app.def?.name}">Stock</span>
+          <span class="sw-origin-tag stock" title="Ships as a stock switch on {app.def?.name}">Stock</span>
         {/if}
-        {#if sw.origin === "native"}
-          <span class="badge ok">Native #{sw.nativePresetId}</span>
-        {:else if sw.origin === "custom"}
-          <span class="badge exp">Custom</span>
+        {#if sw.origin === "custom"}
+          <span class="sw-origin-tag">Custom</span>
           <button type="button" class="btn small ghost" style="padding: 2px 6px" title="Delete custom switch"
             onclick={(e) => removeCustom(e, sw)}>×</button>
-        {:else if !isStockForBoard}
-          <span class="badge off">3rd Party</span>
         {/if}
       </div>
     </div>
@@ -556,15 +552,13 @@
         <span class="sw-dot" style:background={presetAccentColor(match.presetId, nativePresets)}></span>
         <span class="grow small">
           {#if match.quality === "native"}
-            Direct flash LUT <strong>#{match.presetId}</strong>
+            Native LUT <strong>#{match.presetId}</strong>
           {:else}
             Maps to <strong>#{match.presetId} {match.presetName.replace("Gateron Magnetic ", "")}</strong>
           {/if}
         </span>
         {#if match.quality !== "native"}
-          <span class="badge" class:ok={match.quality === "close"} class:todo={match.quality === "approx"}>
-            {match.score}%
-          </span>
+          <span class="sw-score" class:approx={match.quality === "approx"}>{match.score}%</span>
         {/if}
       </div>
 
@@ -574,7 +568,7 @@
     {/if}
 
     <div class="row between gap sw-actions">
-      <button type="button" class="btn small" class:primary={selected.length > 0}
+      <button type="button" class="btn small sw-apply" class:primary={isActive && selected.length > 0}
         disabled={!selected.length || applyingId !== null} onclick={() => applyToSelected(sw)}>
         {#if applyingId === sw.id}
           Applying…
@@ -654,10 +648,10 @@
                 <strong class="small">PCB / sensor depth</strong>
                 <HelpTip term="PCB thickness & magnetic flux"
                   text="Hall-effect sensors sit on the underside of the PCB. A thicker PCB (e.g. 2.0 mm) or deeper switch mount puts the magnet farther from the sensor, weakening measured Gauss by ~15–20%; a thinner flex-cut 1.2 mm PCB boosts flux by ~20–24%."
-                  tip="Switch datasheets quote Gauss at 1.6 mm. Adjust this depth—or use Auto-detect from a live key press—so Kaekey maps switches like Six Realms accurately between #5 KOM and #2 Jade Pro." />
+                  tip="Switch datasheets quote Gauss at 1.6 mm. Adjust this depth or use Detect depth from a live key press so Kaekey maps switches accurately." />
               </div>
-              <div class="row" style="gap: 6px">
-                <span class="badge" class:ok={!pcbNonDefault} class:exp={pcbNonDefault}>
+              <div class="row" style="gap: 8px">
+                <span class="sw-pcb-val" class:warn-text={pcbNonDefault}>
                   {app.pcbThicknessMm.toFixed(2)} mm ({pcbScalePct === 0 ? "0%" : pcbScalePct > 0 ? `+${pcbScalePct}%` : `${pcbScalePct}%`} flux)
                 </span>
                 <button type="button" class="btn small ghost" onclick={() => (pcbProbeOpen = !pcbProbeOpen)}>
@@ -946,13 +940,7 @@
       <!-- Active Filter Summary & Result Count Strip -->
       <div class="sw-status-bar">
         <span class="muted small">
-          Showing <strong>{filteredSwitches.length}</strong> of {app.allSwitches.length} switches
-          {#if hasCatalog && groupBy !== "none" && groupedSwitches.length > 0}
-            · {plural(groupedSwitches.length, "section")} by {GROUP_BY_LABELS[groupBy].toLowerCase()}
-          {/if}
-          {#if hasCatalog && pcbNonDefault}
-            · LUTs matched for <strong>{app.pcbThicknessMm.toFixed(2)} mm PCB</strong>
-          {/if}
+          Showing <strong>{filteredSwitches.length}</strong> of {app.allSwitches.length} switches{#if hasCatalog && groupBy !== "none" && groupedSwitches.length > 0}, {plural(groupedSwitches.length, "section")} by {GROUP_BY_LABELS[groupBy].toLowerCase()}{/if}{#if hasCatalog && pcbNonDefault}, matched for <strong>{app.pcbThicknessMm.toFixed(2)} mm PCB</strong>{/if}
         </span>
         {#if activeFilterTags.length > 0}
           <div class="sw-active-tags">
@@ -1125,9 +1113,6 @@
               <button type="button" class="sw-section-head" aria-expanded={!isCollapsed}
                 onclick={() => toggleGroupCollapsed(grp.id)}>
                 <div class="row gap" style="min-width: 0">
-                  {#if grp.accent}
-                    <span class="sw-section-bar" style:background={grp.accent} aria-hidden="true"></span>
-                  {/if}
                   <div class="sw-section-titles">
                     <span class="sw-section-title">{grp.title}</span>
                     {#if grp.subtitle}
@@ -1308,6 +1293,7 @@
     border-radius: var(--radius-s);
     border: 1px solid var(--line);
     background: var(--bg);
+    min-width: 0;
     max-width: 100%;
   }
   .sw-select-label {
@@ -1315,6 +1301,7 @@
     font-weight: 600;
     color: var(--muted);
     white-space: nowrap;
+    flex: none;
   }
   .sw-select-group select.input {
     border: 0;
@@ -1323,6 +1310,9 @@
     border-radius: var(--radius-xs);
     font-size: 13px;
     cursor: pointer;
+    min-width: 0;
+    max-width: 100%;
+    text-overflow: ellipsis;
   }
   .sw-filter-toggle {
     display: inline-flex;
@@ -1492,12 +1482,39 @@
   .sw-section-head:hover {
     background: var(--panel-2);
   }
-  .sw-section-bar {
-    width: 3px;
-    align-self: stretch;
-    min-height: 24px;
+  .sw-origin-tag {
+    font-size: 11.5px;
+    font-weight: 550;
+    color: var(--muted);
+    padding: 2px 6px;
     border-radius: var(--radius-xs);
-    flex: none;
+    border: 1px solid var(--line);
+    background: var(--panel-2);
+    white-space: nowrap;
+  }
+  .sw-origin-tag.stock {
+    color: var(--text);
+    border-color: color-mix(in oklab, var(--accent) 45%, var(--line));
+  }
+  .sw-score {
+    font-size: 12px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    color: var(--muted);
+  }
+  .sw-score.approx {
+    color: var(--warn);
+  }
+  .sw-pcb-val {
+    font-family: var(--mono);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    color: var(--muted);
+  }
+  .sw-apply:hover:not(:disabled) {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--accent-ink);
   }
   .sw-section-titles {
     display: flex;
@@ -1587,7 +1604,7 @@
   .sw-grid {
     display: grid;
     gap: 12px;
-    grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr));
   }
   .sw-card {
     display: flex;

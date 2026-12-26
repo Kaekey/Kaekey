@@ -290,9 +290,11 @@
             <div class="field">
               <div class="row between wrap gap">
                 <span>Current Fn key{fnKeys.length > 1 ? "s" : ""}</span>
-                <span class="badge ok">
-                  {fnKeys.length ? fnKeys.map((id) => app.keyName(id)).join(", ") : "None assigned"}
-                </span>
+                {#if fnKeys.length}
+                  <strong class="small">{fnKeys.map((id) => app.keyName(id)).join(", ")}</strong>
+                {:else}
+                  <span class="muted small">None assigned</span>
+                {/if}
               </div>
               <div class="row gap wrap">
                 <button type="button" class="btn small" disabled={selected.length !== 1}

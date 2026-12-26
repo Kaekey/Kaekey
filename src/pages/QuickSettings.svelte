@@ -94,13 +94,16 @@
 
 <div class="page">
   {#if app.driver?.has("actuation")}
-    <Card title="Quick presets">
+    <section class="preset-section" aria-label="Quick presets">
+      <div class="preset-head">
+        <h3>Quick presets</h3>
+      </div>
       <div class="preset-grid">
         {#each QUICK_PRESETS as p (p.id)}
           <div class="preset-cell">
             <div class="preset-top">
               <strong>{p.name}</strong>
-              <button type="button" class="btn small primary" disabled={applyingPreset !== null}
+              <button type="button" class="btn small preset-apply" disabled={applyingPreset !== null}
                 onclick={() => applyPreset(p.id)}>
                 {applyingPreset === p.id ? "Applying…" : "Apply"}
               </button>
@@ -119,7 +122,7 @@
           </div>
         {/each}
       </div>
-    </Card>
+    </section>
   {/if}
 
   <SelectionHint what="actuation and rapid trigger" />
@@ -147,21 +150,45 @@
 </div>
 
 <style>
+  .preset-section {
+    display: grid;
+    gap: 8px;
+  }
+  .preset-head h3 {
+    font-size: 13.5px;
+    font-weight: 600;
+    color: var(--muted);
+  }
   .preset-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 1px;
-    background: var(--line);
-    border: 1px solid var(--line);
-    border-radius: var(--radius-s);
+    background: color-mix(in oklab, var(--line) 75%, transparent);
+    border: 1px solid color-mix(in oklab, var(--line) 75%, transparent);
+    border-radius: var(--radius);
     overflow: hidden;
+  }
+  @media (max-width: 1120px) {
+    .preset-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+  @media (max-width: 560px) {
+    .preset-grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
   }
   .preset-cell {
     display: grid;
     gap: 10px;
     align-content: start;
-    padding: 13px 14px;
+    padding: 13px 15px;
     background: var(--panel);
+  }
+  .preset-apply:hover:not(:disabled) {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--accent-ink);
   }
   .preset-top {
     display: flex;

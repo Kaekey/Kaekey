@@ -689,7 +689,7 @@
         </div>
         {#if isStatic}
           <span class="label">Static colour</span>
-          <div class="segmented wrap" role="radiogroup" aria-label="Static colour">
+          <div class="segmented color-seg" role="radiogroup" aria-label="Static colour">
             {#each s.colors as _, i}
               <button class:active={s.staticColor === i} role="radio" aria-checked={s.staticColor === i}
                 onclick={() => set({ staticColor: i }, `Static colour ${i + 1}`)}>{i + 1}</button>
@@ -699,7 +699,7 @@
           </div>
         {:else if !isCustom}
           <span class="label">Effect colour</span>
-          <div class="segmented wrap" role="radiogroup" aria-label="Effect colour">
+          <div class="segmented color-seg" role="radiogroup" aria-label="Effect colour">
             <button class:active={s.effectColor === 0} role="radio" aria-checked={s.effectColor === 0}
               onclick={() => set({ effectColor: 0 }, "Rainbow colours")}>Rainbow</button>
             {#each s.colors as _, i}
@@ -813,7 +813,7 @@
             {/each}
           </div>
         {/if}
-        <p class="note">Hold Shift while dragging the dial for 15° steps. Stopping restores your saved keyboard effect.{#if app.driver?.wireless} In 2.4 GHz mode, live frame rate is paced for wireless stability — plug in USB for ~20 FPS.{/if}</p>
+        <p class="note">Hold Shift while dragging the dial for 15° steps. Stopping restores your saved keyboard effect.{#if app.driver?.wireless} In 2.4 GHz mode, live frame rate is paced for wireless stability; plug in USB for ~20 FPS.{/if}</p>
       </Card>
     </FeatureGate>
 
@@ -911,7 +911,7 @@
           </div>
           <p class="note">{!capture.screen ? "Not available on this operating system yet. "
             : capture.screenPicker ? "Your system asks which screen to share (on some desktops only the first time). "
-            : "Mirrors your main display. "}Processed locally on your computer — no video ever leaves your machine. Stopping restores your saved effect.{#if app.driver?.wireless} In 2.4 GHz mode, live frame rate is paced for wireless stability — plug in USB for ~20 FPS.{/if}</p>
+            : "Mirrors your main display. "}Processed locally on your computer; no video leaves your machine. Stopping restores your saved effect.{#if app.driver?.wireless} In 2.4 GHz mode, live frame rate is paced for wireless stability; plug in USB for ~20 FPS.{/if}</p>
         </Card>
       </FeatureGate>
 

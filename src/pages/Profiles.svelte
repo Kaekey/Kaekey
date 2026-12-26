@@ -139,18 +139,21 @@
       <Card title="Onboard profiles">
         {#if app.profiles}
           {@const canRename = app.driver?.canRenameProfiles ?? true}
-          <ul class="list">
+          <ul class="list prof-list">
             {#each app.profiles.names as name, i}
               {@const active = app.profiles.active === i}
-              <li class="list-item">
-                <div class="grow field">
-                  <span>Profile {i + 1}{#if !canRename} <small class="muted">(local label)</small>{/if}</span>
-                  <input class="input" value={name} placeholder="Profile {i + 1}" maxlength="49" aria-label="Name of profile {i + 1}"
-                    onchange={(e) => rename(i, e.currentTarget.value)}
-                    onkeydown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }} />
-                </div>
-                {#if active}<span class="badge ok">Active</span>
-                {:else}<button class="btn" disabled={busy} onclick={() => app.switchProfile(i)}>Switch</button>{/if}
+              <li class="list-item prof-row" class:active>
+                <span class="prof-idx muted small">{i + 1}</span>
+                <input class="prof-input grow" value={name} placeholder="Profile {i + 1}" maxlength="49"
+                  aria-label="Name of profile {i + 1}"
+                  title={canRename ? "Click to rename profile on keyboard" : "Click to set a local label"}
+                  onchange={(e) => rename(i, e.currentTarget.value)}
+                  onkeydown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }} />
+                {#if active}
+                  <span class="prof-active"><span class="prof-dot" aria-hidden="true"></span>Active</span>
+                {:else}
+                  <button class="btn small" disabled={busy} onclick={() => app.switchProfile(i)}>Switch</button>
+                {/if}
               </li>
             {/each}
           </ul>
@@ -169,8 +172,8 @@
                     {#if i !== cloneSrc}<option value={i}>{app.profileName(i)}</option>{/if}
                   {/each}
                 </select>
-                <button class="btn" disabled={busy || !app.driver || cloneSrc === cloneDst} onclick={() => doCloneProfile()}>
-                  Clone profile
+                <button class="btn small" disabled={busy || !app.driver || cloneSrc === cloneDst} onclick={() => doCloneProfile()}>
+                  Clone
                 </button>
               </div>
               {#if cloneStatus}
@@ -182,8 +185,8 @@
             </div>
           {/if}
           <p class="note">{canRename
-            ? "Names are stored on the keyboard. The keyboard can also switch profiles with its own key combo."
-            : `This keyboard stores numbered profiles only, so custom names are saved locally ${here}. You can also switch profiles with the keyboard's own key combo.`}</p>
+            ? "Click any profile name to rename it on the keyboard."
+            : `Numbered onboard profiles; custom labels are saved locally ${here}.`}</p>
         {:else}
           <p class="muted">Reading profiles…</p>
         {/if}
@@ -210,3 +213,51 @@
     </Card>
   </div>
 </div>
+
+<style>
+  .prof-idx {
+    width: 18px;
+    text-align: center;
+    font-family: var(--mono);
+    font-variant-numeric: tabular-nums;
+    flex: none;
+  }
+  .prof-input {
+    font: inherit;
+    font-size: 14px;
+    font-weight: 500;
+    color: var(--text);
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: var(--radius-xs);
+    padding: 5px 8px;
+    min-width: 0;
+    transition: border-color .12s, background .12s;
+  }
+  .prof-input:hover {
+    border-color: var(--line);
+    background: var(--panel-2);
+  }
+  .prof-input:focus {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+    border-color: transparent;
+    background: var(--panel-2);
+  }
+  .prof-active {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--text);
+    padding: 0 6px;
+    flex: none;
+  }
+  .prof-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--ok);
+  }
+</style>

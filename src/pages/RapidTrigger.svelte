@@ -46,7 +46,7 @@
     </FeatureGate>
     <FeatureGate feature="continuous_rt">
       <Card title="Continuous rapid trigger">
-        {#snippet actions()}<span class="badge ok">Always on</span>{/snippet}
+        {#snippet actions()}<span class="muted small">Always on</span>{/snippet}
         <p class="note">Built into the {app.def?.name} firmware; re-arms only at the top of travel.</p>
       </Card>
     </FeatureGate>

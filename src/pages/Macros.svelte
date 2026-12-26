@@ -302,7 +302,7 @@
       events = parsed.events;
       repeat = parsed.repeat;
       dirty = true;
-      toast(`Loaded ${plural(parsed.events.length, "event")} into M${activeSlot + 1} — click Save to write to keyboard`, "ok", 2600);
+      toast(`Loaded ${plural(parsed.events.length, "event")} into M${activeSlot + 1}. Click Save to write to keyboard.`, "ok", 2600);
     } catch (err) {
       toast(`Import failed: ${(err as Error).message}`, "error");
     }
@@ -326,7 +326,7 @@
                     <strong>M{s.slot + 1}</strong>
                     <span class="muted small">
                       {#if s.events.length}
-                        {plural(s.events.length, "event")} · {s.bytesUsed ?? 0} / {info.maxBytes} B
+                        {plural(s.events.length, "event")}, {s.bytesUsed ?? 0} / {info.maxBytes} B
                       {:else}
                         Empty
                       {/if}
