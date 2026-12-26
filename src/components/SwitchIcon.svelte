@@ -1,22 +1,8 @@
 <script lang="ts">
-  import type { SwitchVisual } from "../lib/key-meta";
+  import type { SwitchGlyphProps } from "../lib/key-meta";
   import SwitchGlyph from "./SwitchGlyph.svelte";
 
-  interface Props {
-    /** Pass a catalog switch directly, or supply individual visual fields below. */
-    sw?: SwitchVisual;
-    /** Stem colour (center MX + cross and dustproof box walls). */
-    stem?: string;
-    /** Outer top-housing colour (falls back to a neutral housing tint if omitted). */
-    housing?: string;
-    /** Clear / frosted polycarbonate housing sheen. */
-    translucent?: boolean;
-    /** Dustproof box-wall collar around the MX cross stem. */
-    boxStem?: boolean;
-    /** Slider collar shape override ("circle" for cylindrical walls, "delta" for rounded-triangle Jade Delta stems). */
-    stemShape?: "cross" | "box" | "circle" | "delta";
-    /** Outer top-housing silhouette ("ufo" for GravaStar's 360° circular skeletal saucer). */
-    housingShape?: "square" | "ufo";
+  interface Props extends SwitchGlyphProps {
     /** Icon pixel size (square). */
     size?: number;
   }

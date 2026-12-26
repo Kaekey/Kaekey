@@ -18,7 +18,7 @@
   const page = $derived(PAGES.find((p) => p.id === route.id) ?? PAGES[0]);
   const showKeyboard = $derived(app.connected && page.keyboard !== "hidden");
   const hasSwitchView = $derived(
-    app.connected && (app.driver?.switchTypes.length ?? 0) > 0 && page.id !== "lighting",
+    app.connected && (app.driver?.switchTypes.length ?? 0) > 0,
   );
   const switchDisplay = $derived(resolveSwitchDisplay(app.switchView, hasSwitchView, page.id));
   const keyGroups = $derived(app.def ? keyGroupsFor(app.def) : []);

@@ -6,6 +6,7 @@
   import Toggle from "../components/Toggle.svelte";
   import { isAbortError, type Driver } from "../lib/drivers/base";
   import { buildZoneTemplate, type ZoneTemplateId } from "../lib/key-groups";
+  import { isAnimatedLightingPreview, previewSpeedHz, renderLightingPreview } from "../lib/lighting-preview";
   import { type AudioVisMode, renderAudioVisualizer, sampleScreenToKeys } from "../lib/live-fx";
   import { app } from "../lib/state.svelte";
   import {
@@ -148,6 +149,66 @@
   const waveRunning = $derived(liveMode === "wave");
   const screenRunning = $derived(liveMode === "screen");
   const audioRunning = $derived(liveMode === "audio");
+
+  // ---- passive board lighting preview (Static, saved Custom, animated effects) ----
+  let savedCustomColors = $state.raw<KeyMap<Rgb>>({});
+  const hasLiveTakeover = $derived(liveMode !== "none" || Object.keys(app.liveColors).length > 0);
+
+  // Read the active saved per-key custom slot from hardware whenever Custom (per-key) is shown.
+  $effect(() => {
+    void app.revision;
+    const drv = app.driver;
+    const slot = customSlot;
+    if (!drv?.has("rgb_effects") || !isCustom) return;
+    let cancelled = false;
+    void drv.getKeyColors(slot).then((colors) => {
+      if (!cancelled && app.driver === drv) savedCustomColors = colors;
+    }).catch(() => undefined);
+    return () => { cancelled = true; };
+  });
+
+  // Drive app.previewColors from the keyboard's active LightingInfo whenever no live takeover is active.
+  $effect(() => {
+    const curInfo = info;
+    const pts = centers;
+    const custom = savedCustomColors;
+    const takeover = hasLiveTakeover;
+    if (!curInfo || !pts.length) {
+      app.previewColors = {};
+      return;
+    }
+    if (takeover) return;
+
+    const snap = $state.snapshot(curInfo);
+    const reducedMotion = typeof window !== "undefined"
+      && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    if (!isAnimatedLightingPreview(snap) || reducedMotion) {
+      app.previewColors = renderLightingPreview(pts, snap, 0, custom);
+      return;
+    }
+
+    let rafId = 0;
+    let phase = 0;
+    let lastTs = performance.now();
+    let lastDraw = 0;
+    const speedHz = previewSpeedHz(snap.settings, snap.maxSpeed);
+
+    const tick = (now: number) => {
+      const dt = Math.min(0.1, Math.max(0, (now - lastTs) / 1000));
+      lastTs = now;
+      phase = (phase + dt * speedHz) % 1;
+      if (now - lastDraw >= 33) {
+        lastDraw = now;
+        app.previewColors = renderLightingPreview(pts, snap, phase, custom);
+      }
+      rafId = requestAnimationFrame(tick);
+    };
+    app.previewColors = renderLightingPreview(pts, snap, 0, custom);
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  });
+
+  $effect(() => () => { app.previewColors = {}; });
 
   // Wave controls
   let waveAngle = $state(45);

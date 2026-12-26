@@ -90,6 +90,8 @@ class AppState {
   /** Optional key for single-page high-rate telemetry polling (used by KeyTester). */
   telemetryFocus = $state.raw<{ keyId: string; locked: boolean; active: boolean } | null>(null);
   liveColors = $state<KeyMap<Rgb>>({});
+  /** Passive real-time preview of the board's active saved lighting effect (never triggers painter save). */
+  previewColors = $state.raw<KeyMap<Rgb>>({});
   peaks = $state<KeyMap<number>>({});
   selection = new SvelteSet<string>();
   /** Per-session UI choices that should survive page switches. */
@@ -204,6 +206,13 @@ class AppState {
     return id ? this.settings?.[id] ?? null : null;
   }
 
+  private readonly hasLiveColors = $derived(Object.keys(this.liveColors).length > 0);
+
+  /** Active RGB colour to render for a key on Lighting (live takeover wins over passive board preview). */
+  displayedKeyColor(id: string): Rgb | undefined {
+    return this.hasLiveColors ? this.liveColors[id] : this.previewColors[id];
+  }
+
   refreshInfo() {
     this.deviceInfo = this.driver ? { ...this.driver.info() } : {};
   }
@@ -308,6 +317,7 @@ class AppState {
       this.selection.clear();
       this.telemetry = {};
       this.liveColors = {};
+      this.previewColors = {};
       this.peaks = {};
       this.def = c.def;
       this.driver = c.driver;
@@ -421,6 +431,7 @@ class AppState {
       ended = true;
       this.endWrite(label);
       this.liveColors = {};
+      this.previewColors = {};
       this.past = [];
       this.future = [];
       await this.loadSettings();
@@ -456,6 +467,7 @@ class AppState {
     this.telemetry = {};
     this.telemetryFocus = null;
     this.liveColors = {};
+    this.previewColors = {};
     this.peaks = {};
     this.profiles = null;
     this.remap.map = null;

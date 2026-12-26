@@ -47,7 +47,7 @@ function keyMeta(id: string) {
   const parts: string[] = [];
   if (s) {
     parts.push(`Actuation ${fmt(s.actuation)} mm`);
-    if (s.rt) parts.push(`RT ${fmt(s.rtPress)}/${fmt(s.rtRelease)} mm`);
+    if (s.rt) parts.push(`RT ${formatRapidTrigger(s, { unit: true })}`);
     if (swObj && app.driver?.switchTypes.length) parts.push(swObj.name);
   }
   if (adv) parts.push(`Advanced: ${adv}`);
@@ -88,7 +88,7 @@ export const PAGES: PageDef[] = [
       return { sub: formatRapidTrigger(s), dot: s.rt, adv, sw, tooltip };
     } },
   { id: "lighting", title: "Lighting", icon: "light", group: "Configure", keyboard: "select", component: Lighting,
-    overlay: (id) => { const c = app.liveColors[id]; return c ? { bg: c } : {}; } },
+    overlay: (id) => { const c = app.displayedKeyColor(id); return c ? { bg: c } : {}; } },
   { id: "remap", title: "Remap", icon: "remap", group: "Configure", keyboard: "select", component: Remap,
     overlay: (id) => {
       const { adv, tooltip } = keyMeta(id);

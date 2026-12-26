@@ -21,7 +21,28 @@ import {
   validateSingleMacro,
 } from "../src/lib/epomaker-macro.ts";
 import { buildZoneTemplate, keyGroupsFor, matchingSettingKeys } from "../src/lib/key-groups.ts";
+import {
+  DIFFUSER_RECT,
+  advancedForKey,
+  advancedShortBadge,
+  diffuserRectFor,
+  formatAdvancedKey,
+  formatDeadzone,
+  formatRapidTrigger,
+  isRgbLit,
+  normalizeSwitchView,
+  remapCodeForKey,
+  resolveSwitchDisplay,
+  rgbCss,
+} from "../src/lib/key-meta.ts";
+import {
+  classifyLightingEffect,
+  isAnimatedLightingPreview,
+  previewSpeedHz,
+  renderLightingPreview,
+} from "../src/lib/lighting-preview.ts";
 import { renderAudioVisualizer, sampleScreenToKeys } from "../src/lib/live-fx.ts";
+import { rgbToHex } from "../src/lib/util.ts";
 import { buildQuickPresetPlan, QUICK_PRESETS } from "../src/lib/quick-presets.ts";
 import { aulaSwitchOptions } from "../src/lib/drivers/aula/switches.ts";
 import {
@@ -1868,6 +1889,113 @@ eq("Short 3.2mm S-down custom switch emits deadzoneHint & polarityWarning", [Boo
   eq("normalizeHex validates 6-digit hex and falls back cleanly", [
     normalizeHex("#AAbbCC", "#000000"), normalizeHex("not-a-color", "#123456"),
   ], ["#aabbcc", "#123456"]);
+
+  // Switch view modes, LED diffuser helpers, and shared key-meta formatters
+  eq("normalizeSwitchView validates modes and defaults to caps-off", [
+    normalizeSwitchView("off"),
+    normalizeSwitchView("badge"),
+    normalizeSwitchView("caps-off"),
+    normalizeSwitchView("always"),
+    normalizeSwitchView("invalid"),
+    normalizeSwitchView(null),
+  ], ["off", "badge", "caps-off", "always", "caps-off", "caps-off"]);
+  eq("resolveSwitchDisplay maps view modes cleanly across Switches, Actuation, and Lighting", [
+    resolveSwitchDisplay("off", true, "switches"),
+    resolveSwitchDisplay("badge", true, "lighting"),
+    resolveSwitchDisplay("caps-off", true, "switches"),
+    resolveSwitchDisplay("caps-off", true, "actuation"),
+    resolveSwitchDisplay("always", true, "lighting"),
+    resolveSwitchDisplay("always", false, "switches"),
+  ], ["none", "badge", "caps-off", "none", "caps-off", "none"]);
+  eq("diffuserRectFor, isRgbLit, rgbCss, and rgbToHex handle housing shapes and bounds", [
+    diffuserRectFor("square"),
+    diffuserRectFor("ufo"),
+    isRgbLit([0, 0, 0]),
+    isRgbLit([6, 6, 6]),
+    isRgbLit([0, 25, 0]),
+    rgbCss([10, 20, 30]),
+    rgbCss(null),
+    rgbToHex([59, 130, 246]),
+    rgbToHex([-5, 300, 0]),
+  ], [DIFFUSER_RECT.square, DIFFUSER_RECT.ufo, false, false, true, "rgb(10,20,30)", null, "#3b82f6", "#00ff00"]);
+  const advList = [
+    { type: "socd" as const, key: "a", other: "d", mode: 0 },
+    { type: "mod_tap" as const, key: "caps", tap: 0x29, hold: 0xe0, holdMs: 200 },
+  ];
+  const socdOnD = advancedForKey(advList, "d");
+  eq("advancedForKey and formatAdvancedKey resolve both primary and paired keys", [
+    advancedShortBadge(socdOnD),
+    formatAdvancedKey(socdOnD, "d", (id) => id.toUpperCase()),
+    formatAdvancedKey(advancedForKey(advList, "caps"), "caps", (id) => id.toUpperCase()),
+    advancedForKey(advList, "w"),
+  ], ["SOCD", "SOCD (A)", "Mod-Tap", null]);
+  eq("formatRapidTrigger, formatDeadzone, and remapCodeForKey format per-key metadata consistently", [
+    formatRapidTrigger({ rt: false, rtPress: 0.2, rtRelease: 0.2 }),
+    formatRapidTrigger({ rt: true, rtPress: 0.2, rtRelease: 0.2 }),
+    formatRapidTrigger({ rt: true, rtPress: 0.2, rtRelease: 0.4 }, { spaced: true, unit: true }),
+    formatDeadzone({ topDeadzone: 0, bottomDeadzone: 0 }),
+    formatDeadzone({ topDeadzone: 0.1, bottomDeadzone: 0.2 }),
+    remapCodeForKey({ layer: 0, map: { w: 0x1a, a: 0x05 } }, "w", () => 0x1a),
+    remapCodeForKey({ layer: 0, map: { w: 0x1a, a: 0x05 } }, "a", () => 0x04),
+  ], ["", "0.20", "0.20 / 0.40 mm", null, "0.10 / 0.20 mm", null, 0x05]);
+
+  // Real-time board lighting preview renderer (Static, Custom per-key, Off, animated effects)
+  const previewPts = keyCenters(def.layout).slice(0, 4);
+  const mkLighting = (patch: Partial<Parameters<typeof renderLightingPreview>[1]["settings"]>) => ({
+    settings: {
+      on: true,
+      effect: 0,
+      brightness: 4,
+      speed: 2,
+      direction: false,
+      sleepMinutes: 0,
+      staticColor: 0,
+      effectColor: 0,
+      colors: [[255, 0, 0], [0, 255, 0], [0, 0, 255]] as [number, number, number][],
+      superResponse: false,
+      ...patch,
+    },
+    effects: ["Static", "Wave", "Breathing", "Ripple", "Circle Wave", "Raindrop", "Custom (per-key)"],
+    staticEffect: 0,
+    customEffect: 6,
+    maxBrightness: 4,
+    maxSpeed: 4,
+    sleepOptions: [0],
+  });
+  const offFrame = renderLightingPreview(previewPts, mkLighting({ on: false }), 0);
+  const staticRed = renderLightingPreview(previewPts, mkLighting({ effect: 0, staticColor: 0, brightness: 4 }), 0);
+  const staticHalf = renderLightingPreview(previewPts, mkLighting({ effect: 0, staticColor: 1, brightness: 2 }), 0);
+  const customFrame = renderLightingPreview(
+    previewPts,
+    mkLighting({ effect: 6, brightness: 4 }),
+    0,
+    { [previewPts[0].id]: [12, 34, 56] },
+  );
+  const waveInfo = mkLighting({ effect: 1 });
+  const waveT0 = renderLightingPreview(previewPts, waveInfo, 0);
+  const waveT1 = renderLightingPreview(previewPts, waveInfo, 0.35);
+  eq("lighting-preview classifies Static/Custom/Off/animated effects and renders accurate frames", [
+    classifyLightingEffect(mkLighting({ on: false })),
+    classifyLightingEffect(mkLighting({ effect: 0 })),
+    classifyLightingEffect(mkLighting({ effect: 6 })),
+    classifyLightingEffect(mkLighting({ effect: 2 })),
+    classifyLightingEffect(mkLighting({ effect: 3 })),
+    classifyLightingEffect(mkLighting({ effect: 4 })),
+    classifyLightingEffect(mkLighting({ effect: 5 })),
+    isAnimatedLightingPreview(mkLighting({ effect: 0 })),
+    isAnimatedLightingPreview(waveInfo),
+    previewSpeedHz({ speed: 4 }, 4) > previewSpeedHz({ speed: 0 }, 4),
+    offFrame[previewPts[0].id],
+    staticRed[previewPts[0].id],
+    staticHalf[previewPts[0].id],
+    customFrame[previewPts[0].id],
+    customFrame[previewPts[1].id],
+    JSON.stringify(waveT0) !== JSON.stringify(waveT1),
+  ], [
+    "off", "static", "custom", "breathing", "ripple", "circle", "rain",
+    false, true, true,
+    [0, 0, 0], [255, 0, 0], [0, 128, 0], [12, 34, 56], [0, 0, 0], true,
+  ]);
 }
 
 console.log(`epomaker driver: ${pass} passed, ${fails.length} failed`);

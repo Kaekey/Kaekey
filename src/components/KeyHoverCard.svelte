@@ -5,6 +5,7 @@
     formatDeadzone,
     formatRapidTrigger,
     remapCodeForKey,
+    rgbCss,
   } from "../lib/key-meta";
   import { app } from "../lib/state.svelte";
   import { fmt, rgbToHex } from "../lib/util";
@@ -38,7 +39,7 @@
     return app.remap.layer > 0 ? `${name} (L${app.remap.layer})` : name;
   });
 
-  const rgb = $derived(pageId === "lighting" ? app.liveColors[keyId] : undefined);
+  const rgb = $derived(pageId === "lighting" ? app.displayedKeyColor(keyId) : undefined);
   const rgbHex = $derived(rgb ? rgbToHex(rgb).toUpperCase() : null);
 
   const rtValue = $derived(settings ? (formatRapidTrigger(settings, { spaced: true, unit: true }) || "Off") : null);
@@ -67,7 +68,7 @@
 >
   <div class="khc-left">
     {#if sw}
-      <SwitchIcon {sw} size={44} />
+      <SwitchIcon {sw} led={rgb} size={44} />
       <div class="khc-sw-name">{sw.name}</div>
       {#if presetId != null}
         <div class="khc-sw-meta">Preset #{presetId}</div>
@@ -112,7 +113,7 @@
       {#if sw && (pageId === "switches" || !settings)}
         {#if sw.travelMm > 0}
           <dt>Travel</dt>
-          <dd>{sw.travelMm.toFixed(2)} mm</dd>
+          <dd>{fmt(sw.travelMm)} mm</dd>
         {/if}
         {#if sw.bottomFluxGs > 0}
           <dt>Flux</dt>
@@ -133,7 +134,7 @@
       {#if rgb && rgbHex}
         <dt>Colour</dt>
         <dd class="khc-rgb">
-          <span class="khc-swatch" style:background="rgb({rgb.join(',')})"></span>
+          <span class="khc-swatch" style:background={rgbCss(rgb)}></span>
           <span>{rgbHex}</span>
         </dd>
       {/if}

@@ -1,22 +1,6 @@
 <script lang="ts">
-  import type { SwitchVisual } from "../lib/key-meta";
-
-  interface Props {
-    /** Pass a catalog switch directly, or supply individual visual fields below. */
-    sw?: SwitchVisual;
-    /** Stem colour (center MX + cross and dustproof box walls). */
-    stem?: string;
-    /** Outer top-housing colour (falls back to a neutral housing tint if omitted). */
-    housing?: string;
-    /** Clear / frosted polycarbonate housing sheen. */
-    translucent?: boolean;
-    /** Dustproof box-wall collar around the MX cross stem. */
-    boxStem?: boolean;
-    /** Slider collar shape override ("circle" for cylindrical walls, "delta" for rounded-triangle Jade Delta stems). */
-    stemShape?: "cross" | "box" | "circle" | "delta";
-    /** Outer top-housing silhouette ("ufo" for GravaStar's 360° circular skeletal saucer). */
-    housingShape?: "square" | "ufo";
-  }
+  import { DIFFUSER_RECT, type SwitchGlyphProps } from "../lib/key-meta";
+  import SwitchLedOverlay from "./SwitchLedOverlay.svelte";
 
   let {
     sw,
@@ -26,14 +10,16 @@
     boxStem: boxStemProp,
     stemShape: stemShapeProp,
     housingShape: housingShapeProp,
-  }: Props = $props();
+    led,
+  }: SwitchGlyphProps = $props();
 
   const stem = $derived(stemProp ?? sw?.color ?? "#3b82f6");
   const housing = $derived(housingProp ?? sw?.housingColor ?? "#d4d8e2");
   const translucent = $derived(translucentProp ?? sw?.translucent ?? false);
   const boxStem = $derived(boxStemProp ?? sw?.boxStem ?? false);
   const effectiveShape = $derived(stemShapeProp ?? sw?.stemShape ?? (boxStem ? "box" : "cross"));
-  const isUfo = $derived((housingShapeProp ?? sw?.housingShape ?? "square") === "ufo");
+  const housingShape = $derived(housingShapeProp ?? sw?.housingShape ?? "square");
+  const isUfo = $derived(housingShape === "ufo");
 </script>
 
 {#if isUfo}
@@ -107,11 +93,7 @@
 
   <!-- Independent north LED light-guide lens & skeletal dome cutout portholes -->
   <rect
-    x="14.8"
-    y="4.8"
-    width="10.4"
-    height="3.2"
-    rx="1.5"
+    {...DIFFUSER_RECT.ufo}
     fill={translucent ? "rgba(255,255,255,0.62)" : "rgba(255,255,255,0.36)"}
     stroke="rgba(0,0,0,0.28)"
     stroke-width="0.7"
@@ -208,11 +190,7 @@
 
   <!-- North-facing LED diffuser window -->
   <rect
-    x="13"
-    y="6.7"
-    width="14"
-    height="3.6"
-    rx="1.5"
+    {...DIFFUSER_RECT.square}
     fill={translucent ? "rgba(255,255,255,0.52)" : "rgba(0,0,0,0.28)"}
     stroke="rgba(0,0,0,0.24)"
     stroke-width="0.7"
@@ -305,3 +283,6 @@
   <!-- Subtle specular center highlight on stem -->
   <rect x="19.15" y="21.35" width="1.7" height="1.7" rx="0.4" fill="rgba(255,255,255,0.35)" />
 </g>
+{#if led}
+  <SwitchLedOverlay rgb={led} {housingShape} />
+{/if}

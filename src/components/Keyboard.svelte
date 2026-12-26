@@ -5,7 +5,7 @@
 <!-- Draws any keyboard definition. In "select" mode keys can be clicked or dragged across
      to select them (selection lives in app.selection); "view" mode is read-only. -->
 <script lang="ts">
-  import type { SwitchDisplayMode } from "../lib/key-meta";
+  import { isRgbLit, rgbCss, type SwitchDisplayMode } from "../lib/key-meta";
   import type { OverlayFn } from "../lib/overlay";
   import { app } from "../lib/state.svelte";
   import type { CatalogSwitch } from "../lib/switch-catalog";
@@ -13,6 +13,7 @@
   import { inkFor } from "../lib/util";
   import KeyHoverCard from "./KeyHoverCard.svelte";
   import SwitchGlyph from "./SwitchGlyph.svelte";
+  import SwitchLedOverlay from "./SwitchLedOverlay.svelte";
 
   let { def, overlay, mode = "select", switchDisplay = "none", pageId }: {
     def: KeyboardDefinition;
@@ -215,17 +216,21 @@
       {#each keys as k (k.id)}
         {@const o = overlay?.(k.id) ?? {}}
         {@const selected = app.selection.has(k.id)}
-        {@const swIdx = showSwitchArt && !o.bg ? switchSprite.keySymbol.get(k.id) : undefined}
+        {@const swIdx = showSwitchArt ? switchSprite.keySymbol.get(k.id) : undefined}
+        {@const swObj = swIdx !== undefined ? switchSprite.symbols[swIdx] : undefined}
         {@const capsOff = switchDisplay === "caps-off" && swIdx !== undefined}
         {@const swBadge = switchDisplay === "badge" && swIdx !== undefined}
+        {@const ledLit = isRgbLit(o.bg)}
         <button type="button" class="key" data-id={k.id}
           class:selected class:lit={!!o.bg} class:tinted={!!o.tint && !capsOff}
           class:caps-off={capsOff} class:sw-badge={swBadge}
+          class:led-on={capsOff && ledLit}
+          class:led-translucent={capsOff && ledLit && !!swObj?.translucent}
           class:has-dot={o.dot} class:has-sw={o.sw && !capsOff && !swBadge}
           aria-label={o.tooltip ? `${k.title}, ${o.tooltip}` : k.title}
           aria-pressed={selectable ? selected : undefined}
           style:--x={k.x} style:--y={k.y} style:--w={k.w} style:--h={k.h} style:--fill={o.fill ?? 0}
-          style:--key-bg={o.bg ? `rgb(${o.bg.join(",")})` : null} style:--key-ink={o.bg ? inkFor(o.bg) : null}
+          style:--key-bg={rgbCss(o.bg)} style:--key-ink={o.bg ? inkFor(o.bg) : null}
           style:--key-tint={o.tint ?? null}
           onkeydown={(e) => keydown(e, k.id)}>
           <span class="fill"></span>
@@ -238,6 +243,7 @@
             {/if}
             <svg class="key-sw-art" viewBox="0 0 40 40" aria-hidden="true" focusable="false">
               <use href="#kb-sw-{boardUid}-{swIdx}" />
+              <SwitchLedOverlay rgb={o.bg} housingShape={swObj?.housingShape} />
             </svg>
           {/if}
           <span class="key-label">{k.label}</span>
@@ -247,6 +253,7 @@
           {#if swBadge}
             <svg class="key-sw-badge" viewBox="0 0 40 40" aria-hidden="true" focusable="false">
               <use href="#kb-sw-{boardUid}-{swIdx}" />
+              <SwitchLedOverlay rgb={o.bg} housingShape={swObj?.housingShape} compact />
             </svg>
           {:else if o.sw && !capsOff}
             <span class="key-sw"></span>

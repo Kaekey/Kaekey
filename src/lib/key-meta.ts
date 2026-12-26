@@ -1,10 +1,11 @@
 // Pure per-key metadata formatting & keyboard switch-view resolution helpers.
-// Shared between Keyboard overlays (pages/index.ts), KeyHoverCard, and App so
-// advanced-key labels, RT/deadzone formatting, and switch-view rules have one source of truth.
+// Shared between Keyboard overlays (pages/index.ts), KeyHoverCard, SwitchGlyph/SwitchIcon,
+// and App so switch geometry, advanced-key labels, RT/deadzone formatting, and view rules
+// have a single source of truth.
 
 import type { CatalogSwitch } from "./switch-catalog";
-import type { AdvancedKey, KeyMap, KeySettings } from "./types";
-import { fmt } from "./util";
+import type { AdvancedKey, KeyMap, KeySettings, Rgb } from "./types";
+import { fmt } from "./util.ts";
 
 /** Visual fields needed to draw a top-down switch graphic. */
 export type SwitchVisual = Pick<
@@ -12,17 +13,60 @@ export type SwitchVisual = Pick<
   "color" | "housingColor" | "translucent" | "boxStem" | "stemShape" | "housingShape"
 >;
 
+/** Shared prop contract for SwitchGlyph and SwitchIcon (DRY single source of truth). */
+export interface SwitchGlyphProps {
+  /** Pass a catalog switch directly, or supply individual visual fields below. */
+  sw?: SwitchVisual;
+  /** Stem colour (center MX + cross and dustproof box walls). */
+  stem?: string;
+  /** Outer top-housing colour (falls back to a neutral housing tint if omitted). */
+  housing?: string;
+  /** Clear / frosted polycarbonate housing sheen. */
+  translucent?: boolean;
+  /** Dustproof box-wall collar around the MX cross stem. */
+  boxStem?: boolean;
+  /** Slider collar shape override ("circle" for cylindrical walls, "delta" for rounded-triangle Jade Delta stems). */
+  stemShape?: "cross" | "box" | "circle" | "delta";
+  /** Outer top-housing silhouette ("ufo" for GravaStar's 360° circular skeletal saucer). */
+  housingShape?: "square" | "ufo";
+  /** Optional live RGB colour illuminated through the north-facing LED diffuser lens. */
+  led?: Rgb | null;
+}
+
 /** User preference for how switch graphics appear on the on-screen keyboard. */
 export type SwitchViewMode = "off" | "badge" | "caps-off" | "always";
 
 /** Concrete per-page rendering mode passed into Keyboard.svelte. */
 export type SwitchDisplayMode = "none" | "badge" | "caps-off";
 
+/** Exact SVG viewBox (0 0 40 40) geometry for each housing's north-facing LED diffuser lens. */
+export const DIFFUSER_RECT = {
+  square: { x: 13, y: 6.7, width: 14, height: 3.6, rx: 1.5 },
+  ufo: { x: 14.8, y: 4.8, width: 10.4, height: 3.2, rx: 1.5 },
+} as const;
+
+export type DiffuserRect = (typeof DIFFUSER_RECT)[keyof typeof DIFFUSER_RECT];
+
+/** Return the LED diffuser geometry matching a switch housing silhouette. */
+export function diffuserRectFor(housingShape?: "square" | "ufo"): DiffuserRect {
+  return housingShape === "ufo" ? DIFFUSER_RECT.ufo : DIFFUSER_RECT.square;
+}
+
+/** True when an RGB triplet is bright enough to illuminate a switch diffuser lens. */
+export function isRgbLit(rgb?: Rgb | null): rgb is Rgb {
+  return !!rgb && rgb[0] + rgb[1] + rgb[2] > 18;
+}
+
+/** Format an RGB tuple as a CSS `rgb(...)` string, or null when absent. */
+export function rgbCss(rgb?: Rgb | null): string | null {
+  return rgb ? `rgb(${rgb[0]},${rgb[1]},${rgb[2]})` : null;
+}
+
 export const SWITCH_VIEW_OPTIONS: { id: SwitchViewMode; label: string; title: string }[] = [
   { id: "off", label: "Off", title: "Classic keycaps without switch graphics" },
   { id: "badge", label: "Badges", title: "Keycaps on with a mini switch icon in the corner" },
   { id: "caps-off", label: "Caps off", title: "Exposed switches on the Switches tab only" },
-  { id: "always", label: "All tabs", title: "Exposed switches on all tabs (except Lighting)" },
+  { id: "always", label: "All tabs", title: "Exposed switches on all tabs, including RGB through switch diffusers on Lighting" },
 ];
 
 const VALID_SWITCH_VIEWS = new Set<string>(SWITCH_VIEW_OPTIONS.map((o) => o.id));
