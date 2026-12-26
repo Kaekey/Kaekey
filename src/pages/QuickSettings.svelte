@@ -97,7 +97,7 @@
     <Card title="Quick presets">
       <div class="preset-grid">
         {#each QUICK_PRESETS as p (p.id)}
-          <div class="preset-card">
+          <div class="preset-cell">
             <div class="preset-top">
               <strong>{p.name}</strong>
               <button type="button" class="btn small primary" disabled={applyingPreset !== null}
@@ -105,15 +105,15 @@
                 {applyingPreset === p.id ? "Applying…" : "Apply"}
               </button>
             </div>
-            <div class="preset-tags">
+            <ul class="preset-specs">
               {#each p.highlights as h}
-                <span class="preset-tag">{h}</span>
+                <li>{h}</li>
               {/each}
-            </div>
+            </ul>
             {#if p.supportsSocdOption && supportsSocd}
               <label class="preset-opt">
                 <input type="checkbox" bind:checked={includeSocd} />
-                <span>Also enable A/D SOCD (Snap Tap) <small class="muted">— restricted in CS2</small></span>
+                <span>Include A/D SOCD <small class="muted">(restricted in CS2)</small></span>
               </label>
             {/if}
           </div>
@@ -149,21 +149,19 @@
 <style>
   .preset-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-    gap: 10px;
-  }
-  .preset-card {
-    display: grid;
-    gap: 8px;
-    align-content: start;
-    padding: 12px 14px;
-    border-radius: var(--radius);
+    grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+    gap: 1px;
+    background: var(--line);
     border: 1px solid var(--line);
-    background: var(--panel-2);
-    transition: border-color .15s;
+    border-radius: var(--radius-s);
+    overflow: hidden;
   }
-  .preset-card:hover {
-    border-color: color-mix(in oklab, var(--accent) 55%, var(--line));
+  .preset-cell {
+    display: grid;
+    gap: 10px;
+    align-content: start;
+    padding: 13px 14px;
+    background: var(--panel);
   }
   .preset-top {
     display: flex;
@@ -171,15 +169,15 @@
     justify-content: space-between;
     gap: 8px;
   }
-  .preset-tags { display: flex; flex-wrap: wrap; gap: 5px; }
-  .preset-tag {
-    font-size: 11.5px;
-    padding: 2px 7px;
-    border-radius: var(--radius-tag);
-    background: var(--panel);
-    border: 1px solid var(--line);
+  .preset-specs {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    gap: 3px;
+    font-size: 12.5px;
     color: var(--muted);
-    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
   }
   .preset-opt {
     display: flex;
@@ -187,7 +185,7 @@
     gap: 7px;
     font-size: 12px;
     color: var(--text);
-    padding-top: 4px;
+    padding-top: 8px;
     border-top: 1px solid var(--line);
     cursor: pointer;
   }

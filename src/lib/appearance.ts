@@ -3,7 +3,10 @@
 
 import { hexToRgb, inkFor } from "./util.ts";
 
+export type AccentMode = "solid" | "gradient";
 export type AccentPresetId = "blue" | "violet" | "cyan" | "emerald" | "crimson" | "amber" | "rose" | "custom";
+export type GradientPresetId = "ocean" | "kaekey" | "sunset" | "sakura" | "aurora" | "solar" | "cobalt" | "custom";
+export type GradientAngle = 45 | 90 | 135 | 180;
 export type SurfacePresetId = "default" | "oled" | "nord" | "warm" | "forest" | "custom";
 export type CornerStyle = "sharp" | "crisp" | "rounded";
 
@@ -12,6 +15,14 @@ export interface AccentPreset {
   name: string;
   accent: string;
   accent2: string;
+}
+
+export interface GradientPreset {
+  id: Exclude<GradientPresetId, "custom">;
+  name: string;
+  from: string;
+  to: string;
+  angle: GradientAngle;
 }
 
 export interface SurfacePreset {
@@ -35,21 +46,29 @@ export interface CornerPreset {
 }
 
 export interface AppearancePrefs {
+  accentMode: AccentMode;
   accentId: AccentPresetId;
   customAccent: string;
+  gradientId: GradientPresetId;
+  customGradientFrom: string;
+  customGradientTo: string;
+  customGradientAngle: GradientAngle;
   surfaceId: SurfacePresetId;
   customBg: string;
   corners: CornerStyle;
-  gradients: boolean;
 }
 
 export const DEFAULT_APPEARANCE: AppearancePrefs = {
+  accentMode: "solid",
   accentId: "blue",
   customAccent: "#3b82f6",
+  gradientId: "ocean",
+  customGradientFrom: "#3b82f6",
+  customGradientTo: "#22b8cf",
+  customGradientAngle: 135,
   surfaceId: "default",
   customBg: "#141518",
   corners: "crisp",
-  gradients: false,
 };
 
 export const ACCENT_PRESETS: readonly AccentPreset[] = [
@@ -60,6 +79,23 @@ export const ACCENT_PRESETS: readonly AccentPreset[] = [
   { id: "crimson", name: "Crimson", accent: "#e5485f", accent2: "#fb923c" },
   { id: "amber", name: "Amber", accent: "#d98218", accent2: "#fb7185" },
   { id: "rose", name: "Sakura", accent: "#db4d8e", accent2: "#a78bfa" },
+];
+
+export const GRADIENT_PRESETS: readonly GradientPreset[] = [
+  { id: "ocean", name: "Ocean", from: "#3b82f6", to: "#22b8cf", angle: 135 },
+  { id: "kaekey", name: "Kaekey", from: "#8b6cff", to: "#2fd5b5", angle: 135 },
+  { id: "sunset", name: "Sunset", from: "#e5485f", to: "#fb923c", angle: 135 },
+  { id: "sakura", name: "Sakura", from: "#db4d8e", to: "#a78bfa", angle: 135 },
+  { id: "aurora", name: "Aurora", from: "#2ea875", to: "#22d3ee", angle: 135 },
+  { id: "solar", name: "Solar", from: "#f59e0b", to: "#ec4899", angle: 135 },
+  { id: "cobalt", name: "Cobalt", from: "#6366f1", to: "#06b6d4", angle: 135 },
+];
+
+export const GRADIENT_ANGLES: readonly { value: GradientAngle; icon: string; label: string }[] = [
+  { value: 135, icon: "↘", label: "Diagonal down-right (135°)" },
+  { value: 90, icon: "→", label: "Horizontal (90°)" },
+  { value: 180, icon: "↓", label: "Vertical (180°)" },
+  { value: 45, icon: "↗", label: "Diagonal up-right (45°)" },
 ];
 
 export const SURFACE_PRESETS: readonly SurfacePreset[] = [
@@ -77,10 +113,24 @@ export const CORNER_STYLES: readonly CornerPreset[] = [
 ];
 
 const HEX_RE = /^#[0-9a-f]{6}$/i;
+const GRADIENT_IDS = new Set<string>([...GRADIENT_PRESETS.map((g) => g.id), "custom"]);
 
 export function normalizeHex(hex: string | null | undefined, fallback: string): string {
   const s = (hex ?? "").trim();
   return HEX_RE.test(s) ? s.toLowerCase() : fallback;
+}
+
+export function normalizeAccentMode(val: unknown): AccentMode {
+  return val === "gradient" ? "gradient" : "solid";
+}
+
+export function normalizeGradientId(val: unknown): GradientPresetId {
+  return typeof val === "string" && GRADIENT_IDS.has(val) ? (val as GradientPresetId) : DEFAULT_APPEARANCE.gradientId;
+}
+
+export function normalizeGradientAngle(val: unknown): GradientAngle {
+  const n = Number(val);
+  return n === 45 || n === 90 || n === 135 || n === 180 ? n : DEFAULT_APPEARANCE.customGradientAngle;
 }
 
 export function normalizeCornerStyle(val: unknown): CornerStyle {
@@ -105,7 +155,7 @@ export function hexLuminance(hex: string): number {
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 }
 
-/** Shift a hex colour's hue subtly to build a harmonious secondary stop (used when gradients are enabled). */
+/** Shift a hex colour's hue subtly to build a harmonious secondary stop for two-curve diagrams. */
 function shiftCompanion(hex: string): string {
   const [r, g, b] = hexToRgb(hex).map((v) => v / 255);
   const max = Math.max(r, g, b);
@@ -138,7 +188,7 @@ function shiftCompanion(hex: string): string {
 
 /** All CSS custom properties that appearance overrides may set. */
 export const APPEARANCE_CSS_KEYS = [
-  "--accent", "--accent-2", "--accent-ink", "--accent-soft",
+  "--accent", "--accent-2", "--accent-ink", "--accent-soft", "--accent-gradient", "--accent-angle",
   "--bg", "--bg-elev", "--panel", "--panel-2", "--line",
   "--text", "--muted", "--faint",
   "--key", "--key-top", "--key-text", "--case",
@@ -150,12 +200,12 @@ export interface ResolvedAppearance {
   themeColor: string;
   /** Effective color-scheme implied by a custom background (null when using default/preset). */
   forcedScheme: "dark" | "light" | null;
-  /** Whether optional thematic gradients are enabled. */
+  /** Whether an accent gradient is active. */
   gradients: boolean;
 }
 
 /**
- * Compute CSS variable overrides for the active accent, surface, corner, and gradient preferences.
+ * Compute CSS variable overrides for the active accent (solid or gradient), surface, and corner preferences.
  * Automatically preserves readable text contrast even when custom colours are chosen.
  */
 export function computeAppearance(
@@ -163,9 +213,31 @@ export function computeAppearance(
   effectiveMode: "dark" | "light",
 ): ResolvedAppearance {
   const vars: ResolvedAppearance["vars"] = {};
+  const isGradient = normalizeAccentMode(prefs.accentMode) === "gradient";
 
-  // ---- Accent ----
-  if (prefs.accentId === "custom") {
+  // ---- Accent (Solid or Gradient) ----
+  if (isGradient) {
+    let from: string;
+    let to: string;
+    let angle: GradientAngle;
+    if (prefs.gradientId === "custom") {
+      from = normalizeHex(prefs.customGradientFrom, DEFAULT_APPEARANCE.customGradientFrom);
+      to = normalizeHex(prefs.customGradientTo, DEFAULT_APPEARANCE.customGradientTo);
+      angle = normalizeGradientAngle(prefs.customGradientAngle);
+    } else {
+      const preset = GRADIENT_PRESETS.find((g) => g.id === prefs.gradientId) ?? GRADIENT_PRESETS[0];
+      from = preset.from;
+      to = preset.to;
+      angle = preset.angle;
+    }
+    const mid = mixHex(from, to, 0.5);
+    vars["--accent"] = from;
+    vars["--accent-2"] = to;
+    vars["--accent-angle"] = `${angle}deg`;
+    vars["--accent-gradient"] = `linear-gradient(${angle}deg, ${from}, ${to})`;
+    vars["--accent-ink"] = inkFor(hexToRgb(mid));
+    vars["--accent-soft"] = `color-mix(in oklab, ${from} 16%, transparent)`;
+  } else if (prefs.accentId === "custom") {
     const accent = normalizeHex(prefs.customAccent, DEFAULT_APPEARANCE.customAccent);
     vars["--accent"] = accent;
     vars["--accent-2"] = shiftCompanion(accent);
@@ -236,12 +308,12 @@ export function computeAppearance(
     vars["--radius-frame"] = preset.radiusFrame;
   }
 
-  return { vars, themeColor, forcedScheme, gradients: Boolean(prefs.gradients) };
+  return { vars, themeColor, forcedScheme, gradients: isGradient };
 }
 
 export function isDefaultAppearance(prefs: AppearancePrefs): boolean {
-  return prefs.accentId === DEFAULT_APPEARANCE.accentId
+  return normalizeAccentMode(prefs.accentMode) === DEFAULT_APPEARANCE.accentMode
+    && prefs.accentId === DEFAULT_APPEARANCE.accentId
     && prefs.surfaceId === DEFAULT_APPEARANCE.surfaceId
-    && normalizeCornerStyle(prefs.corners) === DEFAULT_APPEARANCE.corners
-    && !prefs.gradients;
+    && normalizeCornerStyle(prefs.corners) === DEFAULT_APPEARANCE.corners;
 }

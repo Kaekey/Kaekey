@@ -513,7 +513,7 @@
         <SwitchIcon stem={sw.color} housing={sw.housingColor} translucent={sw.translucent} boxStem={sw.boxStem} stemShape={sw.stemShape} housingShape={sw.housingShape} size={38} />
         <div class="grow" style="min-width: 0">
           <div class="sw-name" title={sw.name}>{sw.name}</div>
-          <div class="muted small">{sw.brand}{#if sw.forceRange} · {sw.forceRange}{/if}</div>
+          <div class="muted small">{sw.brand}{#if sw.forceRange}, {sw.forceRange}{/if}</div>
         </div>
       </div>
       <div class="row" style="gap: 4px; flex: none">
@@ -533,17 +533,17 @@
     </div>
 
     <div class="sw-specs">
-      {#if sw.travelMm > 0}<span class="sw-pill">{sw.travelMm.toFixed(2)} mm</span>{/if}
+      {#if sw.travelMm > 0}<span class="sw-spec">{sw.travelMm.toFixed(2)} mm</span>{/if}
       {#if sw.bottomFluxGs > 0}
-        <span class="sw-pill" title={pcbNonDefault && sw.origin !== "native"
-          ? `Nominal ${sw.initFluxGs}→${sw.bottomFluxGs} Gs (1.6 mm PCB) · Effective ~${match.effectiveInitFluxGs}→${match.effectiveBottomFluxGs} Gs at ${app.pcbThicknessMm.toFixed(2)} mm PCB`
+        <span class="sw-spec" title={pcbNonDefault && sw.origin !== "native"
+          ? `Nominal ${sw.initFluxGs}–${sw.bottomFluxGs} Gs (1.6 mm PCB), effective ~${match.effectiveInitFluxGs}–${match.effectiveBottomFluxGs} Gs at ${app.pcbThicknessMm.toFixed(2)} mm PCB`
           : undefined}>
-          {sw.initFluxGs}→{sw.bottomFluxGs} Gs{#if pcbNonDefault && sw.origin !== "native"} · ~{match.effectiveBottomFluxGs}{/if}
+          {sw.initFluxGs}–{sw.bottomFluxGs} Gs{#if pcbNonDefault && sw.origin !== "native"} (~{match.effectiveBottomFluxGs}){/if}
         </span>
       {/if}
-      <span class="sw-pill">{SOUND_LABELS[sw.sound].split(" / ")[0]}</span>
+      <span class="sw-spec">{SOUND_LABELS[sw.sound].split(" / ")[0]}</span>
       {#if hasCatalog}
-        <span class="sw-pill" class:warn-pill={sw.polarity === "S-down"}>{sw.polarity}</span>
+        <span class="sw-spec" class:warn-spec={sw.polarity === "S-down"}>{sw.polarity}</span>
       {/if}
     </div>
 
@@ -597,12 +597,7 @@
     <SelectionHint what="the installed magnetic switch" />
 
     <div class="grid two">
-      <Card title="Installed on board"
-        desc={!hasCatalog
-          ? "Click any installed switch below to select all keys currently assigned to it."
-          : app.driver?.switchesGlobal
-            ? `This keyboard exposes ${plural(nativePresets.length, "native LUT curve")} globally across all onboard profiles. Third-party and custom switches automatically map to their closest calibration curve.`
-            : `This keyboard exposes ${plural(nativePresets.length, "native LUT curve")} in firmware. Third-party and custom switches automatically map to their closest calibration curve.`}>
+      <Card title="Installed on board">
         {#snippet help()}
           <HelpTip term="Firmware LUT curves" diagram="lut"
             text="Hall-effect sensors read magnetic strength in Gauss (Gs), not millimetres. A Look-Up Table (LUT) converts each switch's magnetic field into exact travel distance. Picking the closest LUT ensures 1.00 mm really means 1.00 mm."
@@ -617,7 +612,7 @@
                 title={active ? `Click to deselect ${item.keys.length} keys` : `Click to select all ${item.keys.length} keys using ${item.sw.name}`}>
                 <SwitchIcon stem={item.sw.color} housing={item.sw.housingColor} translucent={item.sw.translucent} boxStem={item.sw.boxStem} stemShape={item.sw.stemShape} housingShape={item.sw.housingShape} size={18} />
                 <span class="sw-legend-name">{item.sw.name}</span>
-                <span class="muted small">#{item.presetId} · {item.keys.length}</span>
+                <span class="muted small">#{item.presetId} ({item.keys.length})</span>
               </button>
             {/each}
           </div>
@@ -638,12 +633,14 @@
             <span class="row" style="gap: 6px">
               <span>Inspecting <strong>{app.keyName(fitKeyId)}</strong></span>
               {#if fitSwitch}
-                <span>·</span>
                 <SwitchIcon stem={fitSwitch.color} housing={fitSwitch.housingColor} translucent={fitSwitch.translucent} boxStem={fitSwitch.boxStem} stemShape={fitSwitch.stemShape} housingShape={fitSwitch.housingShape} size={18} />
                 <span>{fitSwitch.name}</span>
               {/if}
             </span>
-            <span class="muted">Preset #{fitPresetId} · Peak {fmt(fitPeak)} mm</span>
+            <span class="row muted" style="gap: 10px">
+              <span>Preset #{fitPresetId}</span>
+              <span>Peak {fmt(fitPeak)} mm</span>
+            </span>
           </div>
           <Meter label="Live" value={fitCurrent} max={maxTravel} mark={app.settings?.[fitKeyId]?.actuation} on={fitCurrent >= (app.settings?.[fitKeyId]?.actuation ?? maxTravel)} />
           <Meter label="Peak" value={fitPeak} max={maxTravel} />
@@ -661,7 +658,7 @@
               </div>
               <div class="row" style="gap: 6px">
                 <span class="badge" class:ok={!pcbNonDefault} class:exp={pcbNonDefault}>
-                  {app.pcbThicknessMm.toFixed(2)} mm · {pcbScalePct === 0 ? "0%" : pcbScalePct > 0 ? `+${pcbScalePct}%` : `${pcbScalePct}%`} flux
+                  {app.pcbThicknessMm.toFixed(2)} mm ({pcbScalePct === 0 ? "0%" : pcbScalePct > 0 ? `+${pcbScalePct}%` : `${pcbScalePct}%`} flux)
                 </span>
                 <button type="button" class="btn small ghost" onclick={() => (pcbProbeOpen = !pcbProbeOpen)}>
                   {pcbProbeOpen ? "Hide probe" : "Detect depth"}
@@ -1376,12 +1373,10 @@
     gap: 10px;
   }
   .sw-filter-label {
-    font-size: 12px;
-    font-weight: 650;
-    text-transform: uppercase;
-    letter-spacing: .04em;
+    font-size: 12.5px;
+    font-weight: 600;
     color: var(--muted);
-    padding-top: 6px;
+    padding-top: 5px;
   }
   .sw-chip-group {
     display: flex;
@@ -1628,20 +1623,16 @@
   .sw-specs {
     display: flex;
     flex-wrap: wrap;
-    gap: 5px;
+    gap: 4px 10px;
   }
-  .sw-pill {
-    font-size: 11.5px;
-    padding: 2px 7px;
-    border-radius: var(--radius-xs);
-    background: var(--bg);
-    border: 1px solid var(--line);
+  .sw-spec {
+    font-size: 12px;
     color: var(--muted);
     font-variant-numeric: tabular-nums;
   }
-  .sw-pill.warn-pill {
-    border-color: var(--err);
+  .sw-spec.warn-spec {
     color: var(--err);
+    font-weight: 600;
   }
   .sw-notes {
     margin: 0;
@@ -1653,10 +1644,8 @@
     display: flex;
     align-items: center;
     gap: 7px;
-    padding: 6px 8px;
-    border-radius: var(--radius-s);
-    background: var(--panel);
-    border: 1px solid var(--line);
+    padding-top: 8px;
+    border-top: 1px solid var(--line);
     margin-top: auto;
   }
   .sw-hint {

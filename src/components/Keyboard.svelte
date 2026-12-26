@@ -29,7 +29,7 @@
   const rows = $derived(Math.max(def.layout.length, ...keys.map((k) => k.y + k.h)));
 
   let width = $state(0);
-  const u = $derived(Math.max(26, Math.min(58, Math.floor((width - 40) / cols))));
+  const u = $derived(Math.max(20, Math.min(58, Math.floor((width - 28) / cols))));
   const selectable = $derived(mode === "select");
 
   let frameEl: HTMLDivElement | undefined;

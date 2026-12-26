@@ -1,7 +1,15 @@
 // Global app state (Svelte 5 runes) and the actions that change it.
 
 import { SvelteSet } from "svelte/reactivity";
-import { DEFAULT_APPEARANCE, normalizeCornerStyle, normalizeHex, type AppearancePrefs } from "./appearance";
+import {
+  DEFAULT_APPEARANCE,
+  normalizeAccentMode,
+  normalizeCornerStyle,
+  normalizeGradientAngle,
+  normalizeGradientId,
+  normalizeHex,
+  type AppearancePrefs,
+} from "./appearance";
 import { type Driver, FeatureNotImplemented } from "./drivers/base";
 import type { Connection, DriverEntry, PairedDevice } from "./drivers/registry";
 import { formatEpomakerKeycode } from "./epomaker-macro";
@@ -137,13 +145,18 @@ class AppState {
       const raw = store.get("appearance");
       const parsed = raw ? JSON.parse(raw) : null;
       if (!parsed || typeof parsed !== "object") return { ...DEFAULT_APPEARANCE };
+      const legacyGrad = parsed.accentMode === undefined && parsed.gradients === true;
       return {
+        accentMode: legacyGrad ? "gradient" : normalizeAccentMode(parsed.accentMode),
         accentId: parsed.accentId ?? DEFAULT_APPEARANCE.accentId,
         customAccent: normalizeHex(parsed.customAccent, DEFAULT_APPEARANCE.customAccent),
+        gradientId: normalizeGradientId(parsed.gradientId),
+        customGradientFrom: normalizeHex(parsed.customGradientFrom, DEFAULT_APPEARANCE.customGradientFrom),
+        customGradientTo: normalizeHex(parsed.customGradientTo, DEFAULT_APPEARANCE.customGradientTo),
+        customGradientAngle: normalizeGradientAngle(parsed.customGradientAngle),
         surfaceId: parsed.surfaceId ?? DEFAULT_APPEARANCE.surfaceId,
         customBg: normalizeHex(parsed.customBg, DEFAULT_APPEARANCE.customBg),
         corners: normalizeCornerStyle(parsed.corners),
-        gradients: Boolean(parsed.gradients),
       };
     } catch {
       return { ...DEFAULT_APPEARANCE };
@@ -810,10 +823,14 @@ class AppState {
     const next: AppearancePrefs = {
       ...this.appearance,
       ...patch,
+      accentMode: normalizeAccentMode(patch.accentMode ?? this.appearance.accentMode),
       customAccent: normalizeHex(patch.customAccent ?? this.appearance.customAccent, DEFAULT_APPEARANCE.customAccent),
+      gradientId: normalizeGradientId(patch.gradientId ?? this.appearance.gradientId),
+      customGradientFrom: normalizeHex(patch.customGradientFrom ?? this.appearance.customGradientFrom, DEFAULT_APPEARANCE.customGradientFrom),
+      customGradientTo: normalizeHex(patch.customGradientTo ?? this.appearance.customGradientTo, DEFAULT_APPEARANCE.customGradientTo),
+      customGradientAngle: normalizeGradientAngle(patch.customGradientAngle ?? this.appearance.customGradientAngle),
       customBg: normalizeHex(patch.customBg ?? this.appearance.customBg, DEFAULT_APPEARANCE.customBg),
       corners: normalizeCornerStyle(patch.corners ?? this.appearance.corners),
-      gradients: Boolean(patch.gradients ?? this.appearance.gradients),
     };
     this.appearance = next;
     store.set("appearance", JSON.stringify(next));
