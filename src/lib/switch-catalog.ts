@@ -28,7 +28,6 @@ export interface SwitchGroup {
   id: string;
   title: string;
   subtitle?: string;
-  accent?: string;
   switches: CatalogSwitch[];
 }
 
@@ -143,7 +142,7 @@ export const SWITCH_PRESET_COLORS: readonly string[] = [
 ];
 
 const EXTENDED_PRESET_PALETTE: readonly string[] = [
-  "#3ddc97", "#22d3ee", "#8b6cff", "#fb923c", "#f472b6", "#38bdf8",
+  "#3ddc97", "#22d3ee", "#3b82f6", "#fb923c", "#f472b6", "#38bdf8",
   "#facc15", "#a78bfa", "#34d399", "#f87171", "#60a5fa", "#c084fc",
 ];
 
@@ -654,13 +653,13 @@ export function matchFirmwarePreset(
 
   let deadzoneHint: string | undefined;
   if (spec.travelMm < 3.35) {
-    deadzoneHint = `Shorter ${spec.travelMm.toFixed(1)} mm travel — add ~0.10–0.20 mm bottom deadzone if bottom-out feels early.`;
+    deadzoneHint = `Shorter ${spec.travelMm.toFixed(1)} mm travel: add ~0.10–0.20 mm bottom deadzone if bottom-out feels early.`;
   } else if (spec.travelMm > 3.85) {
-    deadzoneHint = `Longer ${spec.travelMm.toFixed(1)} mm travel — verify full press in the live fit-check below.`;
+    deadzoneHint = `Longer ${spec.travelMm.toFixed(1)} mm travel: verify full press in the live fit-check below.`;
   } else if (Math.abs(bottomFluxDiffGs) >= 90) {
     deadzoneHint = bottomFluxDiffGs > 0
-      ? "Higher effective bottom flux than preset — check live travel to confirm it doesn't saturate early."
-      : "Lower effective bottom flux than preset — check live travel to confirm full bottom-out range.";
+      ? "Higher effective bottom flux than preset: check live travel to confirm it doesn't saturate early."
+      : "Lower effective bottom flux than preset: check live travel to confirm full bottom-out range.";
   }
 
   return {
@@ -716,7 +715,7 @@ export function estimatePcbDepthFromPeak(params: {
   if (peakMm >= maxT - 0.04) {
     const tip = activePresetId !== highestFlux.nativePresetId
       ? `Temporarily switch this key to #${highestFlux.nativePresetId} ${highestFlux.name.replace("Gateron Magnetic ", "")} (${highestFlux.bottomFluxGs} Gs) and press again so the sensor has headroom to measure exact depth.`
-      : `Your sensor sees ≥${highestFlux.bottomFluxGs} Gs at bottom-out — your PCB is likely 1.2–1.5 mm (thin) or this switch has very high flux.`;
+      : `Your sensor sees ≥${highestFlux.bottomFluxGs} Gs at bottom-out, so your PCB is likely 1.2–1.5 mm (thin) or this switch has very high flux.`;
     return {
       status: "saturated",
       message: `Peak saturated at ${peakMm.toFixed(2)} / ${maxT.toFixed(2)} mm on Preset #${preset.nativePresetId}. ${tip}`,
@@ -726,7 +725,7 @@ export function estimatePcbDepthFromPeak(params: {
   if (frac < 0.45) {
     return {
       status: "too-low",
-      message: `Peak (${peakMm.toFixed(2)} / ${maxT.toFixed(2)} mm) is too low to estimate reliably — press fully to bottom-out and verify the switch is N-pole down.`,
+      message: `Peak (${peakMm.toFixed(2)} / ${maxT.toFixed(2)} mm) is too low to estimate reliably. Press fully to bottom-out and verify the switch is N-pole down.`,
     };
   }
 
@@ -838,40 +837,62 @@ export function sortSwitches(
   });
 }
 
-const ORIGIN_META: readonly { key: SwitchOrigin; title: string; subtitle: string; accent: string }[] = [
-  { key: "native", title: "Native Firmware Presets", subtitle: "Direct factory LUT curves reported by this keyboard's firmware", accent: "#3ddc97" },
-  { key: "custom", title: "Custom Switches", subtitle: "Your saved specs auto-matched to the closest firmware curve", accent: "#ffb547" },
-  { key: "third-party", title: "3rd-Party Magnetic Switches", subtitle: "Community & stock switches funneled to their closest factory curve", accent: "#8b6cff" },
+interface GroupMeta<K extends string> {
+  key: K;
+  title: string;
+  subtitle: string;
+}
+
+const ORIGIN_META: readonly GroupMeta<SwitchOrigin>[] = [
+  { key: "native", title: "Native firmware presets", subtitle: "Direct factory LUT curves reported by this keyboard's firmware" },
+  { key: "custom", title: "Custom switches", subtitle: "Your saved specs auto-matched to the closest firmware curve" },
+  { key: "third-party", title: "3rd-party magnetic switches", subtitle: "Community and stock switches matched to their closest factory curve" },
 ];
 
-const SOUND_META: readonly { key: SoundProfile; title: string; subtitle: string; accent: string }[] = [
-  { key: "thocky", title: "Thocky / Deep", subtitle: "Lower-pitched, full-bodied bottom-out acoustics", accent: "#8b6cff" },
-  { key: "creamy", title: "Creamy / Marbly", subtitle: "Smooth, buttery, mid-pitched poppy bottom-out", accent: "#f472b6" },
-  { key: "clacky", title: "Clacky / Crisp", subtitle: "Bright, snappy stem-pole or hard-housing acoustics", accent: "#22d3ee" },
-  { key: "muted", title: "Muted / Pop", subtitle: "Softened, rounded acoustic profile", accent: "#a78bfa" },
-  { key: "silent", title: "Silent / Damped", subtitle: "Silicone-damped downstroke and return", accent: "#3ddc97" },
+const SOUND_META: readonly GroupMeta<SoundProfile>[] = [
+  { key: "thocky", title: "Thocky / Deep", subtitle: "Lower-pitched, full-bodied bottom-out acoustics" },
+  { key: "creamy", title: "Creamy / Marbly", subtitle: "Smooth, buttery, mid-pitched poppy bottom-out" },
+  { key: "clacky", title: "Clacky / Crisp", subtitle: "Bright, snappy stem-pole or hard-housing acoustics" },
+  { key: "muted", title: "Muted / Pop", subtitle: "Softened, rounded acoustic profile" },
+  { key: "silent", title: "Silent / Damped", subtitle: "Silicone-damped downstroke and return" },
 ];
 
-const FLUX_META: readonly { key: FluxTier; title: string; subtitle: string; accent: string }[] = [
-  { key: "high", title: "High Flux (>680 Gs)", subtitle: "Strong bottom-out magnetic field (Jade / RAW / UFO class)", accent: "#22d3ee" },
-  { key: "medium", title: "Medium Flux (550–680 Gs)", subtitle: "Balanced mid-strength field (Magneto / Six Realms / Creamy Jade class)", accent: "#fb923c" },
-  { key: "low", title: "Low Flux (<550 Gs)", subtitle: "Lower end flux (TTC Uranus / Wing Chun / Akko Flash class)", accent: "#a78bfa" },
+const FLUX_META: readonly GroupMeta<FluxTier>[] = [
+  { key: "high", title: "High flux (>680 Gs)", subtitle: "Strong bottom-out magnetic field (Jade / RAW / UFO class)" },
+  { key: "medium", title: "Medium flux (550–680 Gs)", subtitle: "Balanced mid-strength field (Magneto / Six Realms / Creamy Jade class)" },
+  { key: "low", title: "Low flux (<550 Gs)", subtitle: "Lower end flux (TTC Uranus / Wing Chun / Akko Flash class)" },
 ];
 
-const TRAVEL_META: readonly { key: TravelTier; title: string; subtitle: string; accent: string }[] = [
-  { key: "short", title: "Short Travel (<3.4 mm)", subtitle: "Snappy short-throw stroke — watch bottom deadzone", accent: "#38bdf8" },
-  { key: "standard", title: "Standard Travel (3.4–3.6 mm)", subtitle: "Typical Hall-effect travel range", accent: "#3ddc97" },
-  { key: "long", title: "Long Travel (>3.6 mm)", subtitle: "Full-length stroke (3.8–4.0 mm)", accent: "#fb923c" },
+const TRAVEL_META: readonly GroupMeta<TravelTier>[] = [
+  { key: "short", title: "Short travel (<3.4 mm)", subtitle: "Snappy short-throw stroke (watch bottom deadzone)" },
+  { key: "standard", title: "Standard travel (3.4–3.6 mm)", subtitle: "Typical Hall-effect travel range" },
+  { key: "long", title: "Long travel (>3.6 mm)", subtitle: "Full-length stroke (3.8–4.0 mm)" },
 ];
 
-const FORCE_META: readonly { key: ForceTier; title: string; subtitle: string; accent: string }[] = [
-  { key: "light", title: "Light (<34 gf)", subtitle: "Featherweight initial actuation for rapid tapping", accent: "#3ddc97" },
-  { key: "medium", title: "Medium (34–37 gf)", subtitle: "Balanced all-around spring weight", accent: "#22d3ee" },
-  { key: "heavy", title: "Heavy (≥38 gf)", subtitle: "Firmer initial resistance to reduce mispresses", accent: "#fb923c" },
-  { key: "unknown", title: "Unspecified Force", subtitle: "Custom switches without a spring force range", accent: "#9aa1b2" },
+const FORCE_META: readonly GroupMeta<ForceTier>[] = [
+  { key: "light", title: "Light (<34 gf)", subtitle: "Featherweight initial actuation for rapid tapping" },
+  { key: "medium", title: "Medium (34–37 gf)", subtitle: "Balanced all-around spring weight" },
+  { key: "heavy", title: "Heavy (≥38 gf)", subtitle: "Firmer initial resistance to reduce mispresses" },
+  { key: "unknown", title: "Unspecified force", subtitle: "Custom switches without a spring force range" },
 ];
 
-/** Partition a switch list into physically distinct visual groups by the chosen characteristic. */
+function partitionByMeta<K extends string>(
+  prefix: string,
+  meta: readonly GroupMeta<K>[],
+  switches: readonly CatalogSwitch[],
+  keyOf: (sw: CatalogSwitch) => K,
+): SwitchGroup[] {
+  return meta
+    .map((m) => ({
+      id: `${prefix}-${m.key}`,
+      title: m.title,
+      subtitle: m.subtitle,
+      switches: switches.filter((s) => keyOf(s) === m.key),
+    }))
+    .filter((g) => g.switches.length > 0);
+}
+
+/** Partition a switch list into visual groups by the chosen characteristic. */
 export function groupSwitches(
   switches: readonly CatalogSwitch[],
   groupBy: SwitchGroupBy,
@@ -882,17 +903,11 @@ export function groupSwitches(
     return switches.length ? [{ id: "all", title: "All switches", switches: [...switches] }] : [];
   }
 
-  if (groupBy === "origin") {
-    return ORIGIN_META
-      .map((m) => ({
-        id: `origin-${m.key}`,
-        title: m.title,
-        subtitle: m.subtitle,
-        accent: m.accent,
-        switches: switches.filter((s) => s.origin === m.key),
-      }))
-      .filter((g) => g.switches.length > 0);
-  }
+  if (groupBy === "origin") return partitionByMeta("origin", ORIGIN_META, switches, (s) => s.origin);
+  if (groupBy === "sound") return partitionByMeta("sound", SOUND_META, switches, (s) => s.sound);
+  if (groupBy === "flux") return partitionByMeta("flux", FLUX_META, switches, (s) => fluxTierOf(s.bottomFluxGs));
+  if (groupBy === "travel") return partitionByMeta("travel", TRAVEL_META, switches, (s) => travelTierOf(s.travelMm));
+  if (groupBy === "force") return partitionByMeta("force", FORCE_META, switches, (s) => forceTierOf(s.forceRange));
 
   if (groupBy === "preset") {
     const presets = nativePresets.length > 0 ? nativePresets : NATIVE_SWITCH_PRESETS;
@@ -901,60 +916,11 @@ export function groupSwitches(
         const pid = p.nativePresetId!;
         return {
           id: `preset-${pid}`,
-          title: `Preset #${pid} · ${p.name}`,
-          subtitle: `${p.travelMm.toFixed(2)} mm · ${p.initFluxGs}→${p.bottomFluxGs} Gs`,
-          accent: presetAccentColor(pid, presets),
+          title: `Preset #${pid}: ${p.name}`,
+          subtitle: `${p.travelMm.toFixed(2)} mm, ${p.initFluxGs}–${p.bottomFluxGs} Gs`,
           switches: switches.filter((s) => matchFirmwarePreset(s, s.nativePresetId, pcbThicknessMm, presets).presetId === pid),
         };
       })
-      .filter((g) => g.switches.length > 0);
-  }
-
-  if (groupBy === "sound") {
-    return SOUND_META
-      .map((m) => ({
-        id: `sound-${m.key}`,
-        title: m.title,
-        subtitle: m.subtitle,
-        accent: m.accent,
-        switches: switches.filter((s) => s.sound === m.key),
-      }))
-      .filter((g) => g.switches.length > 0);
-  }
-
-  if (groupBy === "flux") {
-    return FLUX_META
-      .map((m) => ({
-        id: `flux-${m.key}`,
-        title: m.title,
-        subtitle: m.subtitle,
-        accent: m.accent,
-        switches: switches.filter((s) => fluxTierOf(s.bottomFluxGs) === m.key),
-      }))
-      .filter((g) => g.switches.length > 0);
-  }
-
-  if (groupBy === "travel") {
-    return TRAVEL_META
-      .map((m) => ({
-        id: `travel-${m.key}`,
-        title: m.title,
-        subtitle: m.subtitle,
-        accent: m.accent,
-        switches: switches.filter((s) => travelTierOf(s.travelMm) === m.key),
-      }))
-      .filter((g) => g.switches.length > 0);
-  }
-
-  if (groupBy === "force") {
-    return FORCE_META
-      .map((m) => ({
-        id: `force-${m.key}`,
-        title: m.title,
-        subtitle: m.subtitle,
-        accent: m.accent,
-        switches: switches.filter((s) => forceTierOf(s.forceRange) === m.key),
-      }))
       .filter((g) => g.switches.length > 0);
   }
 
@@ -972,7 +938,6 @@ export function groupSwitches(
       id: `brand-${brand.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`,
       title: brand,
       subtitle: list.some((s) => s.origin === "native") ? "Includes native flash preset(s)" : "3rd-party / custom lineup",
-      accent: list[0]?.color,
       switches: list,
     }));
 }

@@ -117,11 +117,13 @@ export class EpomakerDongleTransport implements FeatureReportTransport {
     return status;
   }
 
+  private static readonly ERR_OFFLINE = "2.4 GHz keyboard is asleep or out of range. Press a key to wake it and try again.";
+
   private async waitFor(predicate: (s: DongleStatus) => boolean, what: string): Promise<DongleStatus> {
     for (let attempt = 0; attempt < this.maxPolls; attempt++) {
       const s = await this.pollStatus();
       if (!s.online) {
-        throw new Error("2.4 GHz keyboard is asleep or out of range — press a key to wake it and try again");
+        throw new Error(EpomakerDongleTransport.ERR_OFFLINE);
       }
       if (predicate(s)) return s;
       if (this.pollDelayMs > 0) await sleep(this.pollDelayMs);
@@ -165,7 +167,7 @@ export class EpomakerDongleTransport implements FeatureReportTransport {
     for (let attempt = 0; attempt < this.maxPolls; attempt++) {
       const s = await this.pollStatus();
       if (!s.online) {
-        throw new Error("2.4 GHz keyboard is asleep or out of range — press a key to wake it and try again");
+        throw new Error(EpomakerDongleTransport.ERR_OFFLINE);
       }
       if (s.canSend) {
         await this.inner.sendFeature(PKT_SELECT_KB);
@@ -198,7 +200,7 @@ export class EpomakerDongleTransport implements FeatureReportTransport {
         }
         if (this.pollDelayMs > 0) await sleep(this.pollDelayMs);
       }
-      throw new Error("2.4 GHz keyboard didn't reply — press a key to wake it and try again");
+      throw new Error("2.4 GHz keyboard didn't reply. Press a key to wake it and try again.");
     }
 
     await this.waitFor((s) => s.replyReady, "relayed keyboard reply");

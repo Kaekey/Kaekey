@@ -42,7 +42,7 @@
 
   type OriginFilter = "all" | "native" | "third-party" | "custom";
 
-  const STEM_SWATCHES = ["#3ddc97", "#22d3ee", "#8b6cff", "#f43f5e", "#fb923c", "#facc15", "#f8fafc", "#1e293b"];
+  const STEM_SWATCHES = ["#3ddc97", "#22d3ee", "#3b82f6", "#f43f5e", "#fb923c", "#facc15", "#f8fafc", "#1e293b"];
   const HOUSING_SWATCHES = ["#e2e8f0", "#efe7d6", "#1e293b", "#d1fae5", "#fce7f3", "#dbeafe", "#fef3c7", "#dc2626"];
   const GROUP_STORAGE_KEY = "kaekey.switches.groupBy";
   const LEGACY_GROUP_STORAGE_KEY = "viber.switches.groupBy";
@@ -189,7 +189,7 @@
   const fitDiagnosis = $derived.by(() => {
     if (!fitKeyId) return { tone: "muted", text: "Select or press a key all the way down to check its calibration fit." };
     if (fitPeak < 0.2 && fitCurrent > 0.15) {
-      return { tone: "warn", text: `Rest reading is ${fmt(fitCurrent)} mm — initial flux may be higher than Preset #${fitPresetId}. Try a higher-flux preset or add top deadzone.` };
+      return { tone: "warn", text: `Rest reading is ${fmt(fitCurrent)} mm: initial flux may be higher than Preset #${fitPresetId}. Try a higher-flux preset or add top deadzone.` };
     }
     if (fitPeak < 0.25) {
       return { tone: "muted", text: `Press ${app.keyName(fitKeyId)} all the way to bottom-out to verify full travel range.` };
@@ -203,7 +203,7 @@
         : "Try a lower-flux preset or adjust PCB depth below.";
       return {
         tone: "warn",
-        text: `Peaked short at ${fmt(fitPeak)} / ${fmt(maxTravel)} mm — bottom flux may be weaker than Preset #${fitPresetId}. ${lowHint}`,
+        text: `Peaked short at ${fmt(fitPeak)} / ${fmt(maxTravel)} mm: bottom flux may be weaker than Preset #${fitPresetId}. ${lowHint}`,
       };
     }
     return { tone: "ok", text: `Good range (${fmt(fitPeak)} / ${fmt(maxTravel)} mm) on Preset #${fitPresetId}.` };
@@ -449,7 +449,7 @@
       await app.assignCatalogSwitch([fitKeyId], ref);
       fitPeak = 0;
       toast(
-        `Set ${app.keyName(fitKeyId)} to #${ref.nativePresetId} ${ref.name.replace("Gateron Magnetic ", "")} — press it all the way down to measure PCB depth`,
+        `Set ${app.keyName(fitKeyId)} to #${ref.nativePresetId} ${ref.name.replace("Gateron Magnetic ", "")}. Press it all the way down to measure PCB depth.`,
         "info",
         3000,
       );
@@ -529,7 +529,7 @@
     </div>
 
     <div class="sw-specs">
-      {#if sw.travelMm > 0}<span class="sw-spec">{sw.travelMm.toFixed(2)} mm</span>{/if}
+      {#if sw.travelMm > 0}<span class="sw-spec">{fmt(sw.travelMm)} mm</span>{/if}
       {#if sw.bottomFluxGs > 0}
         <span class="sw-spec" title={pcbNonDefault && sw.origin !== "native"
           ? `Nominal ${sw.initFluxGs}–${sw.bottomFluxGs} Gs (1.6 mm PCB), effective ~${match.effectiveInitFluxGs}–${match.effectiveBottomFluxGs} Gs at ${app.pcbThicknessMm.toFixed(2)} mm PCB`
@@ -1052,11 +1052,11 @@
               <div class="row gap">
                 <span class="sw-dot" style:background={presetAccentColor(customMatch.presetId, nativePresets)}></span>
                 <span>
-                  Recommended firmware preset{pcbNonDefault ? ` (@ ${app.pcbThicknessMm.toFixed(2)} mm PCB)` : ""}:
-                  <strong>#{customMatch.presetId} · {customMatch.presetName}</strong>
+                  Recommended firmware preset{pcbNonDefault ? ` (${fmt(app.pcbThicknessMm)} mm PCB)` : ""}:
+                  <strong>#{customMatch.presetId} {customMatch.presetName}</strong>
                 </span>
               </div>
-              <span class="badge" class:ok={customMatch.quality !== "approx"} class:todo={customMatch.quality === "approx"}>
+              <span class="sw-score" class:approx={customMatch.quality === "approx"}>
                 {customMatch.score}% match ({customMatch.quality === "close" ? "Close" : "Approximate"})
               </span>
             </div>
@@ -1194,18 +1194,13 @@
   .sw-diag {
     margin: 0;
     font-size: 13px;
-    padding: 8px 10px;
-    border-radius: var(--radius-s);
-    background: var(--panel-2);
-    border: 1px solid var(--line);
+    padding: 4px 0;
     color: var(--muted);
   }
   .sw-diag.ok {
-    border-color: color-mix(in oklab, var(--ok) 45%, transparent);
     color: var(--ok);
   }
   .sw-diag.warn {
-    border-color: color-mix(in oklab, var(--warn) 50%, transparent);
     color: var(--warn);
   }
 
@@ -1237,10 +1232,8 @@
   .sw-pcb-probe {
     display: grid;
     gap: 8px;
-    padding: 10px;
-    border-radius: var(--radius-s);
-    border: 1px solid var(--line);
-    background: var(--bg);
+    padding-top: 10px;
+    border-top: 1px solid color-mix(in oklab, var(--line) 70%, transparent);
   }
   .sw-probe-select {
     max-width: 260px;
@@ -1253,12 +1246,12 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 8px;
+    gap: 8px 10px;
   }
   .sw-search-wrap {
     position: relative;
-    flex: 1 1 210px;
-    min-width: 180px;
+    flex: 1 1 170px;
+    min-width: 150px;
   }
   .sw-search {
     width: 100%;
@@ -1288,30 +1281,23 @@
   .sw-select-group {
     display: inline-flex;
     align-items: center;
-    gap: 7px;
-    padding: 2px 3px 2px 10px;
-    border-radius: var(--radius-s);
-    border: 1px solid var(--line);
-    background: var(--bg);
+    gap: 6px;
     min-width: 0;
     max-width: 100%;
   }
   .sw-select-label {
-    font-size: 12px;
-    font-weight: 600;
+    font-size: 12.5px;
+    font-weight: 550;
     color: var(--muted);
     white-space: nowrap;
     flex: none;
   }
   .sw-select-group select.input {
-    border: 0;
-    background: var(--panel-2);
-    padding: 5px 8px;
-    border-radius: var(--radius-xs);
+    padding: 6px 10px;
     font-size: 13px;
     cursor: pointer;
     min-width: 0;
-    max-width: 100%;
+    max-width: min(200px, 100%);
     text-overflow: ellipsis;
   }
   .sw-filter-toggle {
@@ -1351,10 +1337,9 @@
   .sw-filter-panel {
     display: grid;
     gap: 10px;
-    padding: 14px 16px;
-    border-radius: var(--radius);
-    border: 1px solid var(--line);
-    background: var(--bg);
+    padding: 12px 0;
+    border-top: 1px solid var(--line);
+    border-bottom: 1px solid var(--line);
   }
   .sw-filter-row {
     display: grid;
@@ -1385,7 +1370,7 @@
     padding: 4px 10px;
     border-radius: var(--radius-s);
     border: 1px solid var(--line);
-    background: var(--panel);
+    background: var(--panel-2);
     color: var(--text);
     font-size: 12.5px;
     cursor: pointer;
@@ -1417,7 +1402,7 @@
     flex-wrap: wrap;
     gap: 8px;
     padding-top: 8px;
-    border-top: 1px solid var(--line);
+    border-top: 1px solid color-mix(in oklab, var(--line) 70%, transparent);
   }
 
   .sw-status-bar {
@@ -1451,16 +1436,14 @@
     filter: brightness(1.08);
   }
 
-  /* ---- Physically separated characteristic sections ---- */
+  /* ---- Hairline-separated switch characteristic sections ---- */
   .sw-sections {
     display: grid;
-    gap: 16px;
+    gap: 12px;
   }
   .sw-section {
-    border-radius: var(--radius);
-    border: 1px solid var(--line);
-    background: color-mix(in oklab, var(--bg) 62%, var(--panel));
-    overflow: hidden;
+    border-top: 1px solid var(--line);
+    padding-top: 4px;
   }
   .sw-section-head {
     width: 100%;
@@ -1468,33 +1451,28 @@
     align-items: center;
     justify-content: space-between;
     gap: 12px;
-    padding: 12px 15px;
+    padding: 8px 4px;
     border: 0;
-    background: color-mix(in oklab, var(--panel-2) 55%, transparent);
-    border-bottom: 1px solid var(--line);
+    border-radius: var(--radius-s);
+    background: transparent;
     text-align: left;
     cursor: pointer;
     transition: background .14s;
   }
-  .sw-section.collapsed .sw-section-head {
-    border-bottom: 0;
-  }
   .sw-section-head:hover {
-    background: var(--panel-2);
+    background: color-mix(in oklab, var(--panel-2) 60%, transparent);
   }
   .sw-origin-tag {
     font-size: 11.5px;
     font-weight: 550;
     color: var(--muted);
-    padding: 2px 6px;
+    padding: 1px 6px;
     border-radius: var(--radius-xs);
-    border: 1px solid var(--line);
-    background: var(--panel-2);
+    background: var(--panel);
     white-space: nowrap;
   }
   .sw-origin-tag.stock {
-    color: var(--text);
-    border-color: color-mix(in oklab, var(--accent) 45%, var(--line));
+    color: var(--ok);
   }
   .sw-score {
     font-size: 12px;
@@ -1532,18 +1510,13 @@
     color: var(--muted);
   }
   .sw-section-count {
-    font-size: 12px;
-    font-weight: 600;
+    font-size: 12.5px;
     color: var(--muted);
-    padding: 3px 9px;
-    border-radius: var(--radius-tag);
-    background: var(--bg);
-    border: 1px solid var(--line);
     white-space: nowrap;
     font-variant-numeric: tabular-nums;
   }
   .sw-section-body {
-    padding: 14px;
+    padding: 6px 0 8px;
   }
 
   .sw-empty {
@@ -1551,10 +1524,8 @@
     gap: 8px;
     justify-items: center;
     text-align: center;
-    padding: 36px 18px;
-    border-radius: var(--radius);
-    border: 1px dashed var(--line);
-    background: var(--bg);
+    padding: 32px 18px;
+    border-top: 1px solid var(--line);
   }
   .sw-empty p {
     margin: 0 0 4px;
@@ -1565,10 +1536,9 @@
   .sw-custom-form {
     display: grid;
     gap: 12px;
-    padding: 16px;
-    border-radius: var(--radius);
-    border: 1px dashed var(--accent);
-    background: color-mix(in oklab, var(--accent) 6%, var(--bg));
+    padding: 14px 0;
+    border-top: 1px solid var(--line);
+    border-bottom: 1px solid var(--line);
   }
   .sw-custom-visuals {
     display: flex;
@@ -1592,10 +1562,8 @@
   .sw-match-preview {
     display: grid;
     gap: 6px;
-    padding: 10px 12px;
-    border-radius: var(--radius-s);
-    border: 1px solid var(--line);
-    background: var(--panel);
+    padding-top: 10px;
+    border-top: 1px solid color-mix(in oklab, var(--line) 70%, transparent);
   }
   .active-swatch {
     border-color: #fff;
@@ -1603,16 +1571,16 @@
   }
   .sw-grid {
     display: grid;
-    gap: 12px;
+    gap: 10px;
     grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr));
   }
   .sw-card {
     display: flex;
     flex-direction: column;
     gap: 10px;
-    padding: 14px;
+    padding: 13px;
     border-radius: var(--radius);
-    border: 1px solid var(--line);
+    border: 1px solid color-mix(in oklab, var(--line) 80%, transparent);
     background: var(--panel-2);
     transition: border-color .15s, box-shadow .15s;
   }
@@ -1662,7 +1630,7 @@
     align-items: center;
     gap: 7px;
     padding-top: 8px;
-    border-top: 1px solid var(--line);
+    border-top: 1px solid color-mix(in oklab, var(--line) 70%, transparent);
     margin-top: auto;
   }
   .sw-hint {
@@ -1680,28 +1648,27 @@
     align-items: center;
     justify-content: center;
     text-align: center;
-    gap: 8px;
-    min-height: 190px;
-    padding: 20px;
+    gap: 6px;
+    min-height: 180px;
+    padding: 18px;
     border-radius: var(--radius);
-    border: 2px dashed var(--line);
-    background: color-mix(in oklab, var(--panel-2) 45%, transparent);
+    border: 1px dashed var(--line);
+    background: transparent;
     cursor: pointer;
-    transition: border-color .15s, background .15s, transform .12s;
+    transition: border-color .15s, background .15s;
   }
   .sw-add-card:hover {
     border-color: var(--accent);
     background: var(--accent-soft);
-    transform: translateY(-1px);
   }
   .sw-add-banner {
     display: flex;
     align-items: center;
-    gap: 14px;
-    padding: 14px 16px;
+    gap: 12px;
+    padding: 12px 14px;
     border-radius: var(--radius);
-    border: 1.5px dashed var(--line);
-    background: color-mix(in oklab, var(--panel-2) 45%, transparent);
+    border: 1px dashed var(--line);
+    background: transparent;
     cursor: pointer;
     transition: border-color .15s, background .15s;
   }
@@ -1710,23 +1677,20 @@
     background: var(--accent-soft);
   }
   .sw-add-plus {
-    width: 42px;
-    height: 42px;
-    border-radius: var(--radius-s);
+    width: 32px;
+    height: 32px;
     display: grid;
     place-items: center;
-    font-size: 26px;
+    font-size: 24px;
     font-weight: 500;
     line-height: 1;
     color: var(--accent);
-    border: 1.5px dashed var(--accent);
-    background: var(--bg);
     flex: none;
   }
   .sw-add-plus.small-plus {
-    width: 34px;
-    height: 34px;
-    font-size: 21px;
+    width: 26px;
+    height: 26px;
+    font-size: 20px;
   }
 
   @media (max-width: 720px) {

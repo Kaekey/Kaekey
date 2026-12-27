@@ -6,8 +6,10 @@
   import Meter from "../components/Meter.svelte";
   import SelectionHint from "../components/SelectionHint.svelte";
   import Slider from "../components/Slider.svelte";
+  import SwitchIcon from "../components/SwitchIcon.svelte";
   import TravelDiagram from "../components/TravelDiagram.svelte";
   import { app } from "../lib/state.svelte";
+  import type { CatalogSwitch } from "../lib/switch-catalog";
   import type { DeadzoneChange } from "../lib/types";
   import { fmt, plural } from "../lib/util";
 
@@ -26,13 +28,13 @@
   const switchTypes = $derived(app.driver?.switchTypes ?? []);
   const switchSummary = $derived.by(() => {
     if (!switchTypes.length || !app.settings) return [];
-    const counts = new Map<string, { name: string; color: string; count: number }>();
+    const counts = new Map<string, { sw: CatalogSwitch; count: number }>();
     for (const id of Object.keys(app.settings)) {
       const sw = app.switchForKey(id);
       if (!sw) continue;
       const cur = counts.get(sw.id);
       if (cur) cur.count += 1;
-      else counts.set(sw.id, { name: sw.name, color: sw.color, count: 1 });
+      else counts.set(sw.id, { sw, count: 1 });
     }
     return [...counts.values()].sort((a, b) => b.count - a.count);
   });
@@ -167,6 +169,20 @@
     </Card>
   {/if}
 
+  {#snippet switchSummaryRow()}
+    {#if switchSummary.length > 0}
+      <div class="row wrap gap small sw-summary-row">
+        {#each switchSummary as item (item.sw.id)}
+          <span class="row sw-summary-item">
+            <SwitchIcon sw={item.sw} size={18} />
+            <strong>{item.sw.name}</strong>
+            <span class="muted">({item.count})</span>
+          </span>
+        {/each}
+      </div>
+    {/if}
+  {/snippet}
+
   {#if switchTypes.length > 0 && !switchCatalog}
     <Card title="Switch type">
       <label class="field">
@@ -180,34 +196,19 @@
           {/each}
         </select>
       </label>
-      {#if switchSummary.length > 0}
-        <div class="row wrap gap small" style="margin-top: 10px">
-          {#each switchSummary as s}
-            <span class="row" style="gap: 6px">
-              <span style="width: 9px; height: 9px; border-radius: 50%; display: inline-block; background: {s.color}"></span>
-              <strong>{s.name}</strong>
-              <span class="muted">({s.count})</span>
-            </span>
-          {/each}
-        </div>
-      {/if}
+      {@render switchSummaryRow()}
     </Card>
   {:else if switchTypes.length > 0}
     <Card title="Installed magnetic switches">
       {#snippet actions()}
         <a class="btn small primary" href="#/switches">Open Switch Selector →</a>
       {/snippet}
-      {#if switchSummary.length > 0}
-        <div class="row wrap gap small">
-          {#each switchSummary as s}
-            <span class="row" style="gap: 6px">
-              <span style="width: 9px; height: 9px; border-radius: 50%; display: inline-block; background: {s.color}"></span>
-              <strong>{s.name}</strong>
-              <span class="muted">({s.count})</span>
-            </span>
-          {/each}
-        </div>
-      {/if}
+      {@render switchSummaryRow()}
     </Card>
   {/if}
 </div>
+
+<style>
+  .sw-summary-row { margin-top: 8px; }
+  .sw-summary-item { gap: 6px; }
+</style>

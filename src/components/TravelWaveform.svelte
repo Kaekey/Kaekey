@@ -7,6 +7,8 @@
 </script>
 
 <script lang="ts">
+  import { fmt } from "../lib/util";
+
   let {
     label = "Press any key",
     max = 3.3,
@@ -94,7 +96,6 @@
 
   const ticks = $derived([0, safeMax * 0.5, safeMax]);
   const windowLabel = $derived(safeWindow % 1000 === 0 ? `${safeWindow / 1000}s` : `${(safeWindow / 1000).toFixed(1)}s`);
-  const fmt = (v: number) => v.toFixed(2);
 </script>
 
 <div class="wf">
@@ -105,10 +106,10 @@
       <span>Peak <strong>{fmt(peak)} mm</strong></span>
       <span>Presses <strong>{presses}</strong></span>
       {#if sampleRateHz > 0}
-        <span class="badge off" title="Measured live analog telemetry rate">{sampleRateHz} Hz</span>
+        <span title="Measured live analog telemetry rate">Rate <strong>{sampleRateHz} Hz</strong></span>
       {/if}
       {#if rt}
-        <span class="badge ok">RT {fmt(rtPress)}/{fmt(rtRelease)}</span>
+        <span>RT <strong class="wf-rt-val">{fmt(rtPress)}/{fmt(rtRelease)} mm</strong></span>
       {/if}
     </div>
   </div>
@@ -186,6 +187,9 @@
   }
   .wf-stats strong {
     color: var(--text);
+  }
+  .wf-stats .wf-rt-val {
+    color: var(--accent-2);
   }
   .wf-svg {
     width: 100%;

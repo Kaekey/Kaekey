@@ -51,7 +51,7 @@ function keyMeta(id: string) {
     if (swObj && app.driver?.switchTypes.length) parts.push(swObj.name);
   }
   if (adv) parts.push(`Advanced: ${adv}`);
-  return { s, adv, sw, swObj, tooltip: parts.length ? parts.join(" · ") : undefined };
+  return { s, adv, sw, swObj, tooltip: parts.length ? parts.join(", ") : undefined };
 }
 
 export const PAGES: PageDef[] = [

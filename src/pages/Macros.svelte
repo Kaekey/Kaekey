@@ -333,7 +333,7 @@
                     </span>
                   </div>
                   {#if bound.length}
-                    <span class="badge ok">{bound.map((b) => app.keyName(b.keyId)).join(", ")}</span>
+                    <span class="macro-bound">{bound.map((b) => app.keyName(b.keyId)).join(", ")}</span>
                   {/if}
                 </button>
               </li>
@@ -497,3 +497,13 @@
     </div>
   </FeatureGate>
 </div>
+
+<style>
+  .macro-bound {
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--accent);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+</style>

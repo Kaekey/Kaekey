@@ -196,7 +196,7 @@
             <div class="row between">
               <span>{selected.length === 1 ? app.keyName(selected[0]) : plural(selected.length, "key")} on {layerName(app.remap.layer)}</span>
               {#if isEpomaker && first != null && (firstModMask !== 0 || firstMacro)}
-                <span class="badge ok">{app.keycodeName(first)}</span>
+                <code class="remap-current">{app.keycodeName(first)}</code>
               {/if}
             </div>
             <KeyPicker label="Key action" value={firstBaseHid} onpick={pickKey} />
@@ -314,3 +314,12 @@
     </div>
   </div>
 </div>
+
+<style>
+  .remap-current {
+    font-family: var(--mono);
+    font-size: 12.5px;
+    color: var(--accent);
+    white-space: nowrap;
+  }
+</style>

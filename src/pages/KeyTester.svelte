@@ -155,15 +155,15 @@
       {#snippet actions()}
         <div class="row gap wrap">
           {#if app.driver?.wireless}
-            <span class="badge off" title="Paced for 2.4 GHz wireless stability — plug in USB for maximum polling rate">2.4G</span>
+            <span class="badge off" title="Paced for 2.4 GHz wireless stability (plug in USB for maximum polling rate)">2.4G</span>
           {/if}
-          <div class="row" role="group" aria-label="Waveform time window">
+          <div class="segmented" role="radiogroup" aria-label="Waveform time window">
             {#each WINDOW_OPTIONS as w (w)}
               <button
                 type="button"
-                class="btn small"
-                class:primary={windowMs === w}
-                class:ghost={windowMs !== w}
+                role="radio"
+                class:active={windowMs === w}
+                aria-checked={windowMs === w}
                 onclick={() => (windowMs = w)}
               >{w / 1000}s</button>
             {/each}

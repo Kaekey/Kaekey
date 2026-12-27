@@ -9,7 +9,6 @@ export interface QuickPresetDef {
   id: QuickPresetId;
   name: string;
   tagline: string;
-  accent: string;
   highlights: string[];
   supportsSocdOption?: boolean;
 }
@@ -32,7 +31,6 @@ export const QUICK_PRESETS: readonly QuickPresetDef[] = [
     id: "fps",
     name: "Competitive FPS",
     tagline: "Hair-trigger movement on WASD, snappy abilities, calm keys elsewhere.",
-    accent: "#ff5d73",
     highlights: ["WASD 0.15 mm + RT 0.10", "Abilities 0.40 mm + RT", "Rest 1.00 mm"],
     supportsSocdOption: true,
   },
@@ -40,21 +38,18 @@ export const QUICK_PRESETS: readonly QuickPresetDef[] = [
     id: "balanced",
     name: "Balanced",
     tagline: "Comfortable everyday typing with responsive WASD gaming.",
-    accent: "#8b6cff",
     highlights: ["WASD 0.80 mm + RT 0.25", "Rest 1.20 mm", "No mispresses"],
   },
   {
     id: "typing",
     name: "Typing & Coding",
     tagline: "Deeper mechanical-like travel so resting fingers never trigger keys.",
-    accent: "#3ddc97",
     highlights: ["All keys 1.80 mm", "Rapid Trigger off", "Clean tactile feel"],
   },
   {
     id: "rhythm",
     name: "Rhythm Games",
     tagline: "Ultra-fast re-triggering for osu!, Mania, and rapid jacks.",
-    accent: "#22d3ee",
     highlights: ["Tap keys 0.25 mm + RT 0.08", "All keys RT on", "Instant reset"],
   },
 ];

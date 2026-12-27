@@ -26,7 +26,7 @@
     },
     {
       type: "dks", name: "Dynamic keystroke", desc: "Up to 4 actions on press, bottom-out and release stages.",
-      help: "Bind different keys to different depths of a single keypress — half-press down, full bottom-out, lifting off bottom, and full release.",
+      help: "Bind different keys to different depths of a single keypress: half-press down, full bottom-out, lifting off bottom, and full release.",
       tip: "Classic example: half-press W to walk, bottom-out W to hold Shift+W (sprint).",
       diagram: "dks",
     },
@@ -107,15 +107,15 @@
   function describe(a: AdvancedKey): string {
     const n = (c: number) => app.keycodeName(c);
     switch (a.type) {
-      case "mod_tap": return `Tap ${n(a.tap)} · hold ${n(a.hold)} (${a.holdMs} ms)`;
+      case "mod_tap": return `Tap ${n(a.tap)}, hold ${n(a.hold)} (${a.holdMs} ms)`;
       case "toggle": return isEpomaker
         ? `Toggles ${n(a.code)} (${a.holdMs > 0 ? "long press" : "tap"})`
         : `Toggles ${n(a.code)}`;
       case "release": return `On release: ${n(a.code)}`;
-      case "dks": return `${a.codes.filter(Boolean).map(n).join(", ")} · ${a.depth.toFixed(2)} mm`;
+      case "dks": return `${a.codes.filter(Boolean).map(n).join(", ")} (${a.depth.toFixed(2)} mm)`;
       case "multi_point": return a.codes.map((c, i) => (c ? `${n(c)} @ ${a.depths[i].toFixed(2)} mm` : "")).filter(Boolean).join(", ");
       case "combo_burst": return a.codes.filter(Boolean).map(n).join(" + ");
-      case "socd": return `With ${app.keyName(a.other)} · ${SOCD_MODES[a.mode] ?? a.mode}`;
+      case "socd": return `With ${app.keyName(a.other)} (${SOCD_MODES[a.mode] ?? a.mode})`;
       case "depth_duel": return `With ${app.keyName(a.other)}`;
       default: return "Set up in another app";
     }
@@ -266,7 +266,7 @@
             {#each app.advanced as a (a.key)}
               <li class="list-item">
                 <div class="grow">
-                  <strong>{app.keyName(a.key)}{"other" in a ? ` + ${app.keyName(a.other)}` : ""} · {nameOf(a.type)}</strong>
+                  <strong>{app.keyName(a.key)}{"other" in a ? ` + ${app.keyName(a.other)}` : ""}</strong> <span class="muted small">({nameOf(a.type)})</span>
                   <span class="muted small">{describe(a)}</span>
                 </div>
                 {#if a.type !== "macro" && a.type !== "unknown"}<button class="btn small" onclick={() => edit(a)}>Edit</button>{/if}

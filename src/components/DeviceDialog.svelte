@@ -99,7 +99,7 @@
           onclick={async () => { app.deviceDialogOpen = false; await app.connectDemo(demo, def); }}>
           <Icon name="keyboard" />
           <span class="grow"><strong>{def.name}</strong>
-            <small class="muted">{demo.label} · {def.layout.flat().length} keys</small></span>
+            <small class="muted">{demo.label}, {def.layout.flat().length} keys</small></span>
         </button>
       {/each}
     </div>

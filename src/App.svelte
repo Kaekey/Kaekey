@@ -352,7 +352,8 @@
             title={[connectionInfo, batteryRaw ? `Battery ${batteryRaw}` : null].filter(Boolean).join(", ")}>
             {#if batteryPct != null}
               <Icon name="battery" />
-              <span>{batteryPct}%{batteryCharging ? " ⚡" : ""}</span>
+              <span>{batteryPct}%</span>
+              {#if batteryCharging}<Icon name="bolt" />{/if}
             {/if}
             {#if connectionBadge}
               <span class="status-conn">{connectionBadge}</span>
@@ -387,7 +388,7 @@
               <div class="select-bar" role="toolbar" aria-label="Quick key selection">
                 {#each keyGroups as grp (grp.id)}
                   <button type="button" class="sel-chip" class:active={isGroupActive(grp.keys)}
-                    title="Select {grp.label} ({grp.keys.length} keys · Shift+click to add/remove)"
+                    title="Select {grp.label} ({grp.keys.length} keys, Shift+click to add or remove)"
                     onclick={(e) => pickGroup(grp.keys, e.shiftKey)}>{grp.label}</button>
                 {/each}
                 <span class="select-sep" aria-hidden="true"></span>

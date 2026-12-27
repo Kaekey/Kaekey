@@ -21,7 +21,7 @@
   import { hexToRgb, hslToRgb, plural, rgbToHex as toHex } from "../lib/util";
   import { keyCenters, renderAngledWave } from "../lib/wave";
 
-  const swatches = ["#ff3b5c", "#ff9f1a", "#ffe14d", "#3ddc84", "#22d3ee", "#7c5cff", "#ff5cf0", "#ffffff"];
+  const swatches = ["#ff3b5c", "#ff9f1a", "#ffe14d", "#3ddc84", "#22d3ee", "#3b82f6", "#ff5cf0", "#ffffff"];
   const ZONE_TEMPLATES: { id: ZoneTemplateId; label: string; title: string }[] = [
     { id: "wasd", label: "WASD accent", title: "Highlight WASD in your chosen colour over a soft complementary base" },
     { id: "gaming", label: "Gaming zones", title: "Highlight WASD, FPS/MOBA ability keys and arrows in two accent tones" },
@@ -215,7 +215,7 @@
   let waveSpeed = $state(0.8);        // cycles per second
   let waveBrightness = $state(100);   // percent
   let waveRainbow = $state(true);
-  let waveColor = $state("#7c5cff");
+  let waveColor = $state("#3b82f6");
 
   // Screen Color Sync (Ambilight) controls
   let screenBrightness = $state(100); // percent
@@ -1027,7 +1027,7 @@
           {/if}
           <p class="note">{capture.system || capture.mic
             ? "System audio follows your default output device; Mic uses your default input. "
-            : "Not available on this operating system yet. "}Stopping restores your saved effect.{#if app.driver?.wireless} In 2.4 GHz mode, live frame rate is paced for wireless stability — plug in USB for ~24 FPS.{/if}</p>
+            : "Not available on this operating system yet. "}Stopping restores your saved effect.{#if app.driver?.wireless} In 2.4 GHz mode, live frame rate is paced for wireless stability (plug in USB for ~24 FPS).{/if}</p>
         </Card>
       </FeatureGate>
     {/if}
