@@ -8,6 +8,7 @@
 import { AulaCore } from "../core/aula-core.ts";
 import { EpomakerCore } from "../core/epomaker-core.ts";
 import { SAYO_REPORT_ID, SayoDeviceCore } from "../core/sayodevice-core.ts";
+import { lazyAsync } from "../core/wasm-loader.ts";
 import { EpomakerDongleTransport } from "../transport/epomaker-dongle.ts";
 import type { HidBackend, HidDeviceRef, HidFilter } from "../transport/hid-backend.ts";
 import type { KeyboardDefinition, UsbId } from "../types.ts";
@@ -49,16 +50,10 @@ export interface HidFamily {
   describe?(usb: UsbId): string | undefined;
 }
 
-/** Load a wasm core once per page; retry after a failure. */
-function lazy<T>(load: () => Promise<T>): () => Promise<T> {
-  let p: Promise<T> | null = null;
-  return () => (p ??= load().catch((e) => { p = null; throw e; }));
-}
-
 // Protocol cores. Replace the .wasm files to switch implementations (e.g. Rust); see wasm/ABI.md.
-const aulaCore = lazy(() => AulaCore.load(`${import.meta.env.BASE_URL}wasm/aula_core.wasm`));
-const epomakerCore = lazy(() => EpomakerCore.load(`${import.meta.env.BASE_URL}wasm/epomaker_core.wasm`));
-const sayodeviceCore = lazy(() => SayoDeviceCore.load(`${import.meta.env.BASE_URL}wasm/sayodevice_core.wasm`));
+const aulaCore = lazyAsync(() => AulaCore.load(`${import.meta.env.BASE_URL}wasm/aula_core.wasm`));
+const epomakerCore = lazyAsync(() => EpomakerCore.load(`${import.meta.env.BASE_URL}wasm/epomaker_core.wasm`));
+const sayodeviceCore = lazyAsync(() => SayoDeviceCore.load(`${import.meta.env.BASE_URL}wasm/sayodevice_core.wasm`));
 
 export const AULA: HidFamily = {
   driver: "aula",

@@ -4,6 +4,8 @@
 // implementation (e.g. a Rust build) means replacing public/wasm/aula_core.wasm;
 // nothing else changes. Framework-free and Node-compatible (used by the tests).
 
+import { loadWasmCore, type LoadedWasmCore, type WasmExports, type WasmSource } from "./wasm-loader.ts";
+
 export const ABI_VERSION = 3;
 
 export const CMD = {
@@ -63,9 +65,6 @@ export interface SyncInfo {
   bootloader: boolean; serial: string; firmware: string; buildDate: string;
 }
 
-type Fn = (...args: number[]) => number;
-type Exports = Record<string, Fn> & { memory: WebAssembly.Memory };
-
 const REQUIRED = [
   "abi_version", "tx_ptr", "rx_ptr", "arg_ptr", "out_ptr", "buf_size",
   "enc_sync", "enc_query", "enc_defkey", "enc_key", "enc_telemetry", "enc_prgb_read", "enc_prgb_write",
@@ -87,31 +86,27 @@ const text = (b: Uint8Array) => new TextDecoder().decode(b.subarray(0, b.indexOf
 export class CoreError extends Error {}
 
 export class AulaCore {
-  private readonly x: Exports;
+  private readonly x: WasmExports;
   private readonly size: number;
+  private readonly buf: (ptr: number, len: number) => Uint8Array;
 
-  private constructor(exports: Exports) {
-    this.x = exports;
-    const missing = REQUIRED.filter((n) => typeof exports[n] !== "function");
-    if (missing.length || !(exports.memory instanceof WebAssembly.Memory)) {
-      throw new CoreError(`protocol core is missing exports: ${missing.join(", ") || "memory"}`);
-    }
-    const v = exports.abi_version();
-    if (v !== ABI_VERSION) throw new CoreError(`protocol core ABI ${v}, expected ${ABI_VERSION}`);
-    this.size = exports.buf_size();
+  private constructor(loaded: LoadedWasmCore) {
+    this.x = loaded.exports;
+    this.size = loaded.bufSize;
+    this.buf = loaded.view;
   }
 
   /** Load from a URL (browser) or from bytes (Node / tests). The core needs no imports. */
-  static async load(source: string | URL | BufferSource): Promise<AulaCore> {
-    const bytes = typeof source === "string" || source instanceof URL
-      ? await (await fetch(source)).arrayBuffer()
-      : source;
-    const { instance } = await WebAssembly.instantiate(bytes, {});
-    return new AulaCore(instance.exports as unknown as Exports);
+  static async load(source: WasmSource): Promise<AulaCore> {
+    return new AulaCore(await loadWasmCore(source, {
+      label: "protocol core",
+      abiVersion: ABI_VERSION,
+      requiredExports: REQUIRED,
+      makeError: (msg) => new CoreError(msg),
+    }));
   }
 
   // ---- buffers -----------------------------------------------------------------
-  private buf(ptr: number, len: number) { return new Uint8Array(this.x.memory.buffer, ptr, len); }
   private writeArg(bytes: ArrayLike<number>) {
     if (bytes.length > this.size) throw new CoreError("argument too large");
     this.buf(this.x.arg_ptr(), bytes.length).set(bytes);
