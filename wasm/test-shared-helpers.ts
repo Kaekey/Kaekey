@@ -4,7 +4,7 @@
 //   node wasm/test-shared-helpers.ts
 
 import { isAbortError } from "../src/lib/drivers/base.ts";
-import { SerialQueue, checkedMm, checkedUm, chunks, clamp, requireFinite, round2, round3, u16le } from "../src/lib/drivers/shared.ts";
+import { SerialQueue, checkedIndex, checkedMm, checkedUm, chunks, clamp, requireFinite, round2, round3, u16le } from "../src/lib/drivers/shared.ts";
 import { withTimeout } from "../src/lib/transport/types.ts";
 
 let pass = 0;
@@ -145,6 +145,17 @@ try { requireFinite(Number.NaN, "x"); } catch { threwBad++; }
 try { requireFinite(Number.NEGATIVE_INFINITY, "x"); } catch { threwBad++; }
 check("3e. checkedUm, checkedMm, and requireFinite reject all boundary/non-finite invalid inputs",
   threwBad === 16, `threw=${threwBad}`);
+
+check("3f. checkedIndex accepts valid first (0) and last (count-1) indices",
+  checkedIndex(0, 4, "layer") === 0 && checkedIndex(3, 4, "layer") === 3);
+let badIdx = 0;
+for (const bad of [-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, 4]) {
+  try { checkedIndex(bad, 4, "layer"); } catch { badIdx++; }
+}
+let emptyMsg = "";
+try { checkedIndex(0, 0, "switch"); } catch (e) { emptyMsg = (e as Error).message; }
+check("3g. checkedIndex rejects fractional, negative, non-finite, upper-bound, and zero-count inputs",
+  badIdx === 6 && /not supported/i.test(emptyMsg), `badIdx=${badIdx} emptyMsg=${emptyMsg}`);
 
 console.log(`shared helpers: ${pass} passed, ${fails.length} failed`);
 if (fails.length) {

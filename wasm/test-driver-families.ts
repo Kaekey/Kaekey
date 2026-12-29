@@ -255,8 +255,11 @@ const noopFeature: FeatureReportTransport = {
       const catPath = join(here, "../public/keycodes", `${demo.keycodeSet}.json`);
       const catExists = demo.keycodeSet != null && existsSync(catPath);
       const layer0 = await demo.getKeymap(0);
+      const lastLayer = await demo.getKeymap(demo.layers - 1);
       check(`4c. ${file}: advertised remap has usable layers and loadable keycode catalog`,
-        demo.layers > 0 && catExists && Object.keys(layer0).length === demo.keyIds.length,
+        demo.layers > 0 && catExists
+        && Object.keys(layer0).length === demo.keyIds.length
+        && Object.keys(lastLayer).length === demo.keyIds.length,
         JSON.stringify({ layers: demo.layers, catPath, catExists }));
     } else {
       let getErr: unknown = null;
@@ -269,8 +272,110 @@ const noopFeature: FeatureReportTransport = {
         && demo.has("actuation") && demo.has("rapid_trigger") && demo.has("rgb_effects"),
         JSON.stringify({ layers: demo.layers, keycodeSet: demo.keycodeSet, getErr: String(getErr), setErr: String(setErr) }));
     }
+
+    // Catalog-dependent advanced keys and macros must be gated consistently with keycodeSet
+    if (demo.keycodeSet != null) {
+      check(`4e. ${file}: boards with keycode catalog advertise working advanced_keys and macros`,
+        demo.has("advanced_keys") && demo.has("macros") && demo.macroCodec !== null);
+      const adv = await demo.getAdvancedKeys();
+      const mac = await demo.getMacros();
+      check(`4f. ${file}: catalog-backed Demo reads advanced_keys and macros`,
+        Array.isArray(adv) && mac.count > 0 && mac.slots.length === mac.count);
+    } else {
+      const rejectFeature = async (fn: () => Promise<unknown>, feat: string) => {
+        try { await fn(); return false; } catch (e) { return e instanceof FeatureNotImplemented && e.feature === feat; }
+      };
+      const firstKey = demo.keyIds[0];
+      check(`4e. ${file}: boards without keycode catalog disable advanced_keys and macros`,
+        !demo.has("advanced_keys") && !demo.has("macros") && demo.macroCodec === null);
+      check(`4f. ${file}: disabled advanced_keys rejects read/write/clear with FeatureNotImplemented`,
+        await rejectFeature(() => demo.getAdvancedKeys(), "advanced_keys")
+        && await rejectFeature(() => demo.setAdvancedKey({ type: "toggle", key: firstKey, code: 4, holdMs: 0 }), "advanced_keys")
+        && await rejectFeature(() => demo.clearAdvancedKey(firstKey), "advanced_keys"));
+      check(`4g. ${file}: disabled macros rejects read/write/clear with FeatureNotImplemented`,
+        await rejectFeature(() => demo.getMacros(), "macros")
+        && await rejectFeature(() => demo.setMacro(0, [], 1), "macros")
+        && await rejectFeature(() => demo.clearMacro(0), "macros"));
+    }
+
+    if (demo.switchTypes.length === 0) {
+      let swErr: unknown = null;
+      try { await demo.setSwitchType([demo.keyIds[0]], 0); } catch (e) { swErr = e; }
+      check(`4h. ${file}: Demo with no switch presets returns a clear unsupported-switch error`,
+        swErr instanceof Error && /no switch presets|not supported/i.test(swErr.message) && !swErr.message.includes("0-0"),
+        String(swErr));
+    }
+
     await demo.close();
   }
+}
+
+// ---- 5. DemoDriver input validation (keymap IDs, layer & macro index bounds) ----
+
+{
+  const demo = new DemoDriver(aulaDef);
+  await demo.open();
+  const validKey = demo.keyIds[0];
+  const origLayer0 = await demo.getKeymap(0);
+
+  // Mixed valid + unknown key batch must reject without mutating validKey or inserting unknown key
+  let kmErr: unknown = null;
+  try { await demo.setKeymap(0, { [validKey]: 99, __bogus__: 4 }); } catch (e) { kmErr = e; }
+  const afterBadKm = await demo.getKeymap(0);
+  check("5a. Demo setKeymap rejects mixed valid/unknown key batch with zero mutation",
+    kmErr instanceof Error && kmErr.message.includes("__bogus__")
+    && JSON.stringify(afterBadKm) === JSON.stringify(origLayer0)
+    && !("__bogus__" in afterBadKm),
+    JSON.stringify({ kmErr: String(kmErr), changed: afterBadKm[validKey], hasBogus: "__bogus__" in afterBadKm }));
+
+  // Layer bounds: fractional, negative, non-finite, upper bound
+  const badLayers = [-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, demo.layers];
+  let allBadLayersRejected = true;
+  for (const bad of badLayers) {
+    let gErr = false;
+    let sErr = false;
+    try { await demo.getKeymap(bad); } catch { gErr = true; }
+    try { await demo.setKeymap(bad, { [validKey]: 4 }); } catch { sErr = true; }
+    if (!gErr || !sErr) allBadLayersRejected = false;
+  }
+  check("5b. Demo getKeymap/setKeymap reject fractional, negative, non-finite, and upper-bound layers",
+    allBadLayersRejected && JSON.stringify(await demo.getKeymap(0)) === JSON.stringify(origLayer0));
+
+  // Valid first and last layers succeed
+  await demo.setKeymap(0, { [validKey]: 42 });
+  await demo.setKeymap(demo.layers - 1, { [validKey]: 43 });
+  check("5c. Demo setKeymap/getKeymap accept valid first (0) and last (layers-1) layers",
+    (await demo.getKeymap(0))[validKey] === 42 && (await demo.getKeymap(demo.layers - 1))[validKey] === 43);
+
+  // Macro slot bounds: fractional, negative, non-finite, upper bound leave state untouched
+  const beforeMacros = JSON.stringify(await demo.getMacros());
+  const maxSlots = demo.macroCodec!.maxSlots;
+  const badSlots = [-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, maxSlots];
+  let allBadSlotsRejected = true;
+  for (const bad of badSlots) {
+    let setErr = false;
+    let clrErr = false;
+    try { await demo.setMacro(bad, [{ code: 4, down: true, delayMs: 10 }], 1); } catch { setErr = true; }
+    try { await demo.clearMacro(bad); } catch { clrErr = true; }
+    if (!setErr || !clrErr) allBadSlotsRejected = false;
+  }
+  check("5d. Demo setMacro/clearMacro reject fractional, negative, non-finite, and upper-bound slots with zero mutation",
+    allBadSlotsRejected && JSON.stringify(await demo.getMacros()) === beforeMacros);
+
+  // Valid first (0) and last (maxSlots - 1) macro slots succeed
+  await demo.setMacro(0, [{ code: 4, down: true, delayMs: 10 }], 2);
+  await demo.setMacro(maxSlots - 1, [{ code: 5, down: true, delayMs: 20 }], 3);
+  const afterMacros = await demo.getMacros();
+  check("5e. Demo setMacro accepts valid first (0) and last (maxSlots-1) slots",
+    afterMacros.slots[0].repeat === 2 && afterMacros.slots[0].events[0].code === 4
+    && afterMacros.slots[maxSlots - 1].repeat === 3 && afterMacros.slots[maxSlots - 1].events[0].code === 5);
+  await demo.clearMacro(0);
+  await demo.clearMacro(maxSlots - 1);
+  const clearedMacros = await demo.getMacros();
+  check("5f. Demo clearMacro accepts valid first (0) and last (maxSlots-1) slots",
+    clearedMacros.slots[0].events.length === 0 && clearedMacros.slots[maxSlots - 1].events.length === 0);
+
+  await demo.close();
 }
 
 console.log(`driver families: ${pass} passed, ${fails.length} failed`);

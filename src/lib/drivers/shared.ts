@@ -88,6 +88,15 @@ export function checkedUm(mm: number, min: number, max: number, what: string): n
   return v;
 }
 
+/** Validate a 0-based integer index in [0, count - 1]. */
+export function checkedIndex(index: number, count: number, what: string): number {
+  if (typeof index !== "number" || !Number.isInteger(index) || index < 0 || index >= count) {
+    if (count <= 0) throw new Error(`${what} is not supported on this keyboard`);
+    throw new Error(`${what} ${index} is out of range (0–${count - 1})`);
+  }
+  return index;
+}
+
 /** Validate a millimetre value against [min, max] using µm boundary rounding and return the millimetre value. */
 export function checkedMm(mm: number, min: number, max: number, what: string): number {
   checkedUm(mm, min, max, what);

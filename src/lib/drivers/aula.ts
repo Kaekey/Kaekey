@@ -150,7 +150,7 @@ export class AulaDriver extends Driver {
   getProfiles(signal?: AbortSignal): Promise<ProfileInfo> { return settings.getProfiles(this.ctx, signal); }
   setActiveProfile(index: number) { return settings.setActiveProfile(this.ctx, index); }
   renameProfile(index: number, name: string) { return settings.renameProfile(this.ctx, index, name); }
-  getKeymap(layer: number, signal?: AbortSignal): Promise<KeyMap<number>> { return settings.getKeymap(this.ctx, layer, signal); }
+  getKeymap(layer: number, signal?: AbortSignal): Promise<KeyMap<number>> { return settings.getKeymap(this.ctx, layer, this.layers, signal); }
   setKeymap(layer: number, changes: KeyMap<number>) { return settings.setKeymap(this.ctx, layer, this.layers, changes); }
 
   // ---- advanced keys -------------------------------------------------------
