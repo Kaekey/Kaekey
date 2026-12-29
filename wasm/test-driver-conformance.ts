@@ -104,6 +104,8 @@ export async function runDriverConformanceSuite(fixture: ConformanceFixture): Pr
       { feature: "actuation", op: "getKeySettings", call: (s) => driver.getKeySettings(s) },
       { feature: "telemetry", op: "telemetry", call: (s) => driver.telemetry(s) },
       { feature: "rgb_effects", op: "getLighting", call: (s) => driver.getLighting(s) },
+      { feature: "rgb_effects", op: "getKeyColors", call: (s) => driver.getKeyColors(undefined, s) },
+      { feature: "rgb_effects", op: "getKeyColors(0)", call: (s) => driver.getKeyColors(0, s) },
       { feature: "rgb_side", op: "getSideLighting", call: (s) => driver.getSideLighting(s) },
       { feature: "profiles", op: "getProfiles", call: (s) => driver.getProfiles(s) },
       { feature: "remap", op: "getKeymap", call: (s) => driver.getKeymap(0, s) },
@@ -340,6 +342,16 @@ const aulaFixture: ConformanceFixture = {
           return emit([full.slice(0, 64), full.slice(64, 128), full.slice(128, 192)]);
         }
         if (cmd === AULA_CMD.prgb) return emit([aulaReply(AULA_CMD.prgb, lighting)]);
+        if (cmd === AULA_CMD.keyColors) {
+          const resp = new Uint8Array(57);
+          resp[0] = pl[0];
+          for (let i = 0; i < 14; i++) {
+            const off = 1 + i * 4, k = pl[off];
+            if (k === 0 || k === 0xff) break;
+            resp[off] = k;
+          }
+          return emit([aulaReply(AULA_CMD.keyColors, resp)]);
+        }
       },
     };
     const driver = new AulaDriver(aulaDef, transport, aulaCore, { replyTimeoutMs: 100, ackTimeoutMs: 50, drainTimeoutMs: 50 });
@@ -587,6 +599,7 @@ const localServerFixture: ConformanceFixture = {
           sleep_options: [0, 5],
         });
       }
+      if (path.startsWith("key-colors")) return json(Object.fromEntries(Object.keys(state).map((k) => [k, [0, 0, 0]])));
       if (path === "side-lighting") return needCap("rgb_side") ?? json({});
       if (path === "profiles") return json({ active: 0, names: Array.from({ length: AULA_PROFILES }, () => "") });
       if (path.startsWith("keymap")) return json(Object.fromEntries(Object.keys(state).map((k) => [k, 4])));

@@ -246,7 +246,7 @@ export abstract class Driver {
   /** Saved on the keyboard. superResponse needs low_latency. */
   async setLighting(_change: Partial<LightingSettings>): Promise<void> { throw new FeatureNotImplemented("rgb_effects"); }
   /** Saved per-key colours (the custom effect; optional slot 0..N-1 for multi-slot boards). */
-  async getKeyColors(_slot = 0): Promise<KeyMap<Rgb>> { throw new FeatureNotImplemented("rgb_effects"); }
+  async getKeyColors(_slot = 0, _signal?: AbortSignal): Promise<KeyMap<Rgb>> { throw new FeatureNotImplemented("rgb_effects"); }
   async setKeyColors(_colors: KeyMap<Rgb>, _slot = 0): Promise<void> { throw new FeatureNotImplemented("rgb_effects"); }
 
   // ---- light bar / side lighting (rgb_side) -----------------------------------

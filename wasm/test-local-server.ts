@@ -254,6 +254,60 @@ await withFetch(async () => {
   });
 }
 
+// ---- 6. Cancellable Driver.getKeyColors(slot?, signal?) ---------------------
+
+{
+  const seenUrls: string[] = [];
+  let mode: "ok" | "body-abort" = "ok";
+  await withFetch(async (input, init) => {
+    const url = String(input);
+    seenUrls.push(url);
+    if (init?.signal?.aborted) throw new DOMException("aborted", "AbortError");
+    if (url.endsWith("/connect")) {
+      return new Response(JSON.stringify({ connected: true, capabilities: ["rgb_effects"] }), { status: 200 });
+    }
+    if (url.endsWith("/disconnect")) {
+      return new Response(JSON.stringify({ connected: false }), { status: 200 });
+    }
+    if (mode === "body-abort") {
+      return {
+        ok: true,
+        status: 200,
+        async text() { throw new DOMException("aborted", "AbortError"); },
+        async json() { throw new DOMException("aborted", "AbortError"); },
+      } as unknown as Response;
+    }
+    return new Response(JSON.stringify({ a: url.includes("slot=2") ? [1, 2, 3] : [9, 8, 7] }), { status: 200 });
+  }, async () => {
+    const drv: import("../src/lib/drivers/base.ts").Driver = new LocalServerDriver(aulaDef, "aula:0", BASE);
+    await drv.open();
+    seenUrls.length = 0;
+
+    // Pre-abort
+    const preAc = new AbortController();
+    preAc.abort();
+    await rejects("6a. getKeyColors pre-abort rejects with AbortError", () => drv.getKeyColors(2, preAc.signal), isAbortError);
+
+    // Body decode abort
+    mode = "body-abort";
+    const bodyAc = new AbortController();
+    await rejects("6b. getKeyColors preserves AbortError during HTTP body read",
+      () => drv.getKeyColors(undefined, bodyAc.signal), isAbortError);
+
+    // Normal completion for omitted and explicit slot
+    mode = "ok";
+    const cDefault = await drv.getKeyColors();
+    const cSlot2 = await drv.getKeyColors(2);
+    check("6c. getKeyColors succeeds for omitted and explicit slots after abort",
+      cDefault.a.join(",") === "9,8,7" && cSlot2.a.join(",") === "1,2,3"
+      && seenUrls.some((u) => u.endsWith("/key-colors"))
+      && seenUrls.some((u) => u.endsWith("/key-colors?slot=2")),
+      JSON.stringify({ cDefault, cSlot2, seenUrls }));
+
+    await drv.close();
+  });
+}
+
 console.log(`local server: ${pass} passed, ${fails.length} failed`);
 if (fails.length) {
   for (const f of fails) console.error("  FAIL", f);
