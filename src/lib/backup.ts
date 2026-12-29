@@ -730,9 +730,12 @@ export async function prepareBackupImport(
       const byRt = new Map<string, { ids: string[]; enabled: boolean; press?: number; release?: number }>();
       for (const [id, s] of entries) {
         if (s.rt === undefined && s.rtPress === undefined && s.rtRelease === undefined) continue;
-        const enabled = !!s.rt;
-        const press = typeof s.rtPress === "number" ? s.rtPress : undefined;
-        const release = typeof s.rtRelease === "number" ? s.rtRelease : undefined;
+        // Partial entries with distances but no mode retain the legacy disabled default.
+        // Only an explicitly disabled key can report zero as an unset firmware field.
+        const enabled = s.rt ?? false;
+        const unsetZero = s.rt === false && rtMin > 0;
+        const press = unsetZero && s.rtPress === 0 ? undefined : s.rtPress;
+        const release = unsetZero && s.rtRelease === 0 ? undefined : s.rtRelease;
         if (strictRange) {
           if (press != null) checkRangeUm(press, rtMin, rtMax, `keys.${id}.rtPress`, "rapid trigger press");
           if (release != null) checkRangeUm(release, rtMin, rtMax, `keys.${id}.rtRelease`, "rapid trigger release");
