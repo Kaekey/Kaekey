@@ -3,6 +3,7 @@
 
 import { LIGHT, type LightingStruct } from "../../core/aula-core.ts";
 import type { KeyMap, LightingInfo, LightingSettings, Rgb } from "../../types.ts";
+import { makeAbortError } from "../base.ts";
 import {
   AULA_EFFECT_DIRECTIONS,
   AULA_EFFECTS,
@@ -54,9 +55,10 @@ export class AulaLightingController {
 
   // ---- saved lighting ----------------------------------------------------------
 
-  async getLighting(): Promise<LightingInfo> {
+  async getLighting(signal?: AbortSignal): Promise<LightingInfo> {
+    if (signal?.aborted) throw makeAbortError();
     const { ctx } = this;
-    const reply = await ctx.ask(ctx.core.prgbRead());
+    const reply = await ctx.ask(ctx.core.prgbRead(), signal);
     // While live colours are shown, report (and edit) the settings that come back afterwards.
     const settings = this.savedLighting
       ? this.toSettings(ctx.core.decodeLighting(this.fakePrgbReply(this.savedLighting)))
@@ -85,11 +87,13 @@ export class AulaLightingController {
 
   // ---- saved per-key colours ---------------------------------------------------
 
-  async getKeyColors(): Promise<KeyMap<Rgb>> {
+  async getKeyColors(signal?: AbortSignal): Promise<KeyMap<Rgb>> {
+    if (signal?.aborted) throw makeAbortError();
     const { ctx } = this;
     const byCode = new Map<number, Rgb>();
     for (const batch of chunks([...ctx.code.values()], BATCH)) {
-      const reply = await ctx.ask(ctx.core.keyColors(0, batch.map((c) => [c, 0, 0, 0])));
+      if (signal?.aborted) throw makeAbortError();
+      const reply = await ctx.ask(ctx.core.keyColors(0, batch.map((c) => [c, 0, 0, 0])), signal);
       for (const [k, r, g, b] of ctx.core.decodeKeyColors(reply)) byCode.set(k, [r, g, b]);
     }
     const out: KeyMap<Rgb> = {};

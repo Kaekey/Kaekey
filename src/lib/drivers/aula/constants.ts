@@ -7,6 +7,8 @@ export const BATCH = 14;
 export const REPLY_TIMEOUT_MS = 1000;
 /** Writes are acknowledged; tolerate a missing ack. */
 export const ACK_TIMEOUT_MS = 300;
+/** Bounded wait to drain a late reply after an in-flight request is aborted. */
+export const DRAIN_TIMEOUT_MS = ACK_TIMEOUT_MS;
 /** Pause before re-checking a lighting write the keyboard dropped. */
 export const LIGHTING_RETRY_MS = 200;
 /** The keyboard reloads every setting after a profile switch. */

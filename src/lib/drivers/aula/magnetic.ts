@@ -3,7 +3,7 @@
 
 import { ADV, FIELD, TELEMETRY, TOUCH, type KeyRecord, type Request } from "../../core/aula-core.ts";
 import type { AdvancedKey, DeadzoneChange, KeyMap, KeySettings, SwitchOption } from "../../types.ts";
-import type { RapidTriggerChange } from "../base.ts";
+import { makeAbortError, type RapidTriggerChange } from "../base.ts";
 import { MAX_DEADZONE_UM, UNSET, checkedUm, requireFinite, um } from "./constants.ts";
 import type { AulaContext } from "./context.ts";
 
@@ -16,11 +16,16 @@ export interface KeySettingsOptions {
   switchCount: number;
 }
 
-export async function getKeySettings(ctx: AulaContext, { deadzones, switchCount }: KeySettingsOptions): Promise<KeyMap<KeySettings>> {
+export async function getKeySettings(
+  ctx: AulaContext,
+  { deadzones, switchCount }: KeySettingsOptions,
+  signal?: AbortSignal,
+): Promise<KeyMap<KeySettings>> {
+  if (signal?.aborted) throw makeAbortError();
   const fields: number[] = [FIELD.mode, FIELD.actuation, FIELD.rtPress, FIELD.rtRelease];
   if (deadzones) fields.push(FIELD.deadPress, FIELD.deadRelease);
   if (switchCount) fields.push(FIELD.switchIndex);
-  const f = await ctx.readFields([...ctx.code.values()], fields);
+  const f = await ctx.readFields([...ctx.code.values()], fields, signal);
   const out: KeyMap<KeySettings> = {};
   for (const [id, c] of ctx.code) {
     const v = f.get(c)!;
@@ -103,13 +108,14 @@ export async function setSwitchType(ctx: AulaContext, keyIds: string[], switchId
 
 // ---- live travel -------------------------------------------------------------
 
-export async function telemetry(ctx: AulaContext, focusKeyId?: string): Promise<KeyMap<number>> {
+export async function telemetry(ctx: AulaContext, focusKeyId?: string, signal?: AbortSignal): Promise<KeyMap<number>> {
+  if (signal?.aborted) throw makeAbortError();
   const focusPos = focusKeyId != null ? ctx.pos.get(focusKeyId) : undefined;
   if (focusPos) {
     const focusIdx = ctx.core.matrixIndex(focusPos[0], focusPos[1]);
     const half: 1 | 2 = focusIdx < 63 ? 1 : 2; // a half is 3 rows x 21 columns = 63 values
     const base = half === 1 ? 0 : 63;
-    const t = ctx.core.decodeTelemetry(await ctx.ask(ctx.core.telemetry(TELEMETRY.travelUm, half)));
+    const t = ctx.core.decodeTelemetry(await ctx.ask(ctx.core.telemetry(TELEMETRY.travelUm, half), signal));
     if (t.mode !== TELEMETRY.travelUm) throw new Error(`telemetry reply for mode ${t.mode}`);
     const out: KeyMap<number> = {};
     for (const [id, [row, col]] of ctx.pos) {
@@ -120,7 +126,8 @@ export async function telemetry(ctx: AulaContext, focusKeyId?: string): Promise<
   }
   const grid: number[] = [];
   for (const half of [1, 2] as const) {
-    const t = ctx.core.decodeTelemetry(await ctx.ask(ctx.core.telemetry(TELEMETRY.travelUm, half)));
+    if (signal?.aborted) throw makeAbortError();
+    const t = ctx.core.decodeTelemetry(await ctx.ask(ctx.core.telemetry(TELEMETRY.travelUm, half), signal));
     if (t.mode !== TELEMETRY.travelUm) throw new Error(`telemetry reply for mode ${t.mode}`);
     grid.push(...t.values);
   }
@@ -131,12 +138,13 @@ export async function telemetry(ctx: AulaContext, focusKeyId?: string): Promise<
 
 // ---- advanced keys -----------------------------------------------------------
 
-export async function getAdvancedKeys(ctx: AulaContext): Promise<AdvancedKey[]> {
-  const modes = await ctx.modes([...ctx.code.values()]);
+export async function getAdvancedKeys(ctx: AulaContext, signal?: AbortSignal): Promise<AdvancedKey[]> {
+  if (signal?.aborted) throw makeAbortError();
+  const modes = await ctx.modes([...ctx.code.values()], signal);
   const used = [...modes].filter(([, m]) => ctx.core.advType(m)).map(([c]) => c);
   if (!used.length) return [];
   const extra = [FIELD.depth1, FIELD.depth1 + 1, FIELD.depth1 + 2, ...[0, 1, 2, 3, 4, 5, 6, 7].map((i) => FIELD.action1 + i), FIELD.holdTime];
-  const f = await ctx.readFields(used, extra);
+  const f = await ctx.readFields(used, extra, signal);
   const idOf = ctx.idByCode;
   const out: AdvancedKey[] = [];
   const seen = new Set<number>();
@@ -153,7 +161,8 @@ export async function getAdvancedKeys(ctx: AulaContext): Promise<AdvancedKey[]> 
       if (seen.has(c)) continue;
       let a = c, b = codes[0], mode = 0;
       if (t === ADV.socd) {
-        const r = ctx.core.decodeSocd(await ctx.ask(ctx.core.socd(0, c, 0, 0, 0)));
+        if (signal?.aborted) throw makeAbortError();
+        const r = ctx.core.decodeSocd(await ctx.ask(ctx.core.socd(0, c, 0, 0, 0), signal));
         if (r.a) { a = r.a; b = r.b; }
         mode = r.mode;
       }

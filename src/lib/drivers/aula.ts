@@ -99,6 +99,7 @@ export class AulaDriver extends Driver {
     try {
       if (this.lighting.hasLiveTakeover) await this.lighting.rgbLiveRelease();
     } finally {
+      this.ctx.cancelPendingDrain();
       await this.ctx.transport.close();
     }
   }
@@ -107,42 +108,42 @@ export class AulaDriver extends Driver {
 
   // ---- per-key performance & live travel -----------------------------------
 
-  getKeySettings(): Promise<KeyMap<KeySettings>> {
-    return magnetic.getKeySettings(this.ctx, { deadzones: this.has("deadzones"), switchCount: this.switchTypes.length });
+  getKeySettings(signal?: AbortSignal): Promise<KeyMap<KeySettings>> {
+    return magnetic.getKeySettings(this.ctx, { deadzones: this.has("deadzones"), switchCount: this.switchTypes.length }, signal);
   }
   setActuation(keyIds: string[], mm: number) { return magnetic.setActuation(this.ctx, keyIds, mm); }
   setRapidTrigger(keyIds: string[], change: RapidTriggerChange) { return magnetic.setRapidTrigger(this.ctx, keyIds, change); }
   setDeadzones(keyIds: string[], change: DeadzoneChange) { return magnetic.setDeadzones(this.ctx, keyIds, change); }
   setSwitchType(keyIds: string[], switchId: number) { return magnetic.setSwitchType(this.ctx, keyIds, switchId, this.switchTypes); }
-  telemetry(_signal?: AbortSignal, focusKeyId?: string): Promise<KeyMap<number>> {
-    return magnetic.telemetry(this.ctx, focusKeyId);
+  telemetry(signal?: AbortSignal, focusKeyId?: string): Promise<KeyMap<number>> {
+    return magnetic.telemetry(this.ctx, focusKeyId, signal);
   }
 
   // ---- lighting (live, saved, per-key colours) -----------------------------
 
   rgbLiveSet(colors: KeyMap<Rgb>) { return this.lighting.rgbLiveSet(colors); }
   rgbLiveRelease() { return this.lighting.rgbLiveRelease(); }
-  getLighting(): Promise<LightingInfo> { return this.lighting.getLighting(); }
+  getLighting(signal?: AbortSignal): Promise<LightingInfo> { return this.lighting.getLighting(signal); }
   setLighting(change: Partial<LightingSettings>) { return this.lighting.setLighting(change); }
-  getKeyColors(): Promise<KeyMap<Rgb>> { return this.lighting.getKeyColors(); }
+  getKeyColors(_slot = 0, signal?: AbortSignal): Promise<KeyMap<Rgb>> { return this.lighting.getKeyColors(signal); }
   setKeyColors(colors: KeyMap<Rgb>) { return this.lighting.setKeyColors(colors); }
 
   // ---- profiles & keymaps --------------------------------------------------
 
-  getProfiles(): Promise<ProfileInfo> { return settings.getProfiles(this.ctx); }
+  getProfiles(signal?: AbortSignal): Promise<ProfileInfo> { return settings.getProfiles(this.ctx, signal); }
   setActiveProfile(index: number) { return settings.setActiveProfile(this.ctx, index); }
   renameProfile(index: number, name: string) { return settings.renameProfile(this.ctx, index, name); }
-  getKeymap(layer: number): Promise<KeyMap<number>> { return settings.getKeymap(this.ctx, layer); }
+  getKeymap(layer: number, signal?: AbortSignal): Promise<KeyMap<number>> { return settings.getKeymap(this.ctx, layer, signal); }
   setKeymap(layer: number, changes: KeyMap<number>) { return settings.setKeymap(this.ctx, layer, this.layers, changes); }
 
   // ---- advanced keys -------------------------------------------------------
 
-  getAdvancedKeys(): Promise<AdvancedKey[]> { return magnetic.getAdvancedKeys(this.ctx); }
+  getAdvancedKeys(signal?: AbortSignal): Promise<AdvancedKey[]> { return magnetic.getAdvancedKeys(this.ctx, signal); }
   setAdvancedKey(item: AdvancedKey) { return magnetic.setAdvancedKey(this.ctx, item); }
   clearAdvancedKey(keyId: string) { return magnetic.clearAdvancedKey(this.ctx, keyId); }
 
   // ---- device settings -----------------------------------------------------
 
-  getDeviceSettings(): Promise<DeviceSettings> { return settings.getDeviceSettings(this.ctx); }
+  getDeviceSettings(signal?: AbortSignal): Promise<DeviceSettings> { return settings.getDeviceSettings(this.ctx, signal); }
   setDeviceSettings(change: DeviceSettings) { return settings.setDeviceSettings(this.ctx, change); }
 }

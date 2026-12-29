@@ -3,15 +3,20 @@
 
 import { FIELD, ORDER, POLLING_HZ, PROFILES } from "../../core/aula-core.ts";
 import type { DeviceSettings, KeyMap, ProfileInfo } from "../../types.ts";
+import { makeAbortError } from "../base.ts";
 import { PROFILE_SWITCH_MS, sleep } from "./constants.ts";
 import type { AulaContext } from "./context.ts";
 
 // ---- profiles --------------------------------------------------------------
 
-export async function getProfiles(ctx: AulaContext): Promise<ProfileInfo> {
-  const active = await ctx.value(ORDER.profile, PROFILES); // arg PROFILES (4) = query
+export async function getProfiles(ctx: AulaContext, signal?: AbortSignal): Promise<ProfileInfo> {
+  if (signal?.aborted) throw makeAbortError();
+  const active = await ctx.value(ORDER.profile, PROFILES, signal); // arg PROFILES (4) = query
   const names: string[] = [];
-  for (let i = 0; i < PROFILES; i++) names.push(ctx.core.decodeProfileName(await ctx.ask(ctx.core.profileName(0, i)), i));
+  for (let i = 0; i < PROFILES; i++) {
+    if (signal?.aborted) throw makeAbortError();
+    names.push(ctx.core.decodeProfileName(await ctx.ask(ctx.core.profileName(0, i), signal), i));
+  }
   return { active, names };
 }
 
@@ -28,9 +33,10 @@ export async function renameProfile(ctx: AulaContext, index: number, name: strin
 // ---- keymaps ---------------------------------------------------------------
 // Fields 0-3 hold the base layer and Fn1-Fn3; code 1 in an Fn layer means "transparent".
 
-export async function getKeymap(ctx: AulaContext, layer: number): Promise<KeyMap<number>> {
+export async function getKeymap(ctx: AulaContext, layer: number, signal?: AbortSignal): Promise<KeyMap<number>> {
+  if (signal?.aborted) throw makeAbortError();
   const field = FIELD.layer0 + layer;
-  const f = await ctx.readFields([...ctx.code.values()], [field]);
+  const f = await ctx.readFields([...ctx.code.values()], [field], signal);
   const out: KeyMap<number> = {};
   for (const [id, c] of ctx.code) out[id] = f.get(c)?.get(field) ?? 0;
   return out;
@@ -43,12 +49,14 @@ export async function setKeymap(ctx: AulaContext, layer: number, layers: number,
 
 // ---- device settings -------------------------------------------------------
 
-export async function getDeviceSettings(ctx: AulaContext): Promise<DeviceSettings> {
-  return {
-    pollingRate: POLLING_HZ[await ctx.value(ORDER.polling, 7)], pollingRates: [...POLLING_HZ], // arg 7 = query
-    osMode: (await ctx.value(ORDER.isMac)) === 1 ? "mac" : "win",
-    winLock: (await ctx.value(ORDER.winLock, 0xff)) === 1, // arg 0xFF = query
-  };
+export async function getDeviceSettings(ctx: AulaContext, signal?: AbortSignal): Promise<DeviceSettings> {
+  if (signal?.aborted) throw makeAbortError();
+  const pollingRate = POLLING_HZ[await ctx.value(ORDER.polling, 7, signal)]; // arg 7 = query
+  if (signal?.aborted) throw makeAbortError();
+  const osMode = (await ctx.value(ORDER.isMac, undefined, signal)) === 1 ? "mac" : "win";
+  if (signal?.aborted) throw makeAbortError();
+  const winLock = (await ctx.value(ORDER.winLock, 0xff, signal)) === 1; // arg 0xFF = query
+  return { pollingRate, pollingRates: [...POLLING_HZ], osMode, winLock };
 }
 
 export async function setDeviceSettings(ctx: AulaContext, change: DeviceSettings) {

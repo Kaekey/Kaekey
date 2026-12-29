@@ -17,6 +17,7 @@ import {
   TOUCH,
 } from "../src/lib/core/aula-core.ts";
 import { AulaDriver } from "../src/lib/drivers/aula.ts";
+import { isAbortError } from "../src/lib/drivers/base.ts";
 import type { ReportTransport } from "../src/lib/transport/types.ts";
 import type { KeyboardDefinition } from "../src/lib/types.ts";
 
@@ -399,7 +400,7 @@ class MockAulaTransport implements ReportTransport {
   }
 }
 
-const FAST_TIMING = { replyTimeoutMs: 80, ackTimeoutMs: 40 };
+const FAST_TIMING = { replyTimeoutMs: 80, ackTimeoutMs: 40, drainTimeoutMs: 40 };
 
 let pass = 0;
 const fails: string[] = [];
@@ -419,6 +420,7 @@ async function rejects(name: string, fn: () => Promise<unknown>, pred?: (e: unkn
     }
   }
 }
+const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const keyCode = (id: string) => def.layout.flat().find((k) => k.id === id)!.code as number;
 
 // ---- 1. Lifecycle & capability gating ---------------------------------------
@@ -578,6 +580,235 @@ check("1c. open() populates model, protocol, switches", driver.info().Model === 
     (e) => e instanceof Error && e.message.includes("0x18"));
   const light = await driver.getLighting();
   check("4d. queue recovers cleanly after reply timeout", light.settings.brightness === 3 && mock.listenerCount === 0);
+}
+
+// ---- 5. AbortSignal: before dispatch, while queued, between batches ---------
+
+{
+  // 5a. Pre-aborted signal on every public read: zero I/O, zero listeners
+  const pre = new AbortController();
+  pre.abort();
+  const sentBefore = mock.sent.length;
+  await rejects("5a1. getKeySettings pre-aborted", () => driver.getKeySettings(pre.signal), isAbortError);
+  await rejects("5a2. telemetry pre-aborted", () => driver.telemetry(pre.signal), isAbortError);
+  await rejects("5a3. getLighting pre-aborted", () => driver.getLighting(pre.signal), isAbortError);
+  await rejects("5a4. getKeyColors pre-aborted", () => driver.getKeyColors(0, pre.signal), isAbortError);
+  await rejects("5a5. getProfiles pre-aborted", () => driver.getProfiles(pre.signal), isAbortError);
+  await rejects("5a6. getKeymap pre-aborted", () => driver.getKeymap(0, pre.signal), isAbortError);
+  await rejects("5a7. getAdvancedKeys pre-aborted", () => driver.getAdvancedKeys(pre.signal), isAbortError);
+  await rejects("5a8. getDeviceSettings pre-aborted", () => driver.getDeviceSettings(pre.signal), isAbortError);
+  check("5a9. pre-aborted reads send zero reports and leave zero listeners",
+    mock.sent.length === sentBefore && mock.listenerCount === 0);
+
+  // 5b. Abort while queued behind an in-flight exchange
+  let heldFirst: PendingSend | null = null;
+  mock.intercept = (p) => {
+    if (!heldFirst) { heldFirst = p; return true; }
+    return false;
+  };
+  const sentBeforeQueue = mock.sent.length;
+  const first = driver.getLighting();
+  // Wait a microtask so `first` is dispatched on the wire
+  await Promise.resolve();
+  const queuedAc = new AbortController();
+  const second = driver.getDeviceSettings(queuedAc.signal);
+  queuedAc.abort();
+  await rejects("5b1. queued read rejects immediately on abort", () => second, isAbortError);
+  // Now release the first request; the aborted second must never send any report.
+  mock.intercept = null;
+  heldFirst!.deliver();
+  const firstRes = await first;
+  check("5b2. first read finishes and aborted queued read sent zero reports",
+    firstRes.settings.effect === 1 && mock.sent.length === sentBeforeQueue + 1 && mock.listenerCount === 0,
+    `sent=${mock.sent.length - sentBeforeQueue} listeners=${mock.listenerCount}`);
+
+  // 5c. Abort between multi-batch field reads (getKeySettings sends >14 records = multiple batches)
+  const batchAc = new AbortController();
+  let keyBatchCount = 0;
+  mock.onSent = (cmd) => {
+    if (cmd === CMD.key) {
+      keyBatchCount++;
+      if (keyBatchCount === 1) {
+        // Abort right after the first batch reply arrives (before batch 2 is sent)
+        setTimeout(() => batchAc.abort(), 0);
+      }
+    }
+  };
+  mock.delayMs = 0;
+  // Wait: use intercept to deliver batch 1 cleanly then abort before batch 2
+  mock.onSent = null;
+  keyBatchCount = 0;
+  mock.intercept = (p) => {
+    if (p.cmd === CMD.key) {
+      keyBatchCount++;
+      if (keyBatchCount === 1) {
+        queueMicrotask(() => {
+          p.deliver();
+          batchAc.abort();
+        });
+        return true;
+      }
+    }
+    return false;
+  };
+  await rejects("5c1. multi-batch getKeySettings stops between batches on abort",
+    () => driver.getKeySettings(batchAc.signal), isAbortError);
+  mock.intercept = null;
+  check("5c2. no second batch was sent after abort", keyBatchCount === 1 && mock.listenerCount === 0,
+    `batches=${keyBatchCount} listeners=${mock.listenerCount}`);
+
+  // 5d. Abort telemetry between half 1 and half 2 -> half 2 is never sent
+  const halfAc = new AbortController();
+  let telHalfCount = 0;
+  mock.intercept = (p) => {
+    if (p.cmd === CMD.telemetry) {
+      telHalfCount++;
+      if (telHalfCount === 1) {
+        queueMicrotask(() => {
+          p.deliver();
+          halfAc.abort();
+        });
+        return true;
+      }
+    }
+    return false;
+  };
+  await rejects("5d1. telemetry aborts between half 1 and half 2",
+    () => driver.telemetry(halfAc.signal), isAbortError);
+  mock.intercept = null;
+  check("5d2. half 2 was never sent after abort", telHalfCount === 1 && mock.listenerCount === 0,
+    `halves=${telHalfCount} listeners=${mock.listenerCount}`);
+}
+
+// ---- 6. Abort in-flight + late-reply isolation (same-command reads) ---------
+
+{
+  // Track timers created/cleared during abort + drain to prove zero leaked timers.
+  const origSetTimeout = globalThis.setTimeout;
+  const origClearTimeout = globalThis.clearTimeout;
+  const activeTimers = new Set<ReturnType<typeof setTimeout>>();
+  globalThis.setTimeout = ((fn: (...args: unknown[]) => void, ms?: number, ...args: unknown[]) => {
+    const id = origSetTimeout((...a: unknown[]) => {
+      activeTimers.delete(id);
+      fn(...a);
+    }, ms, ...args);
+    activeTimers.add(id);
+    return id;
+  }) as typeof setTimeout;
+  globalThis.clearTimeout = ((id: ReturnType<typeof setTimeout>) => {
+    activeTimers.delete(id);
+    origClearTimeout(id);
+  }) as typeof clearTimeout;
+
+  try {
+    // 6a. Multi-report telemetry: abort after 1st of 3 reports; late reports 2 & 3 arrive;
+    //     next telemetry read must NOT be poisoned and must return fresh values!
+    const escCode = keyCode("esc");
+    // esc is at matrix index 0 (row 0, col 0) in half 1
+    mock.telemetryHalf1[0] = 1110; // stale value from aborted read
+    let heldTel: PendingSend | null = null;
+    mock.intercept = (p) => {
+      if (p.cmd === CMD.telemetry && !heldTel) {
+        heldTel = p;
+        return true;
+      }
+      return false;
+    };
+
+    const telAc = new AbortController();
+    const abortedTel = driver.telemetry(telAc.signal);
+    await Promise.resolve();
+    // Deliver only 1st of 3 reports, then abort
+    heldTel!.deliverOne();
+    telAc.abort();
+    await rejects("6a1. telemetry aborts promptly after 1st report", () => abortedTel, isAbortError);
+
+    // Immediately start a next same-command telemetry read with fresh keyboard data
+    mock.telemetryHalf1[0] = 2750;
+    const freshTelPromise = driver.telemetry();
+    // Now deliver the late remaining 2 reports of the aborted first telemetry request!
+    await wait(5);
+    heldTel!.deliver();
+    mock.intercept = null;
+
+    const freshTel = await freshTelPromise;
+    check("6a2. next telemetry gets fresh value (2.75 mm), not stale late reply (1.11 mm)",
+      freshTel.esc === 2.75 && mock.listenerCount === 0 && activeTimers.size === 0,
+      `got esc=${freshTel.esc} listeners=${mock.listenerCount} timers=${activeTimers.size}`);
+    // Confirm escKeyCode sanity
+    check("6a3. esc key present in telemetry", escCode === 41 && typeof freshTel.esc === "number");
+
+    // 6b. Single-report same-command read (getLighting): abort before reply arrives;
+    //     stale reply arrives late; next getLighting gets fresh state.
+    mock.lightingPayload[38] = 1; // stale brightness 1
+    let heldLight: PendingSend | null = null;
+    mock.intercept = (p) => {
+      if (p.cmd === CMD.prgb && !heldLight) {
+        heldLight = p;
+        return true;
+      }
+      return false;
+    };
+    const lightAc = new AbortController();
+    const abortedLight = driver.getLighting(lightAc.signal);
+    await Promise.resolve();
+    lightAc.abort();
+    await rejects("6b1. in-flight getLighting aborts promptly", () => abortedLight, isAbortError);
+
+    // Update lighting on the keyboard and issue next same-command read immediately
+    mock.lightingPayload[38] = 4; // fresh brightness 4
+    const freshLightPromise = driver.getLighting();
+    // Late stale reply for the aborted read arrives
+    await wait(5);
+    heldLight!.deliver();
+    mock.intercept = null;
+
+    const freshLight = await freshLightPromise;
+    check("6b2. next getLighting gets fresh brightness (4), not stale late reply (1)",
+      freshLight.settings.brightness === 4 && mock.listenerCount === 0 && activeTimers.size === 0,
+      `got brightness=${freshLight.settings.brightness} listeners=${mock.listenerCount} timers=${activeTimers.size}`);
+
+    // 6c. In-flight abort when the late reply NEVER arrives: drain times out and cleans up.
+    let neverReply: PendingSend | null = null;
+    mock.intercept = (p) => {
+      if (p.cmd === CMD.prgb && !neverReply) {
+        neverReply = p;
+        return true;
+      }
+      return false;
+    };
+    const lostAc = new AbortController();
+    const lostRead = driver.getLighting(lostAc.signal);
+    await Promise.resolve();
+    lostAc.abort();
+    await rejects("6c1. in-flight abort rejects immediately even if reply is lost", () => lostRead, isAbortError);
+    mock.intercept = null;
+
+    // Next read runs after drainTimeoutMs (40ms) expires and succeeds with 0 leaked listeners/timers
+    const afterTimeout = await driver.getLighting();
+    check("6c2. drain timeout cleans up listener/timer and unblocks next read",
+      afterTimeout.settings.brightness === 4 && mock.listenerCount === 0 && activeTimers.size === 0,
+      `listeners=${mock.listenerCount} timers=${activeTimers.size}`);
+
+    // 6d. close() cancels a long pending drain immediately and cleans up its timer & listener.
+    const slowMock = new MockAulaTransport(def);
+    const slowDriver = new AulaDriver(def, slowMock, core, { replyTimeoutMs: 5000, ackTimeoutMs: 5000, drainTimeoutMs: 60_000 });
+    await slowDriver.open();
+    slowMock.intercept = () => true; // never replies
+    const slowAc = new AbortController();
+    const slowRead = slowDriver.getLighting(slowAc.signal);
+    await Promise.resolve();
+    slowAc.abort();
+    await rejects("6d1. slow in-flight read aborts immediately", () => slowRead, isAbortError);
+    const t0 = Date.now();
+    await slowDriver.close();
+    check("6d2. close() cancels pending drain promptly with zero leaked timers/listeners",
+      Date.now() - t0 < 200 && slowMock.closed && slowMock.listenerCount === 0 && activeTimers.size === 0,
+      `elapsed=${Date.now() - t0}ms listeners=${slowMock.listenerCount} timers=${activeTimers.size}`);
+  } finally {
+    globalThis.setTimeout = origSetTimeout;
+    globalThis.clearTimeout = origClearTimeout;
+  }
 }
 
 // ---- 7. Live RGB takeover & close() cleanup ---------------------------------
