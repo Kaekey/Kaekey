@@ -15,7 +15,10 @@ export class SayoDeviceContext {
   readonly index = new Map<string, number>();
   readonly idByIndex = new Map<number, string>();
 
-  private readonly queue = new SerialQueue();
+  private readonly wireQueue = new SerialQueue();
+  /** Outer operation queue serializing compound read-modify-write + SaveAll sequences.
+   *  Separate from `wireQueue` so compound operations never deadlock on their own inner `ask()` calls. */
+  private readonly opQueue = new SerialQueue();
 
   constructor(definition: KeyboardDefinition, transport: ReportTransport, core: SayoDeviceCore) {
     this.definition = definition;
@@ -37,9 +40,15 @@ export class SayoDeviceContext {
     return idx;
   }
 
+  /** Serialize a multi-step operation (e.g. read-modify-write + SaveAll) end-to-end.
+   *  Never call `serialize()` recursively from inside an already-serialized callback. */
+  serialize<T>(fn: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+    return this.opQueue.enqueue(fn, signal);
+  }
+
   /** Send one request and wait for its matching Report ID 0x22 reply. Strictly one in flight. */
   ask(req: SayoRequest, signal?: AbortSignal): Promise<Uint8Array> {
-    return this.queue.enqueue(() => new Promise<Uint8Array>((resolve, reject) => {
+    return this.wireQueue.enqueue(() => new Promise<Uint8Array>((resolve, reject) => {
       if (signal?.aborted) { reject(makeAbortError()); return; }
       const finish = (v: Uint8Array | null, err?: Error) => {
         off();

@@ -82,6 +82,13 @@ function packKey(k: MockKeyMem): number[] {
   return [...b];
 }
 
+interface PendingSayoSend {
+  cmd: number;
+  subLen: number;
+  index: number;
+  deliver: () => void;
+}
+
 /** Stateful mock SayoDevice O3C firmware (parses wire bytes independently of SayoDeviceCore). */
 class MockSayoO3C implements ReportTransport {
   sent: Uint8Array[] = [];
@@ -92,6 +99,10 @@ class MockSayoO3C implements ReportTransport {
   emitPushNoise = false;
   saveCount = 0;
   liveTravelUm = [250, 1450, 0];
+  /** Optional send failure hook: return an Error to reject transport.send() for that packet. */
+  failSend: ((cmd: number, subLen: number, index: number) => Error | null) | null = null;
+  /** Optional reply interceptor: return true to hold delivery until `pending.deliver()` is called. */
+  intercept: ((pending: PendingSayoSend) => boolean) | null = null;
 
   keys: MockKeyMem[] = [
     {
@@ -144,6 +155,11 @@ class MockSayoO3C implements ReportTransport {
 
   async send(report: Uint8Array): Promise<void> {
     if (report.length !== SAYO_REPORT_SIZE) throw new Error(`bad report length ${report.length}`);
+    const subLen = report[3] | ((report[4] & 0x03) << 8);
+    const cmd = report[5];
+    const index = report[6];
+    const sendErr = this.failSend?.(cmd, subLen, index);
+    if (sendErr) throw sendErr;
     this.sent.push(report.slice());
 
     // Firmware rejects bad echo or bad checksum by ignoring the packet.
@@ -158,7 +174,7 @@ class MockSayoO3C implements ReportTransport {
     const reply = this.handle(report);
     if (!reply) return;
 
-    queueMicrotask(() => {
+    const deliver = () => {
       if (this.emitPushNoise) {
         const noise = new Uint8Array(63);
         noise[0] = 0x00; // unsolicited push echo
@@ -166,7 +182,10 @@ class MockSayoO3C implements ReportTransport {
         for (const l of this.listeners) l(noise);
       }
       for (const l of this.listeners) l(reply);
-    });
+    };
+
+    if (this.intercept?.({ cmd, subLen, index, deliver })) return;
+    queueMicrotask(deliver);
   }
 
   private handle(req: Uint8Array): Uint8Array | null {
@@ -394,6 +413,126 @@ check("9. driver layers/switchesGlobal consistent", driver.layers === 0 && drive
   check("11a. dropped reply error names command 0x1c", errMsg.includes("0x1c"), errMsg);
   const recovered = await driver.getKeySettings();
   check("11b. queue recovers cleanly after timeout", Object.keys(recovered).length === 3);
+}
+
+// Check 12: concurrent read-modify-write serialization (both orders, multi-key, invalid batches, error recovery)
+{
+  const cMock = new MockSayoO3C();
+  const cDrv = new SayoDeviceDriver(def, cMock, core);
+  await cDrv.open();
+
+  const holdNextRead = () => new Promise<PendingSayoSend>((resolve) => {
+    cMock.intercept = (p) => {
+      if (p.cmd === CMD.analogKey2 && p.subLen === 4) {
+        cMock.intercept = null;
+        resolve(p);
+        return true;
+      }
+      return false;
+    };
+  });
+
+  // 12a. Concurrent setActuation(1.2) + setRapidTrigger(enabled=true, press=0.3) on k1 (actuation first)
+  cMock.keys[0].rtMode = 0;
+  cMock.keys[0].triggerLevel = 600;
+  cMock.keys[0].rapidTriggerLevel = 100;
+  cMock.keys[0].rapidReleaseLevel = 220;
+  const calBefore = {
+    zeroPos: cMock.keys[0].zeroPos,
+    maxValue: cMock.keys[0].maxValue,
+    polar: cMock.keys[0].polar,
+    switchType: cMock.keys[0].switchType,
+  };
+  const saves0 = cMock.saveCount;
+  const waitRead1 = holdNextRead();
+  const pAct1 = cDrv.setActuation(["k1"], 1.2);
+  const pRt1 = cDrv.setRapidTrigger(["k1"], { enabled: true, press: 0.3 });
+  const held1 = await waitRead1;
+  check("12a0. first read is held while second setter is queued behind opQueue", held1.cmd === CMD.analogKey2);
+  held1.deliver();
+  await Promise.all([pAct1, pRt1]);
+  const sA = await cDrv.getKeySettings();
+  check("12a. concurrent actuation->RT retains 1.2 mm, RT enabled + 0.3 mm press, calibration, omitted rtRelease, and 2 saves",
+    sA.k1.actuation === 1.2
+    && sA.k1.rt === true
+    && sA.k1.rtPress === 0.3
+    && sA.k1.rtRelease === 0.22
+    && cMock.keys[0].zeroPos === calBefore.zeroPos
+    && cMock.keys[0].maxValue === calBefore.maxValue
+    && cMock.keys[0].polar === calBefore.polar
+    && cMock.keys[0].switchType === calBefore.switchType
+    && cMock.saveCount === saves0 + 2,
+    JSON.stringify({ k1: sA.k1, saves: cMock.saveCount - saves0 }));
+
+  // 12b. Reverse order: setRapidTrigger first, setActuation second
+  cMock.keys[0].rtMode = 0;
+  cMock.keys[0].triggerLevel = 600;
+  cMock.keys[0].rapidTriggerLevel = 100;
+  cMock.keys[0].rapidReleaseLevel = 240;
+  const saves1 = cMock.saveCount;
+  const waitRead2 = holdNextRead();
+  const pRt2 = cDrv.setRapidTrigger(["k1"], { enabled: true, press: 0.3 });
+  const pAct2 = cDrv.setActuation(["k1"], 1.2);
+  const held2 = await waitRead2;
+  held2.deliver();
+  await Promise.all([pRt2, pAct2]);
+  const sB = await cDrv.getKeySettings();
+  check("12b. concurrent RT->actuation retains 1.2 mm, RT enabled + 0.3 mm press, calibration, omitted rtRelease, and 2 saves",
+    sB.k1.actuation === 1.2
+    && sB.k1.rt === true
+    && sB.k1.rtPress === 0.3
+    && sB.k1.rtRelease === 0.24
+    && cMock.keys[0].zeroPos === calBefore.zeroPos
+    && cMock.keys[0].maxValue === calBefore.maxValue
+    && cMock.saveCount === saves1 + 2,
+    JSON.stringify({ k1: sB.k1, saves: cMock.saveCount - saves1 }));
+
+  // 12c. Overlapping multi-key updates (k1+k2 actuation, k2+k3 RT)
+  const saves2 = cMock.saveCount;
+  const waitRead3 = holdNextRead();
+  const pMulti1 = cDrv.setActuation(["k1", "k2"], 1.5);
+  const pMulti2 = cDrv.setRapidTrigger(["k2", "k3"], { enabled: true, press: 0.25, release: 0.45 });
+  const held3 = await waitRead3;
+  held3.deliver();
+  await Promise.all([pMulti1, pMulti2]);
+  const sMulti = await cDrv.getKeySettings();
+  check("12c. overlapping multi-key updates preserve all changes and save once per operation",
+    sMulti.k1.actuation === 1.5
+    && sMulti.k2.actuation === 1.5 && sMulti.k2.rt === true && sMulti.k2.rtPress === 0.25 && sMulti.k2.rtRelease === 0.45
+    && sMulti.k3.rt === true && sMulti.k3.rtPress === 0.25 && sMulti.k3.rtRelease === 0.45
+    && cMock.saveCount === saves2 + 2,
+    JSON.stringify({ sMulti, saves: cMock.saveCount - saves2 }));
+
+  // 12d. Invalid batches & empty key lists send zero I/O and zero saves
+  const sentBefore = cMock.sent.length;
+  const savesBefore = cMock.saveCount;
+  await cDrv.setActuation([], 1.2);
+  await cDrv.setRapidTrigger([], { enabled: true, press: 0.2 });
+  await throws("12d1. invalid actuation batch throws upfront", () => cDrv.setActuation(["k1", "bad"], 1.2));
+  await throws("12d2. invalid RT batch throws upfront", () => cDrv.setRapidTrigger(["k1", "bad"], { enabled: true, press: 0.2 }));
+  check("12d3. empty and invalid calls send zero packets and zero saves",
+    cMock.sent.length === sentBefore && cMock.saveCount === savesBefore);
+
+  // 12e. Recovery after read, write, and save failures
+  cMock.failSend = (cmd, subLen) => (cmd === CMD.analogKey2 && subLen === 4 ? new Error("read failed") : null);
+  await throws("12e1. read failure rejects", () => cDrv.setActuation(["k1"], 1.8));
+  cMock.failSend = null;
+  await cDrv.setActuation(["k1"], 1.8);
+  check("12e2. opQueue recovers after read failure", (await cDrv.getKeySettings()).k1.actuation === 1.8);
+
+  cMock.failSend = (cmd, subLen) => (cmd === CMD.analogKey2 && subLen === 28 ? new Error("write failed") : null);
+  await throws("12e3. write failure rejects", () => cDrv.setRapidTrigger(["k1"], { enabled: false }));
+  cMock.failSend = null;
+  await cDrv.setRapidTrigger(["k1"], { enabled: false });
+  check("12e4. opQueue recovers after write failure", (await cDrv.getKeySettings()).k1.rt === false);
+
+  cMock.failSend = (cmd) => (cmd === CMD.saveAll ? new Error("save failed") : null);
+  await throws("12e5. save failure rejects", () => cDrv.setActuation(["k1"], 2.1));
+  cMock.failSend = null;
+  await cDrv.setActuation(["k1"], 2.2);
+  check("12e6. opQueue recovers after save failure", (await cDrv.getKeySettings()).k1.actuation === 2.2);
+
+  await cDrv.close();
 }
 
 // Check 8: close() closes transport cleanly

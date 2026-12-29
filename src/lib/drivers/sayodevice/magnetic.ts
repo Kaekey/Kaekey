@@ -25,24 +25,26 @@ export async function getKeySettings(ctx: SayoDeviceContext, signal?: AbortSigna
 }
 
 export async function setActuation(ctx: SayoDeviceContext, keyIds: string[], mm: number): Promise<void> {
-  // Validate everything before sending any packet to the keyboard.
+  // Validate everything before enqueueing or sending any packet to the keyboard.
   const [min, max] = actuationRange(ctx.definition.travel);
   const triggerUm = checkedUm(mm, min, max, "actuation");
-  const indices = keyIds.map((id) => ctx.indexOf(id));
+  const indices = [...new Set(keyIds.map((id) => ctx.indexOf(id)))];
   if (!indices.length) return;
 
-  for (const idx of indices) {
-    const cur = await ctx.readAnalogKey(idx);
-    // Vendor UI enforces release_level <= trigger_level; keep custom release_level untouched unless
-    // the new actuation point drops below it.
-    const nextRelease = cur.releaseLevel > triggerUm ? triggerUm : cur.releaseLevel;
-    await ctx.writeAnalogKey(idx, {
-      ...cur,
-      triggerLevel: triggerUm,
-      releaseLevel: nextRelease,
-    });
-  }
-  await ctx.saveAll();
+  await ctx.serialize(async () => {
+    for (const idx of indices) {
+      const cur = await ctx.readAnalogKey(idx);
+      // Vendor UI enforces release_level <= trigger_level; keep custom release_level untouched unless
+      // the new actuation point drops below it.
+      const nextRelease = cur.releaseLevel > triggerUm ? triggerUm : cur.releaseLevel;
+      await ctx.writeAnalogKey(idx, {
+        ...cur,
+        triggerLevel: triggerUm,
+        releaseLevel: nextRelease,
+      });
+    }
+    await ctx.saveAll();
+  });
 }
 
 export async function setRapidTrigger(
@@ -50,23 +52,25 @@ export async function setRapidTrigger(
   keyIds: string[],
   change: RapidTriggerChange,
 ): Promise<void> {
-  // Validate all inputs and key ids before sending any packet to the keyboard.
+  // Validate all inputs and key ids before enqueueing or sending any packet to the keyboard.
   const [rtMin, rtMax] = rtRange(ctx.definition.travel);
   const pressUm = change.press != null ? checkedUm(change.press, rtMin, rtMax, "rapid trigger press") : null;
   const releaseUm = change.release != null ? checkedUm(change.release, rtMin, rtMax, "rapid trigger release") : null;
-  const indices = keyIds.map((id) => ctx.indexOf(id));
+  const indices = [...new Set(keyIds.map((id) => ctx.indexOf(id)))];
   if (!indices.length) return;
 
-  for (const idx of indices) {
-    const cur = await ctx.readAnalogKey(idx);
-    await ctx.writeAnalogKey(idx, {
-      ...cur,
-      rtMode: ctx.core.withRtEnabled(cur.rtMode, change.enabled),
-      rapidTriggerLevel: pressUm ?? cur.rapidTriggerLevel,
-      rapidReleaseLevel: releaseUm ?? cur.rapidReleaseLevel,
-    });
-  }
-  await ctx.saveAll();
+  await ctx.serialize(async () => {
+    for (const idx of indices) {
+      const cur = await ctx.readAnalogKey(idx);
+      await ctx.writeAnalogKey(idx, {
+        ...cur,
+        rtMode: ctx.core.withRtEnabled(cur.rtMode, change.enabled),
+        rapidTriggerLevel: pressUm ?? cur.rapidTriggerLevel,
+        rapidReleaseLevel: releaseUm ?? cur.rapidReleaseLevel,
+      });
+    }
+    await ctx.saveAll();
+  });
 }
 
 export async function telemetry(ctx: SayoDeviceContext, signal?: AbortSignal): Promise<KeyMap<number>> {
