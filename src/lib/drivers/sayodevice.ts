@@ -10,8 +10,10 @@ import { CMD, type SayoDeviceCore } from "../core/sayodevice-core.ts";
 import type { ReportTransport } from "../transport/types.ts";
 import type { KeyboardDefinition, KeyMap, KeySettings } from "../types.ts";
 import { Driver, FeatureNotImplemented, type RapidTriggerChange } from "./base.ts";
-import { SayoDeviceContext } from "./sayodevice/context.ts";
+import { SayoDeviceContext, type SayoDeviceTiming } from "./sayodevice/context.ts";
 import * as magnetic from "./sayodevice/magnetic.ts";
+
+export type { SayoDeviceTiming } from "./sayodevice/context.ts";
 
 export class SayoDeviceDriver extends Driver {
   static readonly id = "sayodevice";
@@ -20,15 +22,21 @@ export class SayoDeviceDriver extends Driver {
   private readonly ctx: SayoDeviceContext;
   private facts: Record<string, string> = {};
 
-  constructor(definition: KeyboardDefinition, transport: ReportTransport, core: SayoDeviceCore) {
+  constructor(
+    definition: KeyboardDefinition,
+    transport: ReportTransport,
+    core: SayoDeviceCore,
+    timing: SayoDeviceTiming = {},
+  ) {
     super(definition);
-    this.ctx = new SayoDeviceContext(definition, transport, core);
+    this.ctx = new SayoDeviceContext(definition, transport, core, timing);
     this.setCapabilities(["actuation", "rapid_trigger", "telemetry"]);
   }
 
   // ---- lifecycle -----------------------------------------------------------
 
   async open(): Promise<void> {
+    this.ctx.resetSync();
     const { core } = this.ctx;
     const info = core.decodeDeviceInfo(await this.ctx.ask(core.deviceInfo()));
     // Bootloader / recovery firmware does not advertise AnalogKeyInfo2 (0x1c) or SaveAll (0x0d).
@@ -56,6 +64,8 @@ export class SayoDeviceDriver extends Driver {
   }
 
   async close(): Promise<void> {
+    this.ctx.cancelPendingDrain();
+    this.ctx.resetSync();
     await this.ctx.transport.close();
   }
 

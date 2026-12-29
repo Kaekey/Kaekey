@@ -7,6 +7,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { exportBackup, importBackup, validateBackup } from "../src/lib/backup.ts";
 import { CMD, SAYO_REPORT_ID, SAYO_REPORT_SIZE, SayoDeviceCore } from "../src/lib/core/sayodevice-core.ts";
+import { isAbortError } from "../src/lib/drivers/base.ts";
 import { SayoDeviceDriver } from "../src/lib/drivers/sayodevice.ts";
 import type { ReportTransport } from "../src/lib/transport/types.ts";
 import type { KeyboardDefinition } from "../src/lib/types.ts";
@@ -82,6 +83,13 @@ function packKey(k: MockKeyMem): number[] {
   return [...b];
 }
 
+interface PendingSayoSend {
+  cmd: number;
+  subLen: number;
+  index: number;
+  deliver: () => void;
+}
+
 /** Stateful mock SayoDevice O3C firmware (parses wire bytes independently of SayoDeviceCore). */
 class MockSayoO3C implements ReportTransport {
   sent: Uint8Array[] = [];
@@ -92,6 +100,10 @@ class MockSayoO3C implements ReportTransport {
   emitPushNoise = false;
   saveCount = 0;
   liveTravelUm = [250, 1450, 0];
+  /** Optional send failure hook: return an Error to reject transport.send() for that packet. */
+  failSend: ((cmd: number, subLen: number, index: number) => Error | null) | null = null;
+  /** Optional reply interceptor: return true to hold delivery until `pending.deliver()` is called. */
+  intercept: ((pending: PendingSayoSend) => boolean) | null = null;
 
   keys: MockKeyMem[] = [
     {
@@ -119,6 +131,15 @@ class MockSayoO3C implements ReportTransport {
 
   private listeners = new Set<(d: Uint8Array) => void>();
 
+  get listenerCount(): number {
+    return this.listeners.size;
+  }
+
+  /** Inject an arbitrary raw report (e.g. unrelated noise frame) directly to active listeners. */
+  emitRaw(report: Uint8Array): void {
+    for (const l of [...this.listeners]) l(report);
+  }
+
   onReport(l: (d: Uint8Array) => void) {
     this.listeners.add(l);
     return () => { this.listeners.delete(l); };
@@ -144,6 +165,11 @@ class MockSayoO3C implements ReportTransport {
 
   async send(report: Uint8Array): Promise<void> {
     if (report.length !== SAYO_REPORT_SIZE) throw new Error(`bad report length ${report.length}`);
+    const subLen = report[3] | ((report[4] & 0x03) << 8);
+    const cmd = report[5];
+    const index = report[6];
+    const sendErr = this.failSend?.(cmd, subLen, index);
+    if (sendErr) throw sendErr;
     this.sent.push(report.slice());
 
     // Firmware rejects bad echo or bad checksum by ignoring the packet.
@@ -158,7 +184,7 @@ class MockSayoO3C implements ReportTransport {
     const reply = this.handle(report);
     if (!reply) return;
 
-    queueMicrotask(() => {
+    const deliver = () => {
       if (this.emitPushNoise) {
         const noise = new Uint8Array(63);
         noise[0] = 0x00; // unsolicited push echo
@@ -166,7 +192,10 @@ class MockSayoO3C implements ReportTransport {
         for (const l of this.listeners) l(noise);
       }
       for (const l of this.listeners) l(reply);
-    });
+    };
+
+    if (this.intercept?.({ cmd, subLen, index, deliver })) return;
+    queueMicrotask(deliver);
   }
 
   private handle(req: Uint8Array): Uint8Array | null {
@@ -394,6 +423,291 @@ check("9. driver layers/switchesGlobal consistent", driver.layers === 0 && drive
   check("11a. dropped reply error names command 0x1c", errMsg.includes("0x1c"), errMsg);
   const recovered = await driver.getKeySettings();
   check("11b. queue recovers cleanly after timeout", Object.keys(recovered).length === 3);
+}
+
+// Check 12: concurrent read-modify-write serialization (both orders, multi-key, invalid batches, error recovery)
+{
+  const cMock = new MockSayoO3C();
+  const cDrv = new SayoDeviceDriver(def, cMock, core);
+  await cDrv.open();
+
+  const holdNextRead = () => new Promise<PendingSayoSend>((resolve) => {
+    cMock.intercept = (p) => {
+      if (p.cmd === CMD.analogKey2 && p.subLen === 4) {
+        cMock.intercept = null;
+        resolve(p);
+        return true;
+      }
+      return false;
+    };
+  });
+
+  // 12a. Concurrent setActuation(1.2) + setRapidTrigger(enabled=true, press=0.3) on k1 (actuation first)
+  cMock.keys[0].rtMode = 0;
+  cMock.keys[0].triggerLevel = 600;
+  cMock.keys[0].rapidTriggerLevel = 100;
+  cMock.keys[0].rapidReleaseLevel = 220;
+  const calBefore = {
+    zeroPos: cMock.keys[0].zeroPos,
+    maxValue: cMock.keys[0].maxValue,
+    polar: cMock.keys[0].polar,
+    switchType: cMock.keys[0].switchType,
+  };
+  const saves0 = cMock.saveCount;
+  const waitRead1 = holdNextRead();
+  const pAct1 = cDrv.setActuation(["k1"], 1.2);
+  const pRt1 = cDrv.setRapidTrigger(["k1"], { enabled: true, press: 0.3 });
+  const held1 = await waitRead1;
+  check("12a0. first read is held while second setter is queued behind opQueue", held1.cmd === CMD.analogKey2);
+  held1.deliver();
+  await Promise.all([pAct1, pRt1]);
+  const sA = await cDrv.getKeySettings();
+  check("12a. concurrent actuation->RT retains 1.2 mm, RT enabled + 0.3 mm press, calibration, omitted rtRelease, and 2 saves",
+    sA.k1.actuation === 1.2
+    && sA.k1.rt === true
+    && sA.k1.rtPress === 0.3
+    && sA.k1.rtRelease === 0.22
+    && cMock.keys[0].zeroPos === calBefore.zeroPos
+    && cMock.keys[0].maxValue === calBefore.maxValue
+    && cMock.keys[0].polar === calBefore.polar
+    && cMock.keys[0].switchType === calBefore.switchType
+    && cMock.saveCount === saves0 + 2,
+    JSON.stringify({ k1: sA.k1, saves: cMock.saveCount - saves0 }));
+
+  // 12b. Reverse order: setRapidTrigger first, setActuation second
+  cMock.keys[0].rtMode = 0;
+  cMock.keys[0].triggerLevel = 600;
+  cMock.keys[0].rapidTriggerLevel = 100;
+  cMock.keys[0].rapidReleaseLevel = 240;
+  const saves1 = cMock.saveCount;
+  const waitRead2 = holdNextRead();
+  const pRt2 = cDrv.setRapidTrigger(["k1"], { enabled: true, press: 0.3 });
+  const pAct2 = cDrv.setActuation(["k1"], 1.2);
+  const held2 = await waitRead2;
+  held2.deliver();
+  await Promise.all([pRt2, pAct2]);
+  const sB = await cDrv.getKeySettings();
+  check("12b. concurrent RT->actuation retains 1.2 mm, RT enabled + 0.3 mm press, calibration, omitted rtRelease, and 2 saves",
+    sB.k1.actuation === 1.2
+    && sB.k1.rt === true
+    && sB.k1.rtPress === 0.3
+    && sB.k1.rtRelease === 0.24
+    && cMock.keys[0].zeroPos === calBefore.zeroPos
+    && cMock.keys[0].maxValue === calBefore.maxValue
+    && cMock.saveCount === saves1 + 2,
+    JSON.stringify({ k1: sB.k1, saves: cMock.saveCount - saves1 }));
+
+  // 12c. Overlapping multi-key updates (k1+k2 actuation, k2+k3 RT)
+  const saves2 = cMock.saveCount;
+  const waitRead3 = holdNextRead();
+  const pMulti1 = cDrv.setActuation(["k1", "k2"], 1.5);
+  const pMulti2 = cDrv.setRapidTrigger(["k2", "k3"], { enabled: true, press: 0.25, release: 0.45 });
+  const held3 = await waitRead3;
+  held3.deliver();
+  await Promise.all([pMulti1, pMulti2]);
+  const sMulti = await cDrv.getKeySettings();
+  check("12c. overlapping multi-key updates preserve all changes and save once per operation",
+    sMulti.k1.actuation === 1.5
+    && sMulti.k2.actuation === 1.5 && sMulti.k2.rt === true && sMulti.k2.rtPress === 0.25 && sMulti.k2.rtRelease === 0.45
+    && sMulti.k3.rt === true && sMulti.k3.rtPress === 0.25 && sMulti.k3.rtRelease === 0.45
+    && cMock.saveCount === saves2 + 2,
+    JSON.stringify({ sMulti, saves: cMock.saveCount - saves2 }));
+
+  // 12d. Invalid batches & empty key lists send zero I/O and zero saves
+  const sentBefore = cMock.sent.length;
+  const savesBefore = cMock.saveCount;
+  await cDrv.setActuation([], 1.2);
+  await cDrv.setRapidTrigger([], { enabled: true, press: 0.2 });
+  await throws("12d1. invalid actuation batch throws upfront", () => cDrv.setActuation(["k1", "bad"], 1.2));
+  await throws("12d2. invalid RT batch throws upfront", () => cDrv.setRapidTrigger(["k1", "bad"], { enabled: true, press: 0.2 }));
+  check("12d3. empty and invalid calls send zero packets and zero saves",
+    cMock.sent.length === sentBefore && cMock.saveCount === savesBefore);
+
+  // 12e. Recovery after read, write, and save failures
+  cMock.failSend = (cmd, subLen) => (cmd === CMD.analogKey2 && subLen === 4 ? new Error("read failed") : null);
+  await throws("12e1. read failure rejects", () => cDrv.setActuation(["k1"], 1.8));
+  cMock.failSend = null;
+  await cDrv.setActuation(["k1"], 1.8);
+  check("12e2. opQueue recovers after read failure", (await cDrv.getKeySettings()).k1.actuation === 1.8);
+
+  cMock.failSend = (cmd, subLen) => (cmd === CMD.analogKey2 && subLen === 28 ? new Error("write failed") : null);
+  await throws("12e3. write failure rejects", () => cDrv.setRapidTrigger(["k1"], { enabled: false }));
+  cMock.failSend = null;
+  await cDrv.setRapidTrigger(["k1"], { enabled: false });
+  check("12e4. opQueue recovers after write failure", (await cDrv.getKeySettings()).k1.rt === false);
+
+  cMock.failSend = (cmd) => (cmd === CMD.saveAll ? new Error("save failed") : null);
+  await throws("12e5. save failure rejects", () => cDrv.setActuation(["k1"], 2.1));
+  cMock.failSend = null;
+  await cDrv.setActuation(["k1"], 2.2);
+  check("12e6. opQueue recovers after save failure", (await cDrv.getKeySettings()).k1.actuation === 2.2);
+
+  await cDrv.close();
+}
+
+// Check 13: cancellation isolation, late-reply draining, drain timeout desync guard, close/send cleanup
+{
+  const FAST_TIMING = { replyTimeoutMs: 80, drainTimeoutMs: 35 };
+  const iMock = new MockSayoO3C();
+  const iDrv = new SayoDeviceDriver(def, iMock, core, FAST_TIMING);
+  await iDrv.open();
+
+  const holdNext = (matchCmd: number, matchIndex?: number) => new Promise<PendingSayoSend>((resolve) => {
+    iMock.intercept = (p) => {
+      if (p.cmd === matchCmd && (matchIndex === undefined || p.index === matchIndex)) {
+        iMock.intercept = null;
+        resolve(p);
+        return true;
+      }
+      return false;
+    };
+  });
+
+  // 13a. Held 0.25 mm telemetry reply: abort after dispatch, request 1.75 mm, deliver old response first
+  iMock.liveTravelUm = [250, 0, 0];
+  const waitTel1 = holdNext(CMD.hallInfoUm, 1);
+  const acTel = new AbortController();
+  const pTel1 = iDrv.telemetry(acTel.signal);
+  const heldTel1 = await waitTel1;
+  acTel.abort();
+  let tel1Err: unknown = null;
+  try { await pTel1; } catch (e) { tel1Err = e; }
+  check("13a1. aborted in-flight telemetry rejects promptly with AbortError", isAbortError(tel1Err));
+
+  // Unrelated noise frame during drain must NOT satisfy or cancel the drain
+  iMock.emitRaw(buildReply(CMD.deviceInfo, 0, [0, 0, 0, 0]));
+  iMock.liveTravelUm = [1750, 0, 0];
+  const pTel2 = iDrv.telemetry();
+  // Deliver the stale 0.25 mm reply first: drain must absorb it, then pTel2 gets 1.75 mm
+  heldTel1.deliver();
+  const tel2 = await pTel2;
+  check("13a2. stale 0.25 mm reply is drained and next telemetry returns 1.75 mm",
+    tel2.k1 === 1.75 && iMock.listenerCount === 0,
+    JSON.stringify({ tel2, listeners: iMock.listenerCount }));
+
+  // 13b. Same analog key index (k1 = index 0): hold 0.6 mm reply, abort, update to 1.75 mm, deliver old first
+  iMock.keys[0].triggerLevel = 600;
+  const waitKey1 = holdNext(CMD.analogKey2, 0);
+  const acKey = new AbortController();
+  const pKey1 = iDrv.getKeySettings(acKey.signal);
+  const heldKey1 = await waitKey1;
+  acKey.abort();
+  let key1Err: unknown = null;
+  try { await pKey1; } catch (e) { key1Err = e; }
+  check("13b1. aborted in-flight getKeySettings rejects promptly with AbortError", isAbortError(key1Err));
+
+  iMock.keys[0].triggerLevel = 1750;
+  const pKey2 = iDrv.getKeySettings();
+  heldKey1.deliver();
+  const ks2 = await pKey2;
+  check("13b2. stale analog key reply is drained and next getKeySettings returns 1.75 mm",
+    ks2.k1.actuation === 1.75 && iMock.listenerCount === 0,
+    JSON.stringify({ k1: ks2.k1.actuation, listeners: iMock.listenerCount }));
+
+  // 13c. Pre-aborted and queued cancellations send nothing
+  const sentBeforePre = iMock.sent.length;
+  const preAc = new AbortController();
+  preAc.abort();
+  let preErr1: unknown = null;
+  try { await iDrv.telemetry(preAc.signal); } catch (e) { preErr1 = e; }
+  let preErr2: unknown = null;
+  try { await iDrv.getKeySettings(preAc.signal); } catch (e) { preErr2 = e; }
+  check("13c1. pre-aborted reads reject with AbortError and send 0 packets",
+    isAbortError(preErr1) && isAbortError(preErr2) && iMock.sent.length === sentBeforePre);
+
+  const waitFirst = holdNext(CMD.hallInfoUm, 1);
+  const pFirst = iDrv.telemetry();
+  const heldFirst = await waitFirst;
+  const sentWithFirst = iMock.sent.length;
+  const queuedAc = new AbortController();
+  const pQueued = iDrv.telemetry(queuedAc.signal);
+  queuedAc.abort();
+  let queuedErr: unknown = null;
+  try { await pQueued; } catch (e) { queuedErr = e; }
+  heldFirst.deliver();
+  await pFirst;
+  check("13c2. queued abort rejects promptly and never dispatches packet",
+    isAbortError(queuedErr) && iMock.sent.length === sentWithFirst && iMock.listenerCount === 0);
+
+  // 13d. Missing reply during drain marks (cmd, index) desynchronized and cleans up timers/listeners
+  const origSetTimeout = globalThis.setTimeout;
+  const origClearTimeout = globalThis.clearTimeout;
+  const activeTimers = new Set<ReturnType<typeof setTimeout>>();
+  globalThis.setTimeout = ((fn: (...args: unknown[]) => void, ms?: number, ...args: unknown[]) => {
+    const id = origSetTimeout((...cbArgs: unknown[]) => {
+      activeTimers.delete(id);
+      fn(...cbArgs);
+    }, ms, ...args);
+    activeTimers.add(id);
+    return id;
+  }) as typeof setTimeout;
+  globalThis.clearTimeout = ((id?: ReturnType<typeof setTimeout>) => {
+    if (id !== undefined) activeTimers.delete(id);
+    return origClearTimeout(id);
+  }) as typeof clearTimeout;
+
+  try {
+    const waitLost = holdNext(CMD.hallInfoUm, 1);
+    const acLost = new AbortController();
+    const pLost = iDrv.telemetry(acLost.signal);
+    await waitLost; // intentionally NEVER delivered
+    acLost.abort();
+    let lostErr: unknown = null;
+    try { await pLost; } catch (e) { lostErr = e; }
+    check("13d1. missing-reply abort rejects caller immediately", isAbortError(lostErr));
+
+    // Wait for drainTimeoutMs (35 ms) to expire by issuing a different identity (getKeySettings)
+    // which queues behind the drain and completes once the drain times out
+    const otherIdentity = await iDrv.getKeySettings();
+    check("13d2. after drain timeout, unrelated (cmd, index) still works with 0 leaked listeners/timers",
+      otherIdentity.k1.actuation === 1.75 && iMock.listenerCount === 0 && activeTimers.size === 0,
+      `listeners=${iMock.listenerCount} timers=${activeTimers.size}`);
+
+    // Reusing the timed-out (cmd=0x15, index=1) identity refuses until resync/re-open
+    let desyncErr = "";
+    try { await iDrv.telemetry(); } catch (e) { desyncErr = (e as Error).message; }
+    check("13d3. reusing timed-out (cmd, index) requires resynchronization/reconnect",
+      desyncErr.includes("lost synchronization") && iMock.listenerCount === 0 && activeTimers.size === 0,
+      desyncErr);
+
+    // Re-opening resynchronizes the device so telemetry works again
+    await iDrv.open();
+    iMock.liveTravelUm = [900, 0, 0];
+    const afterResync = await iDrv.telemetry();
+    check("13d4. re-opening clears desync state and restores telemetry",
+      afterResync.k1 === 0.9 && iMock.listenerCount === 0 && activeTimers.size === 0);
+
+    // 13e. close() during a long pending drain exits immediately with 0 leaked listeners/timers
+    const slowMock = new MockSayoO3C();
+    const slowDrv = new SayoDeviceDriver(def, slowMock, core, { replyTimeoutMs: 5000, drainTimeoutMs: 60_000 });
+    await slowDrv.open();
+    const waitSlow = new Promise<PendingSayoSend>((resolve) => {
+      slowMock.intercept = (p) => { slowMock.intercept = null; resolve(p); return true; };
+    });
+    const slowAc = new AbortController();
+    const pSlow = slowDrv.telemetry(slowAc.signal);
+    await waitSlow;
+    slowAc.abort();
+    await throws("13e1. slow telemetry aborts immediately", () => pSlow);
+    const t0 = Date.now();
+    await slowDrv.close();
+    check("13e2. close() cancels long pending drain immediately with 0 leaked listeners/timers",
+      Date.now() - t0 < 200 && slowMock.closed && slowMock.listenerCount === 0 && activeTimers.size === 0,
+      `elapsed=${Date.now() - t0}ms listeners=${slowMock.listenerCount} timers=${activeTimers.size}`);
+
+    // 13f. transport.send() rejection cleans up listener & timer and leaves queue healthy
+    iMock.failSend = () => new Error("USB pipe stalled");
+    await throws("13f1. send failure rejects caller", () => iDrv.telemetry());
+    iMock.failSend = null;
+    check("13f2. send failure leaves 0 leaked listeners/timers", iMock.listenerCount === 0 && activeTimers.size === 0);
+    const afterSendErr = await iDrv.telemetry();
+    check("13f3. queue recovers after send failure", afterSendErr.k1 === 0.9);
+  } finally {
+    globalThis.setTimeout = origSetTimeout;
+    globalThis.clearTimeout = origClearTimeout;
+  }
+
+  await iDrv.close();
 }
 
 // Check 8: close() closes transport cleanly
