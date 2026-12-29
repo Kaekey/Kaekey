@@ -61,6 +61,36 @@ interface ServerState {
 }
 
 const isFeature = (f: string): f is Feature => f in FEATURES;
+const isRecord = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+const isFiniteNumber = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+
+function invalidResponse(endpoint: string, field: string, detail: string): never {
+  throw new Error(`local server ${endpoint} returned invalid "${field}": ${detail}`);
+}
+function expectRecord(v: unknown, endpoint: string, field?: string): Record<string, unknown> {
+  if (!isRecord(v)) {
+    if (field) invalidResponse(endpoint, field, "expected object");
+    throw new Error(`local server ${endpoint} returned invalid response: expected object`);
+  }
+  return v;
+}
+function expectFiniteNumber(v: unknown, endpoint: string, field: string): number {
+  if (!isFiniteNumber(v)) invalidResponse(endpoint, field, "expected finite number");
+  return v;
+}
+function expectStringArray(v: unknown, endpoint: string, field: string): string[] {
+  if (!Array.isArray(v) || !v.every((item) => typeof item === "string")) {
+    invalidResponse(endpoint, field, "expected string array");
+  }
+  return v;
+}
+function expectNumberArray(v: unknown, endpoint: string, field: string): number[] {
+  if (!Array.isArray(v) || !v.every(isFiniteNumber)) {
+    invalidResponse(endpoint, field, "expected finite number array");
+  }
+  return v;
+}
 const UNREACHABLE_SERVER_MSG = "the local server isn't running (start it with: npm run server)";
 
 class ServerUnreachableError extends Error {
@@ -362,25 +392,25 @@ export class LocalServerDriver extends Driver {
   async rgbLiveRelease() { await api(this.base, "POST", "rgb/release"); }
 
   async getLighting(signal?: AbortSignal): Promise<LightingInfo> {
-    const r = await api<{
-      settings: Record<string, unknown>;
-      effects: string[];
-      sleep_options: number[];
-      custom_slots?: number;
-      effect_directions?: Record<number, EffectDirectionControl>;
-    }>(this.base, "GET", "lighting", undefined, { signal });
-    const custom = r.effects.findIndex((e) => /custom/i.test(e));
+    const endpoint = "GET lighting";
+    const r = expectRecord(await api<unknown>(this.base, "GET", "lighting", undefined, { signal }), endpoint);
+    const settings = expectRecord(r.settings, endpoint, "settings");
+    const effects = expectStringArray(r.effects, endpoint, "effects");
+    const sleepOptions = expectNumberArray(r.sleep_options, endpoint, "sleep_options");
+    if (r.custom_slots !== undefined) expectFiniteNumber(r.custom_slots, endpoint, "custom_slots");
+    if (r.effect_directions !== undefined) expectRecord(r.effect_directions, endpoint, "effect_directions");
+    const custom = effects.findIndex((e) => /custom/i.test(e));
     const info: LightingInfo = {
-      settings: mapKeys(r.settings, camel) as unknown as LightingSettings,
-      effects: r.effects,
-      sleepOptions: r.sleep_options,
+      settings: mapKeys(settings, camel) as unknown as LightingSettings,
+      effects,
+      sleepOptions,
       maxBrightness: 4,
       maxSpeed: 4,
       staticEffect: 0,
       customEffect: custom < 0 ? undefined : custom,
     };
     if (typeof r.custom_slots === "number") info.customSlots = r.custom_slots;
-    if (r.effect_directions) info.effectDirections = r.effect_directions;
+    if (r.effect_directions) info.effectDirections = r.effect_directions as Record<number, EffectDirectionControl>;
     return info;
   }
   async setLighting(change: Partial<LightingSettings>) { await api(this.base, "POST", "lighting", mapKeys(change, snake)); }
@@ -392,24 +422,21 @@ export class LocalServerDriver extends Driver {
   }
 
   async getSideLighting(signal?: AbortSignal): Promise<SideLightingInfo> {
-    const r = await api<{
-      settings: Record<string, unknown>;
-      effects: string[];
-      static_effect?: number;
-      always_rainbow?: number[];
-      min_brightness?: number;
-      max_brightness: number;
-      max_speed: number;
-    }>(this.base, "GET", "side-lighting", undefined, { signal });
+    const endpoint = "GET side-lighting";
+    const r = expectRecord(await api<unknown>(this.base, "GET", "side-lighting", undefined, { signal }), endpoint);
+    const settings = expectRecord(r.settings, endpoint, "settings");
+    const effects = expectStringArray(r.effects, endpoint, "effects");
+    const maxBrightness = expectFiniteNumber(r.max_brightness, endpoint, "max_brightness");
+    const maxSpeed = expectFiniteNumber(r.max_speed, endpoint, "max_speed");
     const info: SideLightingInfo = {
-      settings: mapKeys(r.settings, camel) as unknown as SideLightingSettings,
-      effects: r.effects,
-      maxBrightness: r.max_brightness,
-      maxSpeed: r.max_speed,
+      settings: mapKeys(settings, camel) as unknown as SideLightingSettings,
+      effects,
+      maxBrightness,
+      maxSpeed,
     };
-    if (typeof r.static_effect === "number") info.staticEffect = r.static_effect;
-    if (Array.isArray(r.always_rainbow)) info.alwaysRainbow = r.always_rainbow;
-    if (typeof r.min_brightness === "number") info.minBrightness = r.min_brightness;
+    if (r.static_effect !== undefined) info.staticEffect = expectFiniteNumber(r.static_effect, endpoint, "static_effect");
+    if (r.always_rainbow !== undefined) info.alwaysRainbow = expectNumberArray(r.always_rainbow, endpoint, "always_rainbow");
+    if (r.min_brightness !== undefined) info.minBrightness = expectFiniteNumber(r.min_brightness, endpoint, "min_brightness");
     return info;
   }
   async setSideLighting(change: Partial<SideLightingSettings>) {
@@ -424,19 +451,34 @@ export class LocalServerDriver extends Driver {
   async setKeymap(layer: number, changes: KeyMap<number>) { await api(this.base, "POST", "keymap", { layer, keys: changes }); }
 
   async getMacros(signal?: AbortSignal): Promise<MacroInfo> {
-    type RawEvent = { code: number; down: boolean; delay_ms: number };
-    type RawSlot = { slot: number; repeat: number; events: RawEvent[]; bytes_used?: number };
-    const r = await api<{ count: number; max_bytes: number; slots: RawSlot[] }>(this.base, "GET", "macros", undefined, { signal });
-    return {
-      count: r.count,
-      maxBytes: r.max_bytes,
-      slots: r.slots.map((s) => ({
-        slot: s.slot,
-        repeat: s.repeat,
+    const endpoint = "GET macros";
+    const r = expectRecord(await api<unknown>(this.base, "GET", "macros", undefined, { signal }), endpoint);
+    const count = expectFiniteNumber(r.count, endpoint, "count");
+    const maxBytes = expectFiniteNumber(r.max_bytes, endpoint, "max_bytes");
+    if (!Array.isArray(r.slots)) invalidResponse(endpoint, "slots", "expected array");
+    const slots = r.slots.map((rawSlot, i) => {
+      const slotField = `slots[${i}]`;
+      const s = expectRecord(rawSlot, endpoint, slotField);
+      const slot = expectFiniteNumber(s.slot, endpoint, `${slotField}.slot`);
+      const repeat = expectFiniteNumber(s.repeat, endpoint, `${slotField}.repeat`);
+      if (s.bytes_used !== undefined) expectFiniteNumber(s.bytes_used, endpoint, `${slotField}.bytes_used`);
+      if (!Array.isArray(s.events)) invalidResponse(endpoint, `${slotField}.events`, "expected array");
+      const events = s.events.map((rawEv, j) => {
+        const evField = `${slotField}.events[${j}]`;
+        const e = expectRecord(rawEv, endpoint, evField);
+        const code = expectFiniteNumber(e.code, endpoint, `${evField}.code`);
+        if (typeof e.down !== "boolean") invalidResponse(endpoint, `${evField}.down`, "expected boolean");
+        const delayMs = expectFiniteNumber(e.delay_ms, endpoint, `${evField}.delay_ms`);
+        return { code, down: e.down, delayMs };
+      });
+      return {
+        slot,
+        repeat,
         ...(typeof s.bytes_used === "number" ? { bytesUsed: s.bytes_used } : {}),
-        events: s.events.map((e) => ({ code: e.code, down: e.down, delayMs: e.delay_ms })),
-      })),
-    };
+        events,
+      };
+    });
+    return { count, maxBytes, slots };
   }
   async setMacro(slot: number, events: MacroEvent[], repeat = 1) {
     await api(this.base, "POST", "macros", {
@@ -461,17 +503,20 @@ export class LocalServerDriver extends Driver {
   async clearAdvancedKey(keyId: string) { await api(this.base, "POST", "advanced-keys/clear", { key: keyId }); }
 
   async getDeviceSettings(signal?: AbortSignal): Promise<DeviceSettings> {
-    const raw = mapKeys(await api<object>(this.base, "GET", "device", undefined, { signal }), camel) as Record<string, unknown>;
-    if (raw.sleepTimers && typeof raw.sleepTimers === "object") {
-      raw.sleepTimers = mapKeys(raw.sleepTimers as object, camel) as unknown as SleepTimers;
+    const endpoint = "GET device";
+    const body = expectRecord(await api<unknown>(this.base, "GET", "device", undefined, { signal }), endpoint);
+    const raw = mapKeys(body, camel) as Record<string, unknown>;
+    if (raw.sleepTimers !== undefined) {
+      raw.sleepTimers = mapKeys(expectRecord(raw.sleepTimers, endpoint, "sleep_timers"), camel) as unknown as SleepTimers;
     }
     return raw as DeviceSettings;
   }
-  async setDeviceSettings(change: DeviceSettings) {
+  async setDeviceSettings(change: DeviceSettings): Promise<{ reconnects?: boolean } | void> {
     const payload = mapKeys(change, snake) as Record<string, unknown>;
     if (change.sleepTimers && typeof change.sleepTimers === "object") {
       payload.sleep_timers = mapKeys(change.sleepTimers, snake);
     }
-    await api(this.base, "POST", "device", payload);
+    const res = await api<unknown>(this.base, "POST", "device", payload);
+    if (isRecord(res) && res.reconnects === true) return { reconnects: true };
   }
 }

@@ -323,6 +323,213 @@ await withFetch(async () => {
   });
 }
 
+// ---- 7. setDeviceSettings reconnect propagation & request serialization -----
+
+{
+  const seenBodies: unknown[] = [];
+  let mode: "reconnect" | "omitted" | "false" | "empty200" | "empty204" | "http500" = "reconnect";
+  await withFetch(async (input, init) => {
+    const path = String(input).slice(BASE.length);
+    if (path === "device" && init?.method === "POST") {
+      seenBodies.push(JSON.parse(String(init.body)));
+      if (mode === "reconnect") return new Response(JSON.stringify({ ok: true, reconnects: true }), { status: 200 });
+      if (mode === "omitted") return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      if (mode === "false") return new Response(JSON.stringify({ ok: true, reconnects: false }), { status: 200 });
+      if (mode === "empty200") return new Response("", { status: 200 });
+      if (mode === "empty204") return new Response(null, { status: 204 });
+      return new Response(JSON.stringify({ error: "polling failed" }), { status: 500 });
+    }
+    return new Response(JSON.stringify({ ok: true }), { status: 200 });
+  }, async () => {
+    const drv = new LocalServerDriver(aulaDef, "aula:0", BASE);
+
+    mode = "reconnect";
+    const r1 = await drv.setDeviceSettings({
+      pollingRate: 2000,
+      sleepTimers: { backlightOffMin: 5, deepSleepMin: 15 },
+    });
+    check("7a. setDeviceSettings returns { reconnects: true } when server explicitly sets reconnects: true",
+      r1?.reconnects === true, JSON.stringify(r1));
+    check("7a2. setDeviceSettings preserves snake_case request serialization including sleep_timers",
+      JSON.stringify(seenBodies[0]) === JSON.stringify({
+        polling_rate: 2000,
+        sleep_timers: { backlight_off_min: 5, deep_sleep_min: 15 },
+      }),
+      JSON.stringify(seenBodies[0]));
+
+    mode = "omitted";
+    check("7b. setDeviceSettings treats omitted reconnects flag as undefined",
+      (await drv.setDeviceSettings({ pollingRate: 1000 })) === undefined);
+
+    mode = "false";
+    check("7c. setDeviceSettings treats reconnects: false as undefined",
+      (await drv.setDeviceSettings({ pollingRate: 1000 })) === undefined);
+
+    mode = "empty200";
+    check("7d. setDeviceSettings treats empty HTTP 200 as undefined",
+      (await drv.setDeviceSettings({ osMode: "mac" })) === undefined);
+
+    mode = "empty204";
+    check("7e. setDeviceSettings treats HTTP 204 as undefined",
+      (await drv.setDeviceSettings({ osMode: "win" })) === undefined);
+
+    mode = "http500";
+    await rejects("7f. setDeviceSettings preserves HTTP errors",
+      () => drv.setDeviceSettings({ pollingRate: 4000 }),
+      (e) => e instanceof Error && e.message === "polling failed");
+  });
+}
+
+// ---- 8. Boundary validation of malformed server responses -------------------
+
+{
+  const malformedCases: Array<{
+    name: string;
+    endpoint: string;
+    field: string;
+    payload: unknown;
+    call: (drv: LocalServerDriver) => Promise<unknown>;
+  }> = [
+    {
+      name: "8a. getLighting rejects effects: {}",
+      endpoint: "lighting",
+      field: "effects",
+      payload: { settings: { effect: 0 }, effects: {}, sleep_options: [0, 5] },
+      call: (d) => d.getLighting(),
+    },
+    {
+      name: "8b. getLighting rejects non-object settings",
+      endpoint: "lighting",
+      field: "settings",
+      payload: { settings: [], effects: ["Static"], sleep_options: [0] },
+      call: (d) => d.getLighting(),
+    },
+    {
+      name: "8c. getLighting rejects non-array sleep_options",
+      endpoint: "lighting",
+      field: "sleep_options",
+      payload: { settings: { effect: 0 }, effects: ["Static"], sleep_options: "never" },
+      call: (d) => d.getLighting(),
+    },
+    {
+      name: "8d. getSideLighting rejects effects: 42",
+      endpoint: "side-lighting",
+      field: "effects",
+      payload: { settings: { effect: 0 }, effects: 42, max_brightness: 4, max_speed: 4 },
+      call: (d) => d.getSideLighting(),
+    },
+    {
+      name: "8e. getSideLighting rejects missing max_brightness",
+      endpoint: "side-lighting",
+      field: "max_brightness",
+      payload: { settings: { effect: 0 }, effects: ["Off"], max_speed: 4 },
+      call: (d) => d.getSideLighting(),
+    },
+    {
+      name: "8f. getSideLighting rejects missing max_speed",
+      endpoint: "side-lighting",
+      field: "max_speed",
+      payload: { settings: { effect: 0 }, effects: ["Off"], max_brightness: 4 },
+      call: (d) => d.getSideLighting(),
+    },
+    {
+      name: "8g. getMacros rejects slots: {}",
+      endpoint: "macros",
+      field: "slots",
+      payload: { count: 4, max_bytes: 256, slots: {} },
+      call: (d) => d.getMacros(),
+    },
+    {
+      name: "8h. getMacros rejects non-array slot events",
+      endpoint: "macros",
+      field: "slots[0].events",
+      payload: { count: 1, max_bytes: 64, slots: [{ slot: 0, repeat: 1, events: {} }] },
+      call: (d) => d.getMacros(),
+    },
+    {
+      name: "8i. getMacros rejects missing count",
+      endpoint: "macros",
+      field: "count",
+      payload: { max_bytes: 64, slots: [] },
+      call: (d) => d.getMacros(),
+    },
+    {
+      name: "8j. getDeviceSettings rejects array payload",
+      endpoint: "device",
+      field: "device",
+      payload: [],
+      call: (d) => d.getDeviceSettings(),
+    },
+  ];
+
+  for (const tc of malformedCases) {
+    await withFetch(async () => new Response(JSON.stringify(tc.payload), { status: 200 }), async () => {
+      const drv = new LocalServerDriver(aulaDef, "aula:0", BASE);
+      await rejects(tc.name, () => tc.call(drv),
+        (e) => e instanceof Error && !(e instanceof TypeError)
+          && e.message.includes(tc.endpoint)
+          && e.message.includes(tc.field));
+    });
+  }
+
+  // Valid payloads and cancellation still succeed on validated endpoints
+  await withFetch(async (input, init) => {
+    if (init?.signal?.aborted) throw new DOMException("aborted", "AbortError");
+    const path = String(input).slice(BASE.length);
+    if (path === "lighting") {
+      return new Response(JSON.stringify({
+        settings: { effect: 1, brightness: 3, speed: 2, color_index: 0, colors: [[255, 0, 0]] },
+        effects: ["Static", "Custom"],
+        sleep_options: [0, 5, 10],
+        custom_slots: 2,
+      }), { status: 200 });
+    }
+    if (path === "side-lighting") {
+      return new Response(JSON.stringify({
+        settings: { on: true, effect: 0, brightness: 2, speed: 1, rainbow: false, color: [1, 2, 3] },
+        effects: ["Static", "Wave"],
+        static_effect: 0,
+        always_rainbow: [1],
+        min_brightness: 0,
+        max_brightness: 4,
+        max_speed: 4,
+      }), { status: 200 });
+    }
+    if (path === "macros") {
+      return new Response(JSON.stringify({
+        count: 2,
+        max_bytes: 128,
+        slots: [{ slot: 0, repeat: 1, bytes_used: 8, events: [{ code: 4, down: true, delay_ms: 10 }] }],
+      }), { status: 200 });
+    }
+    if (path === "device") {
+      return new Response(JSON.stringify({
+        polling_rate: 1000,
+        polling_rates: [1000, 2000],
+        sleep_timers: { backlight_off_min: 3 },
+      }), { status: 200 });
+    }
+    return new Response(JSON.stringify({ ok: true }), { status: 200 });
+  }, async () => {
+    const drv = new LocalServerDriver(aulaDef, "aula:0", BASE);
+    const lighting = await drv.getLighting();
+    const side = await drv.getSideLighting();
+    const macros = await drv.getMacros();
+    const device = await drv.getDeviceSettings();
+    check("8k. valid lighting/side-lighting/macros/device payloads parse cleanly",
+      lighting.customEffect === 1 && lighting.customSlots === 2
+      && side.maxBrightness === 4 && side.maxSpeed === 4 && side.alwaysRainbow?.[0] === 1
+      && macros.slots[0].events[0].delayMs === 10 && macros.slots[0].bytesUsed === 8
+      && device.pollingRate === 1000 && device.sleepTimers?.backlightOffMin === 3);
+
+    const ac = new AbortController();
+    ac.abort();
+    await rejects("8l. validated endpoints preserve AbortError", () => drv.getLighting(ac.signal), isAbortError);
+    await rejects("8m. getSideLighting preserves AbortError", () => drv.getSideLighting(ac.signal), isAbortError);
+    await rejects("8n. getMacros preserves AbortError", () => drv.getMacros(ac.signal), isAbortError);
+  });
+}
+
 console.log(`local server: ${pass} passed, ${fails.length} failed`);
 if (fails.length) {
   for (const f of fails) console.error("  FAIL", f);

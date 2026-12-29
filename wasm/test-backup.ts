@@ -9,6 +9,7 @@ import {
   BackupExecutionError,
   BackupValidationError,
   cloneProfile,
+  executePreparedImport,
   exportBackup,
   importBackup,
   prepareBackupImport,
@@ -17,6 +18,7 @@ import {
 } from "../src/lib/backup.ts";
 import type { Driver } from "../src/lib/drivers/base.ts";
 import { DemoDriver } from "../src/lib/drivers/demo.ts";
+import { LocalServerDriver } from "../src/lib/drivers/local-server.ts";
 import type { KeyboardDefinition } from "../src/lib/types.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -340,6 +342,92 @@ async function snapshotDemo(d: DemoDriver): Promise<string> {
   check("6b. execution stops immediately after failing step (no keymap/lighting/device writes)",
     !spy.calls.includes("setKeymap") && !spy.calls.includes("setLighting") && !spy.calls.includes("setDeviceSettings"),
     JSON.stringify(spy.calls));
+}
+
+// ---------------------------------------------------------------------------
+// 7. LocalServerDriver reconnect propagation through importBackup & sticky result
+// ---------------------------------------------------------------------------
+{
+  const BASE = "http://127.0.0.1:8765/api/";
+  const origFetch = globalThis.fetch;
+  const postedDeviceBodies: unknown[] = [];
+
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input).slice(BASE.length);
+    const method = init?.method ?? "GET";
+    if (path === "connect" && method === "POST") {
+      return new Response(JSON.stringify({
+        connected: true,
+        capabilities: ["polling_rate", "os_mode"],
+        info: { model: "WIN68HE MAX" },
+      }), { status: 200 });
+    }
+    if (path === "disconnect" && method === "POST") {
+      return new Response(JSON.stringify({ connected: false }), { status: 200 });
+    }
+    if (path === "device" && method === "GET") {
+      return new Response(JSON.stringify({
+        polling_rate: 1000,
+        polling_rates: [1000, 2000, 4000],
+        os_mode: "win",
+      }), { status: 200 });
+    }
+    if (path === "device" && method === "POST") {
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      postedDeviceBodies.push(body);
+      if ("polling_rate" in body) {
+        return new Response(JSON.stringify({ ok: true, reconnects: true }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    }
+    return new Response(JSON.stringify({ ok: true }), { status: 200 });
+  }) as typeof fetch;
+
+  try {
+    const serverDrv = new LocalServerDriver(aulaDef, "aula:0", BASE);
+    await serverDrv.open();
+    const res = await importBackup(serverDrv, {
+      format: "kaekey-backup",
+      version: 1,
+      exportedAt: "",
+      keyboardId: aulaDef.id,
+      keyboardName: aulaDef.name,
+      driver: "aula",
+      device: { osMode: "mac", pollingRate: 2000 },
+    });
+    let expectReconnectCalls = 0;
+    if (res.reconnects) expectReconnectCalls++;
+
+    check("7a. LocalServerDriver polling change sends os_mode then polling_rate and propagates reconnects: true",
+      res.reconnects === true
+      && expectReconnectCalls === 1
+      && JSON.stringify(postedDeviceBodies) === JSON.stringify([{ os_mode: "mac" }, { polling_rate: 2000 }]),
+      JSON.stringify({ res, postedDeviceBodies }));
+
+    // Verify a later step returning undefined or { reconnects: false } cannot erase a prior positive signal
+    const stickyRes = await executePreparedImport(serverDrv, {
+      backup: {
+        format: "kaekey-backup",
+        version: 1,
+        exportedAt: "",
+        keyboardId: aulaDef.id,
+        keyboardName: aulaDef.name,
+        driver: "aula",
+      },
+      warnings: [],
+      steps: [
+        { name: "trigger reconnect", run: async (d) => d.setDeviceSettings({ pollingRate: 2000 }) },
+        { name: "follow-up undefined", run: async () => undefined },
+        { name: "follow-up false", run: async () => ({ reconnects: false }) },
+      ],
+    });
+    check("7b. executePreparedImport preserves prior reconnects: true across later non-reconnecting steps",
+      stickyRes.reconnects === true, JSON.stringify(stickyRes));
+
+    await serverDrv.close();
+  } finally {
+    globalThis.fetch = origFetch;
+  }
 }
 
 console.log(`backup: ${pass} passed, ${fails.length} failed`);
