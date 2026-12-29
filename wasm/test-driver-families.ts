@@ -3,13 +3,14 @@
 // clearing on reconnect.
 //   npm run test:families
 
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { AulaCore, CMD as AULA_CMD, ORDER } from "../src/lib/core/aula-core.ts";
 import { EpomakerCore } from "../src/lib/core/epomaker-core.ts";
 import { SAYO_REPORT_ID, SAYO_REPORT_SIZE, SayoDeviceCore } from "../src/lib/core/sayodevice-core.ts";
 import { AulaDriver } from "../src/lib/drivers/aula.ts";
+import { FeatureNotImplemented } from "../src/lib/drivers/base.ts";
 import { DemoDriver } from "../src/lib/drivers/demo.ts";
 import { EpomakerDriver } from "../src/lib/drivers/epomaker.ts";
 import { DRIVER_FAMILIES, getFamilyMeta } from "../src/lib/drivers/families.ts";
@@ -251,6 +252,44 @@ const noopFeature: FeatureReportTransport = {
   currentSwitches = [];
   await dynAula.open();
   check("3d. AulaDriver re-open clears stale deadzones and switchTypes", !dynAula.has("deadzones") && dynAula.switchTypes.length === 0);
+}
+
+// ---- 4. DemoDriver aligns remap capabilities, layers, and keycodeSet across every shipped definition ----
+
+{
+  const defFiles: string[] = JSON.parse(readFileSync(join(here, "../public/keyboards/index.json"), "utf8"));
+  check("4a. keyboard index lists shipped definitions", defFiles.length >= 3);
+
+  for (const file of defFiles) {
+    const def: KeyboardDefinition = JSON.parse(readFileSync(join(here, "../public/keyboards", file), "utf8"));
+    const demo = new DemoDriver(def);
+    await demo.open();
+    const meta = getFamilyMeta(def.driver);
+
+    check(`4b. ${file}: Demo layers & keycodeSet match family metadata`,
+      demo.layers === (meta ? meta.layers : 4) && demo.keycodeSet === (meta ? meta.keycodeSet : (def.driver || "aula")),
+      JSON.stringify({ layers: demo.layers, keycodeSet: demo.keycodeSet, metaLayers: meta?.layers, metaSet: meta?.keycodeSet }));
+
+    if (demo.has("remap")) {
+      const catPath = join(here, "../public/keycodes", `${demo.keycodeSet}.json`);
+      const catExists = demo.keycodeSet != null && existsSync(catPath);
+      const layer0 = await demo.getKeymap(0);
+      check(`4c. ${file}: advertised remap has usable layers and loadable keycode catalog`,
+        demo.layers > 0 && catExists && Object.keys(layer0).length === demo.keyIds.length,
+        JSON.stringify({ layers: demo.layers, catPath, catExists }));
+    } else {
+      let getErr: unknown = null;
+      let setErr: unknown = null;
+      try { await demo.getKeymap(0); } catch (e) { getErr = e; }
+      try { await demo.setKeymap(0, { [demo.keyIds[0]]: 4 }); } catch (e) { setErr = e; }
+      check(`4d. ${file}: disabled remap has 0 layers, null keycodeSet, and rejects keymap ops with FeatureNotImplemented`,
+        demo.layers === 0 && demo.keycodeSet === null
+        && getErr instanceof FeatureNotImplemented && setErr instanceof FeatureNotImplemented
+        && demo.has("actuation") && demo.has("rapid_trigger") && demo.has("rgb_effects"),
+        JSON.stringify({ layers: demo.layers, keycodeSet: demo.keycodeSet, getErr: String(getErr), setErr: String(setErr) }));
+    }
+    await demo.close();
+  }
 }
 
 console.log(`driver families: ${pass} passed, ${fails.length} failed`);

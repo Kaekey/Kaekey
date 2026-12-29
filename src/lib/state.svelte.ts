@@ -16,6 +16,7 @@ import {
   type HistoryEntry,
   type SaveStatus,
 } from "./state/history";
+import { KeycodeCatalogLoader } from "./state/keycodes";
 import {
   mergeAppearancePrefs,
   prefsStore,
@@ -90,6 +91,10 @@ class AppState {
       this.save = snap.save;
       this.writesInFlight = snap.writesInFlight;
     },
+  });
+  private readonly keycodeLoader = new KeycodeCatalogLoader((state) => {
+    this.keycodes = state.keycodes;
+    this.transparentCode = state.transparentCode;
   });
 
   private stopWatching: (() => void) | null = null;
@@ -357,6 +362,7 @@ class AppState {
     this.remap.map = null;
     this.advanced = [];
     this.deviceInfo = {};
+    this.keycodeLoader.clear();
     this.switchCatalog.resetForDisconnect();
     this.history.resetForDisconnect();
     this.selection.clear();
@@ -388,14 +394,9 @@ class AppState {
   }
 
   async loadKeycodes() {
-    const set = this.driver?.keycodeSet;
-    if (!set) { this.keycodes = []; return; }
-    try {
-      const cat = await (await fetch(`${import.meta.env.BASE_URL}keycodes/${set}.json`)).json();
-      this.keycodes = cat.keycodes;
-      this.transparentCode = cat.transparent ?? null;
-    } catch (e) {
-      toast(`Couldn't load key names: ${(e as Error).message}`, "error");
+    const res = await this.keycodeLoader.load(this.driver?.keycodeSet, { baseUrl: import.meta.env.BASE_URL });
+    if (!res.stale && res.error) {
+      toast(`Couldn't load key names: ${res.error.message}`, "error");
     }
   }
 

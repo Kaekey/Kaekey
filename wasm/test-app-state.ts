@@ -6,6 +6,7 @@ import type { Driver } from "../src/lib/drivers/base.ts";
 import type { DriverEntry, PairedDevice } from "../src/lib/drivers/registry.ts";
 import { ReconnectWindow, findUniquePairedHardware } from "../src/lib/state/connection.ts";
 import { HistoryController, createRestoreKeys } from "../src/lib/state/history.ts";
+import { KeycodeCatalogLoader } from "../src/lib/state/keycodes.ts";
 import {
   createPrefsStore,
   mergeAppearancePrefs,
@@ -289,6 +290,69 @@ function makeMemoryStorage(initial: Record<string, string> = {}): StorageBackend
 
   const ambiguous = await findUniquePairedHardware([hidEntryDouble], [defA, defB]);
   check("4f. findUniquePairedHardware returns null when multiple hardware devices are paired", ambiguous === null);
+}
+
+// ---------------------------------------------------------------------------
+// 5. KeycodeCatalogLoader: device switch, late responses, HTTP/JSON errors, disconnect
+// ---------------------------------------------------------------------------
+{
+  const loader = new KeycodeCatalogLoader();
+  const fetchedUrls: string[] = [];
+
+  // 5a. Epomaker -> SayoDevice (keycodeSet=null) while Epomaker fetch is still in flight
+  let resolveSlowEpo: ((res: Response) => void) | null = null;
+  const slowFetch = (async (url: string | URL | Request) => {
+    fetchedUrls.push(String(url));
+    return new Promise<Response>((resolve) => { resolveSlowEpo = resolve; });
+  }) as typeof fetch;
+
+  const pEpo = loader.load("epomaker", { baseUrl: "/", fetchImpl: slowFetch });
+  // Switch to SayoDevice (keycodeSet = null) before Epomaker fetch finishes
+  const sayoRes = await loader.load(null, { baseUrl: "/", fetchImpl: slowFetch });
+  check("5a1. SayoDevice (keycodeSet=null) issues no fetch and leaves keycodes/transparentCode empty",
+    !sayoRes.stale && !sayoRes.error && fetchedUrls.length === 1
+    && loader.current.keycodes.length === 0 && loader.current.transparentCode === null);
+
+  // Now Epomaker fetch finishes late — must be ignored!
+  resolveSlowEpo!(new Response(JSON.stringify({ keycodes: [{ code: 4, name: "A", group: "Letters" }], transparent: 0 }), { status: 200 }));
+  const epoResult = await pEpo;
+  check("5a2. late Epomaker response after switching to SayoDevice is ignored as stale",
+    epoResult.stale && loader.current.keycodes.length === 0 && loader.current.transparentCode === null);
+
+  // 5b. Normal load populates keycodes + transparentCode, and clear() (disconnect) resets both
+  const okFetch = (async () =>
+    new Response(JSON.stringify({ keycodes: [{ code: 4, name: "A", group: "Letters" }], transparent: 1 }), { status: 200 })
+  ) as typeof fetch;
+  const okRes = await loader.load("aula", { baseUrl: "/", fetchImpl: okFetch });
+  check("5b1. valid catalog loads keycodes and transparentCode",
+    !okRes.stale && !okRes.error && loader.current.keycodes.length === 1 && loader.current.transparentCode === 1);
+  loader.clear();
+  check("5b2. disconnect clear() resets keycodes and transparentCode",
+    loader.current.keycodes.length === 0 && loader.current.transparentCode === null);
+
+  // 5c. HTTP error clears previous keycodes & transparentCode and surfaces HTTP status
+  await loader.load("aula", { baseUrl: "/", fetchImpl: okFetch });
+  const errFetch = (async () => new Response("Not Found", { status: 404, statusText: "Not Found" })) as typeof fetch;
+  const httpRes = await loader.load("missing", { baseUrl: "/", fetchImpl: errFetch });
+  check("5c. HTTP 404 clears keycodes/transparentCode and returns error",
+    !httpRes.stale && !!httpRes.error?.message.includes("404")
+    && loader.current.keycodes.length === 0 && loader.current.transparentCode === null);
+
+  // 5d. Malformed JSON and invalid payload shape clear state and return error
+  const badJsonFetch = (async () => new Response("{bad json", { status: 200 })) as typeof fetch;
+  const badJsonRes = await loader.load("aula", { baseUrl: "/", fetchImpl: badJsonFetch });
+  check("5d1. malformed JSON clears state and returns error",
+    !badJsonRes.stale && !!badJsonRes.error && loader.current.keycodes.length === 0 && loader.current.transparentCode === null);
+
+  const badShapeFetch = (async () => new Response(JSON.stringify({ keycodes: "oops" }), { status: 200 })) as typeof fetch;
+  const badShapeRes = await loader.load("aula", { baseUrl: "/", fetchImpl: badShapeFetch });
+  check("5d2. invalid payload shape clears state and returns error",
+    !badShapeRes.stale && !!badShapeRes.error && loader.current.keycodes.length === 0 && loader.current.transparentCode === null);
+
+  // 5e. Reconnect to valid catalog succeeds cleanly after errors
+  const reconRes = await loader.load("aula", { baseUrl: "/", fetchImpl: okFetch });
+  check("5e. reconnect loads valid catalog cleanly after prior errors",
+    !reconRes.stale && !reconRes.error && loader.current.keycodes.length === 1 && loader.current.transparentCode === 1);
 }
 
 console.log(`app state: ${pass} passed, ${fails.length} failed`);

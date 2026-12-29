@@ -40,9 +40,9 @@ const DEMO_DIRECTIONS: Record<number, EffectDirectionControl> = {
 export class DemoDriver extends Driver {
   static readonly id = "demo";
   static readonly label = "Demo";
-  readonly layers = 4;
+  override readonly layers: number;
   override readonly profileLayers: number | null;
-  readonly keycodeSet: string;
+  override readonly keycodeSet: string | null;
   override readonly keycodeCodec: KeycodeCodec | null;
   override readonly macroCodec: MacroCodec;
   override readonly canRenameProfiles: boolean;
@@ -78,11 +78,14 @@ export class DemoDriver extends Driver {
     super(definition);
     const meta = getFamilyMeta(definition.driver);
     this.familyMeta = meta;
+    this.layers = meta ? meta.layers : 4;
+    this.keycodeSet = meta ? meta.keycodeSet : (definition.driver || "aula");
+    const hasRemap = this.layers > 0 && this.keycodeSet != null;
     const caps: Feature[] = ["actuation", "rapid_trigger", "continuous_rt", "deadzones", "telemetry", "rgb_live",
-      "rgb_effects", "profiles", "remap", "advanced_keys", "macros", "polling_rate", "os_mode", "low_latency"];
+      "rgb_effects", "profiles", "advanced_keys", "macros", "polling_rate", "os_mode", "low_latency"];
+    if (hasRemap) caps.push("remap");
     if (definition.driverOptions?.sideLight) caps.push("rgb_side");
     this.setCapabilities(caps);
-    this.keycodeSet = meta?.keycodeSet ?? (definition.driver || "aula");
     this.keycodeCodec = meta?.keycodeCodec ?? null;
     this.macroCodec = meta?.macroCodec ?? DEMO_FALLBACK_MACRO_CODEC;
     this.profileLayers = meta?.profileLayers ?? null;
@@ -117,7 +120,9 @@ export class DemoDriver extends Driver {
     );
     const own = (k: KeyDef) => (typeof k.code === "number" ? k.code : 0);
     const keys = definition.layout.flat();
-    this.keymaps = [0, 1, 2, 3].map((layer) => Object.fromEntries(keys.map((k) => [k.id, layer ? transparent : own(k)])));
+    this.keymaps = Array.from({ length: this.layers }, (_, layer) =>
+      Object.fromEntries(keys.map((k) => [k.id, layer ? transparent : own(k)])),
+    );
     this.macros = Array.from({ length: this.macroCodec.maxSlots }, (_, slot) => ({
       slot,
       repeat: 1,
@@ -273,11 +278,23 @@ export class DemoDriver extends Driver {
   async setActiveProfile(i: number) { this.profiles.active = i; }
   async renameProfile(i: number, name: string) { this.profiles.names[i] = name; }
 
+  private checkedLayer(layer: number): number {
+    if (!this.has("remap")) throw new FeatureNotImplemented("remap");
+    if (!Number.isInteger(layer) || layer < 0 || layer >= this.layers) {
+      throw new Error(`layer ${layer} is out of range (0–${Math.max(0, this.layers - 1)})`);
+    }
+    return layer;
+  }
+
   async getKeymap(layer: number, signal?: AbortSignal) {
     this.checkAborted(signal);
-    return { ...this.keymaps[layer] };
+    const idx = this.checkedLayer(layer);
+    return { ...this.keymaps[idx] };
   }
-  async setKeymap(layer: number, changes: KeyMap<number>) { Object.assign(this.keymaps[layer], changes); }
+  async setKeymap(layer: number, changes: KeyMap<number>) {
+    const idx = this.checkedLayer(layer);
+    Object.assign(this.keymaps[idx], changes);
+  }
 
   async getAdvancedKeys(signal?: AbortSignal) {
     this.checkAborted(signal);
