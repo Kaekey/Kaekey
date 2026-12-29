@@ -33,8 +33,6 @@ export class AulaContext {
   readonly pos = new Map<string, [number, number]>();
 
   readonly session = new DriverSession();
-  // Mirror rx_match in the core. Only generic replies distinguish requests by order.
-  private readonly missedReplies = new Map<string, Error>();
 
   constructor(definition: KeyboardDefinition, transport: ReportTransport, core: AulaCore, timing: AulaTiming = {}) {
     this.definition = definition;
@@ -63,128 +61,38 @@ export class AulaContext {
    *  AbortError while the queue drains the remaining reply bytes (bounded by `drainTimeoutMs`)
    *  so late reports cannot corrupt the next same-command exchange. */
   exchange(req: Request, { optional = false, signal }: ExchangeOptions = {}): Promise<Uint8Array | null> {
-    if (this.session.signal.aborted || signal?.aborted) return Promise.reject(makeAbortError());
-
+    // Mirror rx_match in the core. Only generic replies distinguish requests by order.
     const identity = req.cmd === CMD.generic ? `${req.cmd}:${req.order}` : String(req.cmd);
-    const missed = this.missedReplies.get(identity);
-    if (missed) return Promise.reject(missed);
+    const command = `0x${req.cmd.toString(16)}` + (req.cmd === CMD.generic ? ` (order ${req.order})` : "");
+    const parts: Uint8Array[] = [];
+    let got = 0;
 
-    return new Promise<Uint8Array | null>((resolveCaller, rejectCaller) => {
-      let callerSettled = false;
-      let started = false;
-
-      const settleCaller = (v: Uint8Array | null, err?: Error) => {
-        if (callerSettled) return;
-        callerSettled = true;
-        if (signal) signal.removeEventListener("abort", onQueuedAbort);
-        err ? rejectCaller(err) : resolveCaller(v);
-      };
-
-      const onQueuedAbort = () => {
-        if (started) return;
-        settleCaller(null, makeAbortError());
-      };
-      if (signal) signal.addEventListener("abort", onQueuedAbort, { once: true });
-
-      const run = () => new Promise<void>((releaseQueue) => {
-        if (callerSettled || this.session.signal.aborted || signal?.aborted) {
-          settleCaller(null, makeAbortError());
-          releaseQueue();
-          return;
-        }
-        // An earlier request can time out while this one waits for the wire.
-        const blocked = this.missedReplies.get(identity);
-        if (blocked) {
-          settleCaller(null, blocked);
-          releaseQueue();
-          return;
-        }
-        started = true;
-        if (signal) signal.removeEventListener("abort", onQueuedAbort);
-
-        const parts: Uint8Array[] = [];
-        let got = 0;
-        let wireDone = false;
-        let draining = false;
-        let timer: ReturnType<typeof setTimeout> | null = null;
-
-        const clearTimer = () => {
-          if (timer !== null) {
-            clearTimeout(timer);
-            timer = null;
-          }
-        };
-
-        const finishWire = (v: Uint8Array | null, err?: Error) => {
-          if (wireDone) return;
-          wireDone = true;
-          this.session.signal.removeEventListener("abort", onClose);
-          off();
-          clearTimer();
-          if (signal) signal.removeEventListener("abort", onInFlightAbort);
-          if (!draining) settleCaller(v, err);
-          releaseQueue();
-        };
-
-        const onTimeout = () => {
-          if (wireDone) return;
-          const command = `0x${req.cmd.toString(16)}` + (req.cmd === CMD.generic ? ` (order ${req.order})` : "");
-          this.missedReplies.set(identity, new Error(`AULA command ${command} lost synchronization, reconnect the device`));
-          finishWire(null, new Error(`keyboard didn't answer command ${command}`));
-        };
-
-        const onClose = () => finishWire(null, makeAbortError());
-        const cancelDrain = () => finishWire(null);
-
-        // PRGB and generic writes may return a read-shaped ACK. Keep the listener
-        // through one drain window, but a truly absent optional ACK is normal.
-        const startDrain = (err?: Error) => {
-          if (wireDone || draining) return;
-          draining = true;
-          if (signal) signal.removeEventListener("abort", onInFlightAbort);
-          clearTimer();
-          timer = setTimeout(optional ? cancelDrain : onTimeout, this.drainTimeoutMs);
-          settleCaller(null, err);
-        };
-        const onInFlightAbort = () => startDrain(makeAbortError());
-        if (signal) signal.addEventListener("abort", onInFlightAbort, { once: true });
-
-        const off = this.transport.onReport((data) => {
-          if (wireDone) return;
-          if (!parts.length && !this.core.matches(req, data)) return; // unrelated report
-          // Per-key writes echo the operation byte, so a late ACK is distinguishable.
-          if (req.cmd === CMD.key && req.report[4] === 0 && data[4] === 1) return;
-          parts.push(data);
-          got += data.length;
-          if (got >= req.replySize) {
-            if (draining) {
-              finishWire(null);
-              return;
-            }
-            const all = new Uint8Array(got);
-            let o = 0;
-            for (const p of parts) { all.set(p, o); o += p.length; }
-            finishWire(all);
-          }
-        });
-
-        const onAckTimeout = () => {
-          if (req.cmd === CMD.generic || req.cmd === CMD.prgb) startDrain();
-          else finishWire(null);
-        };
-        timer = optional ? setTimeout(onAckTimeout, this.ackTimeoutMs) : setTimeout(onTimeout, this.replyTimeoutMs);
-
-        this.session.signal.addEventListener("abort", onClose, { once: true });
-        try {
-          this.transport.send(req.report).catch((e) => {
-            finishWire(null, e instanceof Error ? e : new Error(String(e)));
-          });
-        } catch (e) {
-          finishWire(null, e instanceof Error ? e : new Error(String(e)));
-        }
-      });
-
-      void this.session.wire.enqueue(run).catch(e => settleCaller(null, e));
+    return this.session.exchange(this.transport, {
+      report: req.report,
+      identity,
+      signal,
+      optional,
+      // PRGB and generic writes may return a read-shaped ACK. Keep the listener
+      // through one drain window, but a truly absent optional ACK is normal.
+      drainOptionalAck: req.cmd === CMD.generic || req.cmd === CMD.prgb,
+      replyTimeoutMs: this.replyTimeoutMs,
+      ackTimeoutMs: this.ackTimeoutMs,
+      drainTimeoutMs: this.drainTimeoutMs,
+      collect: (data, draining) => {
+        if (!parts.length && !this.core.matches(req, data)) return null; // unrelated report
+        // Per-key writes echo the operation byte, so a late ACK is distinguishable.
+        if (req.cmd === CMD.key && req.report[4] === 0 && data[4] === 1) return null;
+        parts.push(data);
+        got += data.length;
+        if (got < req.replySize) return null;
+        if (draining) return data;
+        const all = new Uint8Array(got);
+        let o = 0;
+        for (const p of parts) { all.set(p, o); o += p.length; }
+        return all;
+      },
+      timeoutError: () => new Error(`keyboard didn't answer command ${command}`),
+      desyncError: () => new Error(`AULA command ${command} lost synchronization, reconnect the device`),
     });
   }
 
