@@ -149,6 +149,28 @@ check("4k. block comments and HTML comments mentioning vendor imports or familie
 check("4l. DemoDriver importing nested vendor module via relative path is flagged",
   checkArchitectureSource("src/lib/drivers/demo.ts", `import { EPOMAKER_SWITCH_TYPES } from "./epomaker/constants.ts";`).length === 1);
 
+// ---- 5. Audit #38 shared src/lib module guardrails --------------------------
+
+check("5a. backup.ts importing AulaDriver is flagged (audit #38 exact probe)",
+  checkArchitectureSource("src/lib/backup.ts", `import { AulaDriver } from "./drivers/aula.ts";`).length === 1);
+
+check("5b. backup submodule importing nested vendor module is flagged",
+  checkArchitectureSource("src/lib/backup/prepare.ts", `import { EPOMAKER_MACRO_CODEC } from "../drivers/epomaker/codecs.ts";`).length === 1);
+
+check("5c. generic src/lib modules (quick-presets, overlay, key-groups, live-rgb-controller) reject vendor imports and aliases",
+  checkArchitectureSource("src/lib/quick-presets.ts", `import { AULA_EFFECTS } from "./drivers/aula.ts";`).length === 1
+  && checkArchitectureSource("src/lib/overlay.ts", `import { SayoDeviceDriver } from "$lib/drivers/sayodevice.ts";`, { aliases: { "$lib/*": "src/lib/*" } }).length === 1
+  && checkArchitectureSource("src/lib/key-groups.ts", `import { EPOMAKER_MODIFIERS } from "./epomaker-macro.ts";`).length === 1
+  && checkArchitectureSource("src/lib/live-rgb-controller.ts", `if (driver.definition.driver === "aula") {}`).length === 1);
+
+check("5d. registry.ts cannot import vendor modules directly (storage contract lives in base.ts)",
+  checkArchitectureSource("src/lib/drivers/registry.ts", `import type { KeyValueStorage } from "./epomaker.ts";`).length === 1);
+
+check("5e. vendor implementations and registration glue remain permitted",
+  checkArchitectureSource("src/lib/drivers/aula/magnetic.ts", `import { FIELD } from "../../core/aula-core.ts";`).length === 0
+  && checkArchitectureSource("src/lib/drivers/families.ts", `import { EPOMAKER_SWITCH_TYPES } from "./epomaker/constants.ts";`).length === 0
+  && checkArchitectureSource("src/lib/drivers/hid-devices.ts", `import { SayoDeviceDriver } from "./sayodevice.ts";`).length === 0);
+
 console.log(`architecture check: ${pass} passed, ${fails.length} failed`);
 if (fails.length) {
   for (const f of fails) console.error("  FAIL", f);

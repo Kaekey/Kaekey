@@ -4,10 +4,9 @@
 // browser this needs a user click) and `paired` (devices usable now, for reconnecting).
 
 import type { KeyboardDefinition } from "../types.ts";
-import type { Driver, DriverClass } from "./base.ts";
+import type { Driver, DriverClass, KeyValueStorage } from "./base.ts";
 import { desktop, hid } from "../platform.ts";
 import { DemoDriver } from "./demo.ts";
-import type { KeyValueStorage } from "./epomaker.ts";
 import * as hidDevices from "./hid-devices.ts";
 import { LocalServerDriver, serverDevices } from "./local-server.ts";
 

@@ -42,6 +42,13 @@ export const FEATURES = {
 
 export type Feature = keyof typeof FEATURES;
 
+/** Minimal host-provided key/value persistence adapter (e.g. wrapping localStorage). */
+export interface KeyValueStorage {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem(key: string): void;
+}
+
 export class FeatureNotImplemented extends Error {
   readonly feature: Feature;
   constructor(feature: Feature) {
