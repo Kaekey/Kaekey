@@ -13,8 +13,8 @@ import { EpomakerDongleTransport } from "../transport/epomaker-dongle.ts";
 import type { HidBackend, HidDeviceRef, HidFilter } from "../transport/hid-backend.ts";
 import type { KeyboardDefinition, UsbId } from "../types.ts";
 import { AulaDriver } from "./aula.ts";
-import type { Driver } from "./base.ts";
-import { EpomakerDriver, type EpomakerTiming, type KeyValueStorage } from "./epomaker.ts";
+import type { Driver, KeyValueStorage } from "./base.ts";
+import { EpomakerDriver, type EpomakerTiming } from "./epomaker.ts";
 import { SayoDeviceDriver } from "./sayodevice.ts";
 
 export interface HidCoreLoaders {

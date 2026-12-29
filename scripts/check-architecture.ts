@@ -30,23 +30,30 @@ export interface CheckArchitectureOptions {
 
 const VENDOR_FAMILY_SET = new Set(["aula", "epomaker", "sayodevice"]);
 
-const isUiOrGlobalState = (rel: string) =>
-  rel === "src/App.svelte"
-  || rel === "src/lib/state.svelte.ts"
-  || rel.startsWith("src/lib/state/")
-  || rel.startsWith("src/pages/")
-  || rel.startsWith("src/components/");
-
-const isGenericAdapter = (rel: string) =>
-  rel === "src/lib/drivers/demo.ts"
-  || rel === "src/lib/drivers/local-server.ts";
-
 const VENDOR_PATH_PATTERNS: readonly RegExp[] = [
   /^src\/lib\/epomaker-macro$/,
   /^src\/lib\/drivers\/(?:aula|epomaker|sayodevice)(?:\/.*)?$/,
   /^src\/lib\/core\/(?:aula|epomaker|sayodevice)-core$/,
   /^src\/lib\/transport\/epomaker-dongle$/,
 ];
+
+const isGenericAdapter = (rel: string) =>
+  rel === "src/lib/drivers/demo.ts"
+  || rel === "src/lib/drivers/local-server.ts";
+
+/** Intentional family metadata and HID driver registration glue. */
+const isVendorRegistration = (rel: string) =>
+  rel === "src/lib/drivers/families.ts"
+  || rel === "src/lib/drivers/hid-devices.ts";
+
+const isVendorImplementation = (rel: string) =>
+  VENDOR_PATH_PATTERNS.some((re) => re.test(stripExtension(rel)));
+
+const isUiOrSharedModule = (rel: string) =>
+  rel.startsWith("src/")
+  && !isVendorImplementation(rel)
+  && !isVendorRegistration(rel)
+  && !isGenericAdapter(rel);
 
 const SOURCE_RE = /\.(ts|svelte)$/;
 const EXT_STRIP_RE = /\.(?:[cm]?ts|[cm]?js)$/;
@@ -307,7 +314,7 @@ export function checkArchitectureSource(
   opts: CheckArchitectureOptions = {},
 ): ArchitectureViolation[] {
   const normalized = relPath.split("\\").join("/");
-  const uiScope = isUiOrGlobalState(normalized);
+  const uiScope = isUiOrSharedModule(normalized);
   const adapterScope = isGenericAdapter(normalized);
   if (!uiScope && !adapterScope) return [];
 

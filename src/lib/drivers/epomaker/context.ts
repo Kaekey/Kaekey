@@ -3,8 +3,10 @@
 import { EpomakerCore, TOTAL_MATRIX_SLOTS } from "../../core/epomaker-core.ts";
 import type { FeatureReportTransport } from "../../transport/types.ts";
 import type { KeyboardDefinition } from "../../types.ts";
-import { makeAbortError } from "../base.ts";
+import { makeAbortError, type KeyValueStorage } from "../base.ts";
 import { DriverSession } from "../session.ts";
+
+export type { KeyValueStorage };
 
 function isExactPacketEcho(reply: Uint8Array, req: Uint8Array): boolean {
   if (reply.length < 64 || req.length < 64) return false;
@@ -23,13 +25,6 @@ function isValidLiveTravelReply(reply: Uint8Array): boolean {
     if ((reply[i] | (reply[i + 1] << 8)) > 600) return false;
   }
   return true;
-}
-
-/** Minimal host-provided key/value persistence adapter (e.g. wrapping localStorage). */
-export interface KeyValueStorage {
-  getItem(key: string): string | null;
-  setItem(key: string, value: string): void;
-  removeItem(key: string): void;
 }
 
 export interface EpomakerTiming {
