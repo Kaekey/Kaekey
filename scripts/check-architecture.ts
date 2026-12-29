@@ -29,6 +29,7 @@ const VENDOR_FAMILIES = "aula|epomaker|sayodevice";
 const isUiOrGlobalState = (rel: string) =>
   rel === "src/App.svelte"
   || rel === "src/lib/state.svelte.ts"
+  || rel.startsWith("src/lib/state/")
   || rel.startsWith("src/pages/")
   || rel.startsWith("src/components/");
 

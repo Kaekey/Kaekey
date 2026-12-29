@@ -73,6 +73,9 @@ check("3h. DemoDriver importing vendor module directly is flagged",
 check("3i. LocalServerDriver branching on definition.driver === 'aula' is flagged",
   checkArchitectureSource("src/lib/drivers/local-server.ts", `if (definition.driver === "aula") this.releasePoint = false;`).length === 1);
 
+check("3j. Split state module importing vendor driver is flagged",
+  checkArchitectureSource("src/lib/state/history.ts", `import { AulaDriver } from "../drivers/aula.ts";`).length === 1);
+
 console.log(`architecture check: ${pass} passed, ${fails.length} failed`);
 if (fails.length) {
   for (const f of fails) console.error("  FAIL", f);
