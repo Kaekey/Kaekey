@@ -124,11 +124,15 @@ export async function exportBackup(
   if (driver.has("actuation") || driver.has("rapid_trigger") || driver.has("deadzones")) {
     onProgress?.("Reading actuation & rapid trigger…");
     const rawKeys = await driver.getKeySettings();
-    if (perProfileOnly && driver.switchesGlobal) {
+    const stripSwitch = perProfileOnly && driver.switchesGlobal;
+    const stripRelease = !driver.releasePoint;
+    if (stripSwitch || stripRelease) {
       backup.keys = Object.fromEntries(
         Object.entries(rawKeys).map(([id, s]) => {
-          const { switchType: _omitSw, ...rest } = s;
-          return [id, rest];
+          const copy: KeySettings = { ...s };
+          if (stripSwitch) delete copy.switchType;
+          if (stripRelease) delete copy.release;
+          return [id, copy];
         }),
       );
     } else {
@@ -659,15 +663,18 @@ export async function prepareBackupImport(
 
     if (driver.has("deadzones")) {
       const byDz = new Map<string, { ids: string[]; top?: number; bottom?: number; release?: number }>();
+      let ignoredRelease = false;
       for (const [id, s] of entries) {
         const top = typeof s.topDeadzone === "number" ? s.topDeadzone : undefined;
         const bottom = typeof s.bottomDeadzone === "number" ? s.bottomDeadzone : undefined;
-        // Always restore release when present so an old custom release point on the target is overwritten.
-        const release = typeof s.release === "number" ? s.release : undefined;
-        if (top == null && bottom == null && release == null) continue;
+        // Always restore release when supported so an old custom release point on the target is overwritten;
+        // ignore legacy release values with a warning on boards without independent release travel.
+        let release = typeof s.release === "number" ? s.release : undefined;
         if (release != null && !driver.releasePoint) {
-          fail(`keys.${id}.release`, "this keyboard has no independent release point");
+          ignoredRelease = true;
+          release = undefined;
         }
+        if (top == null && bottom == null && release == null) continue;
         if (strictRange) {
           if (top != null) checkRangeUm(top, 0, 1, `keys.${id}.topDeadzone`, "top dead zone");
           if (bottom != null) checkRangeUm(bottom, 0, 1, `keys.${id}.bottomDeadzone`, "bottom dead zone");
@@ -677,6 +684,11 @@ export async function prepareBackupImport(
         const g = byDz.get(k) ?? { ids: [], top, bottom, release };
         g.ids.push(id);
         byDz.set(k, g);
+      }
+      if (ignoredRelease) {
+        warnings.push(
+          "Ignored independent release-point values from the backup because this keyboard does not support independent release travel.",
+        );
       }
       if (byDz.size > 0) {
         steps.push({
@@ -715,16 +727,17 @@ export async function prepareBackupImport(
     }
 
     if (driver.has("rapid_trigger")) {
-      const byRt = new Map<string, { ids: string[]; enabled: boolean; press: number; release: number }>();
+      const byRt = new Map<string, { ids: string[]; enabled: boolean; press?: number; release?: number }>();
       for (const [id, s] of entries) {
+        if (s.rt === undefined && s.rtPress === undefined && s.rtRelease === undefined) continue;
         const enabled = !!s.rt;
-        const press = typeof s.rtPress === "number" ? s.rtPress : 0.2;
-        const release = typeof s.rtRelease === "number" ? s.rtRelease : 0.2;
+        const press = typeof s.rtPress === "number" ? s.rtPress : undefined;
+        const release = typeof s.rtRelease === "number" ? s.rtRelease : undefined;
         if (strictRange) {
-          checkRangeUm(press, rtMin, rtMax, `keys.${id}.rtPress`, "rapid trigger press");
-          checkRangeUm(release, rtMin, rtMax, `keys.${id}.rtRelease`, "rapid trigger release");
+          if (press != null) checkRangeUm(press, rtMin, rtMax, `keys.${id}.rtPress`, "rapid trigger press");
+          if (release != null) checkRangeUm(release, rtMin, rtMax, `keys.${id}.rtRelease`, "rapid trigger release");
         }
-        const k = `${enabled ? 1 : 0}|${press}|${release}`;
+        const k = `${enabled ? 1 : 0}|${press ?? ""}|${release ?? ""}`;
         const g = byRt.get(k) ?? { ids: [], enabled, press, release };
         g.ids.push(id);
         byRt.set(k, g);

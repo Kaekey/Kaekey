@@ -6,6 +6,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { exportBackup, importBackup, validateBackup } from "../src/lib/backup.ts";
 import {
   ADV,
   AulaCore,
@@ -18,6 +19,7 @@ import {
 } from "../src/lib/core/aula-core.ts";
 import { AulaDriver } from "../src/lib/drivers/aula.ts";
 import { isAbortError } from "../src/lib/drivers/base.ts";
+import { DemoDriver } from "../src/lib/drivers/demo.ts";
 import type { ReportTransport } from "../src/lib/transport/types.ts";
 import type { KeyboardDefinition } from "../src/lib/types.ts";
 
@@ -828,6 +830,84 @@ check("1c. open() populates model, protocol, switches", driver.info().Model === 
   failCloseMock.failNextSend = new Error("USB disconnected");
   await rejects("7c. close() surfaces rgbLiveRelease failure", () => failCloseDriver.close());
   check("7d. transport.close() still ran in finally despite release failure", failCloseMock.closed);
+}
+
+// ---- 8. Demo -> AulaDriver backup round-trip & release-point support --------
+
+{
+  const demo = new DemoDriver(def);
+  await demo.open();
+  const escId = demo.keyIds[0];
+  check("8a. AULA Demo sets releasePoint=false and omits release from settings",
+    demo.releasePoint === false && (await demo.getKeySettings())[escId].release === undefined);
+  await rejects("8b. AULA Demo rejects independent release in setDeadzones",
+    () => demo.setDeadzones([escId], { release: 1.5 }));
+
+  await demo.setActuation([escId], 1.75);
+  await demo.setDeadzones([escId], { top: 0.2, bottom: 0.25 });
+  await demo.setRapidTrigger([escId], { enabled: true, press: 0.25, release: 0.35 });
+
+  const exported = validateBackup(JSON.parse(JSON.stringify(await exportBackup(demo))));
+  check("8c. AULA Demo export omits independent release field", exported.keys?.[escId]?.release === undefined);
+
+  const bkMock = new MockAulaTransport(def);
+  const bkDriver = new AulaDriver(def, bkMock, core, FAST_TIMING);
+  await bkDriver.open();
+  const beforeEsc = (await bkDriver.getKeySettings())[escId];
+  check("8d. AulaDriver starts with esc actuation 2.00 mm", beforeEsc.actuation === 2.0);
+
+  const res = await importBackup(bkDriver, exported);
+  const afterEsc = (await bkDriver.getKeySettings())[escId];
+  check("8e. WIN68 HE MAX Demo backup restores cleanly into AulaDriver without warnings",
+    res.warnings.length === 0
+    && afterEsc.actuation === 1.75
+    && afterEsc.topDeadzone === 0.2
+    && afterEsc.bottomDeadzone === 0.25
+    && afterEsc.rt === true
+    && afterEsc.rtPress === 0.25
+    && afterEsc.rtRelease === 0.35,
+    JSON.stringify({ warnings: res.warnings, afterEsc }));
+
+  // Legacy backup containing `release` alongside deadzones + RT release sensitivity
+  const legacy = structuredClone(exported);
+  legacy.keys![escId] = {
+    actuation: 1.5,
+    release: 1.1,
+    topDeadzone: 0.3,
+    bottomDeadzone: 0.15,
+    rt: true,
+    rtPress: 0.2,
+    rtRelease: 0.4,
+  };
+  const legRes = await importBackup(bkDriver, legacy);
+  const afterLegacy = (await bkDriver.getKeySettings())[escId];
+  check("8f. legacy backup with release warns once and preserves actuation, deadzones, and RT release",
+    legRes.warnings.length === 1
+    && legRes.warnings[0].toLowerCase().includes("release")
+    && afterLegacy.actuation === 1.5
+    && afterLegacy.topDeadzone === 0.3
+    && afterLegacy.bottomDeadzone === 0.15
+    && afterLegacy.rt === true
+    && afterLegacy.rtRelease === 0.4,
+    JSON.stringify({ warnings: legRes.warnings, afterLegacy }));
+
+  // Release-only change sends zero mutating packets and emits warning
+  const sentBefore = bkMock.sent.length;
+  const relOnlyRes = await importBackup(bkDriver, {
+    format: "kaekey-backup",
+    version: 1,
+    exportedAt: "",
+    keyboardId: def.id,
+    keyboardName: def.name,
+    driver: "aula",
+    keys: { [escId]: { release: 1.25 } as unknown as (typeof legacy.keys)[string] },
+  });
+  check("8g. release-only backup on AULA sends zero writes and emits warning",
+    bkMock.sent.length === sentBefore && relOnlyRes.warnings.length === 1,
+    `sentDelta=${bkMock.sent.length - sentBefore} warnings=${JSON.stringify(relOnlyRes.warnings)}`);
+
+  await bkDriver.close();
+  await demo.close();
 }
 
 console.log(`aula driver: ${pass} passed, ${fails.length} failed`);

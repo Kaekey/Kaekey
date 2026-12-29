@@ -106,7 +106,7 @@ export class DemoDriver extends Driver {
     this.settings = Object.fromEntries(
       this.keyIds.map((id) => [id, {
         actuation,
-        release: actuation,
+        ...(this.releasePoint ? { release: actuation } : {}),
         rt: false,
         rtPress: 0.4,
         rtRelease: 0.4,
@@ -162,11 +162,14 @@ export class DemoDriver extends Driver {
     const val = this.checkedMm(mm, min, max, "actuation");
     for (const id of this.checkedKeys(keyIds)) {
       this.settings[id].actuation = val;
-      this.settings[id].release = val;
+      if (this.releasePoint) this.settings[id].release = val;
     }
   }
 
   async setDeadzones(keyIds: string[], { top, bottom, release }: DeadzoneChange) {
+    if (release != null && !this.releasePoint) {
+      throw new Error("this keyboard has no independent release point");
+    }
     const { min, max } = this.definition.travel;
     const topVal = top != null ? this.checkedMm(top, 0, 1, "top dead zone") : null;
     const bottomVal = bottom != null ? this.checkedMm(bottom, 0, 1, "bottom dead zone") : null;

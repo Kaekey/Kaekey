@@ -252,18 +252,30 @@ async function snapshotDemo(d: DemoDriver): Promise<string> {
   const legacy = validateBackup({ ...JSON.parse(JSON.stringify(exported)), format: "viber-backup" });
   check("5a. legacy viber-backup format validates and normalizes to kaekey-backup", legacy.format === "kaekey-backup");
 
-  // Cross-family restore: Epomaker -> AULA Demo (Demo for AULA omits release? Wait: tested with release omitted here)
+  // Cross-family restore: Epomaker (has independent release) -> AULA Demo (releasePoint=false)
+  await epoDemo.setDeadzones(["esc"], { top: 0.2, bottom: 0.3, release: 0.9 });
+  const exportedWithRel = await exportBackup(epoDemo);
+  check("5b0. capable target (releasePoint=true) exports and restores custom release travel",
+    exportedWithRel.keys?.esc.release === 0.9);
+  await epoDemo.setDeadzones(["esc"], { release: 2.0 });
+  await importBackup(epoDemo, exportedWithRel);
+  check("5b1. capable target restores custom release=0.9 over 2.0",
+    (await epoDemo.getKeySettings()).esc.release === 0.9);
+
   const aulaDemo = new DemoDriver(aulaDef);
   await aulaDemo.open();
-  const crossBk = structuredClone(exported);
-  // Strip release for PR 1 (PR 2 handles ignoring release on !releasePoint targets)
-  for (const s of Object.values(crossBk.keys ?? {})) delete s.release;
-  const crossRes = await importBackup(aulaDemo, crossBk);
-  check("5b. cross-family restore applies travel/colors/osMode and emits driver warning",
-    (await aulaDemo.getKeySettings()).esc.actuation === 1.3
+  const crossRes = await importBackup(aulaDemo, exportedWithRel);
+  const aulaEsc = (await aulaDemo.getKeySettings()).esc;
+  check("5b2. cross-family restore to AULA Demo ignores release with warning and keeps actuation/deadzones/colors/osMode",
+    aulaEsc.actuation === 1.3
+    && aulaEsc.release === undefined
+    && aulaEsc.topDeadzone === 0.2
+    && aulaEsc.bottomDeadzone === 0.3
     && (await aulaDemo.getKeyColors(0)).esc.join(",") === "10,20,30"
     && (await aulaDemo.getDeviceSettings()).osMode === "mac"
-    && crossRes.warnings.some((w) => w.includes("epomaker") && w.includes("aula")));
+    && crossRes.warnings.some((w) => w.includes("epomaker") && w.includes("aula"))
+    && crossRes.warnings.some((w) => w.toLowerCase().includes("release")),
+    JSON.stringify({ aulaEsc, warnings: crossRes.warnings }));
 
   // Profile cloning uses preparation & succeeds
   const cloneRes = await cloneProfile(epoDemo, 0, 1);
