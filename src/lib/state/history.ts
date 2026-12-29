@@ -160,6 +160,25 @@ export class HistoryController {
   }
 }
 
+/** Apply a copied or captured setting using the current target's capabilities. */
+export async function applyKeySettings(d: Driver, ids: string[], s: KeySettings): Promise<void> {
+  if (d.has("actuation")) await d.setActuation(ids, s.actuation);
+  const release = d.releasePoint ? s.release : undefined;
+  if (d.has("deadzones") && (s.topDeadzone != null || s.bottomDeadzone != null || release != null)) {
+    await d.setDeadzones(ids, {
+      top: s.topDeadzone,
+      bottom: s.bottomDeadzone,
+      ...(release != null ? { release } : {}),
+    });
+  }
+  if (d.switchTypes.length > 0 && s.switchType != null) {
+    await d.setSwitchType(ids, s.switchType);
+  }
+  if (d.has("rapid_trigger")) {
+    await d.setRapidTrigger(ids, s.rt ? { enabled: true, press: s.rtPress, release: s.rtRelease } : { enabled: false });
+  }
+}
+
 /** Builds an undo closure that restores `keys` to their captured actuation / deadzone / switch / RT settings. */
 export function createRestoreKeys(
   settings: KeyMap<KeySettings> | null | undefined,
@@ -173,17 +192,7 @@ export function createRestoreKeys(
       groups.set(k, [...(groups.get(k) ?? []), id]);
     }
     for (const [k, ids] of groups) {
-      const s = JSON.parse(k) as KeySettings;
-      if (d.has("actuation")) await d.setActuation(ids, s.actuation);
-      if (d.has("deadzones") && (s.topDeadzone != null || s.bottomDeadzone != null || s.release != null)) {
-        await d.setDeadzones(ids, { top: s.topDeadzone, bottom: s.bottomDeadzone, release: s.release });
-      }
-      if (d.switchTypes.length > 0 && s.switchType != null) {
-        await d.setSwitchType(ids, s.switchType);
-      }
-      if (d.has("rapid_trigger")) {
-        await d.setRapidTrigger(ids, s.rt ? { enabled: true, press: s.rtPress, release: s.rtRelease } : { enabled: false });
-      }
+      await applyKeySettings(d, ids, JSON.parse(k) as KeySettings);
     }
   };
 }

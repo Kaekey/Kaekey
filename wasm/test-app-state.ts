@@ -2,7 +2,11 @@
 // telemetry polling/fan-out, and reconnect / auto-connect candidate selection.
 // Run with: node wasm/test-app-state.ts
 
+import { readFileSync } from "node:fs";
+import { runnerImport } from "vite";
+import { svelte } from "@sveltejs/vite-plugin-svelte";
 import type { Driver } from "../src/lib/drivers/base.ts";
+import { DemoDriver } from "../src/lib/drivers/demo.ts";
 import type { DriverEntry, PairedDevice } from "../src/lib/drivers/registry.ts";
 import { ReconnectWindow, findUniquePairedHardware } from "../src/lib/state/connection.ts";
 import { HistoryController, createRestoreKeys } from "../src/lib/state/history.ts";
@@ -186,6 +190,48 @@ function makeMemoryStorage(initial: Record<string, string> = {}): StorageBackend
   await restore(fakeDriver);
   check("2m. createRestoreKeys groups identical keys into a single batch",
     calls.includes("act:a+s=1.2") && calls.includes("sw:a+s=1") && calls.includes("rt:a+s=true:0.2") && calls.includes("act:d=2") && calls.includes("rt:d=false:"));
+  calls.length = 0;
+  await createRestoreKeys({ d: { ...settings.d, release: 1.2 } }, ["d"])(fakeDriver);
+  check("unsupported release alone skips the deadzone write", !calls.some(c => c.startsWith("dz:")));
+}
+
+// Compile the real Svelte state module without starting a browser or a listener.
+{
+  const { module: { app } } = await runnerImport<typeof import("../src/lib/state.svelte.ts")>(
+    "./src/lib/state.svelte.ts", { plugins: [svelte()], define: { localStorage: "undefined" } },
+  );
+  const entry = { id: "demo", label: "Demo", demo: DemoDriver } as DriverEntry;
+  const board = (id: string): KeyboardDefinition =>
+    JSON.parse(readFileSync(new URL(`../public/keyboards/${id}.json`, import.meta.url), "utf8"));
+  app.loadKeycodes = async () => {}; // No catalog fetch in Node.
+  for (const id of ["aula-win68-he-max", "epomaker-g84-he-jis"]) {
+    await app.connectDemo(entry, board(id), { quiet: true });
+    check(id + " starts with a clean clipboard", app.copiedKey === null);
+    const driver = app.driver!;
+    const before = { ...app.settings!.esc };
+    const source = { actuation: 1.4, release: 1.2, topDeadzone: 0.2, bottomDeadzone: 0.3,
+      rt: true, rtPress: 0.2, rtRelease: 0.35 };
+    const matches = (s: KeySettings) => s.actuation === source.actuation && s.topDeadzone === 0.2 &&
+      s.bottomDeadzone === 0.3 && s.rt && s.rtRelease === 0.35 && s.release === (driver.releasePoint ? 1.2 : undefined);
+    app.settings!.a = { ...source };
+    app.selection.add("a");
+    app.copySelectedKey();
+    app.selection.clear();
+    app.selection.add("esc");
+    await app.pasteToSelectedKeys();
+    check(id + " paste applies only supported fields", matches((await driver.getKeySettings()).esc));
+    await app.undo();
+    const undone = (await driver.getKeySettings()).esc;
+    check(id + " undo restores actuation, release and deadzones", undone.actuation === before.actuation &&
+      undone.release === before.release && undone.topDeadzone === before.topDeadzone && !undone.rt);
+    await app.redo();
+    check(id + " redo preserves RT release sensitivity", matches((await driver.getKeySettings()).esc));
+    await driver.setActuation(["esc"], before.actuation);
+    await createRestoreKeys({ esc: source }, ["esc"])(driver);
+    check(id + " restore applies only supported fields", matches((await driver.getKeySettings()).esc));
+  }
+  await app.disconnect({ quiet: true });
+  check("disconnect clears clipboard", app.copiedKey === null);
 }
 
 // ---------------------------------------------------------------------------

@@ -153,6 +153,12 @@ export async function runDriverConformanceSuite(fixture: ConformanceFixture): Pr
     }
 
     // 3. Invalid key batches & non-finite inputs leave zero state mutations
+    if (driver.has("deadzones") && !driver.releasePoint) {
+      const before = inst.snapshot();
+      const io = inst.ioCount();
+      await rejects("setDeadzones/unsupportedRelease", () => driver.setDeadzones([validKey], { release: midAct }));
+      check("setDeadzones/unsupportedZeroMutation", inst.ioCount() === io && inst.snapshot() === before);
+    }
     if (driver.has("actuation")) {
       const snap0 = inst.snapshot();
       const io0 = inst.ioCount();
@@ -213,6 +219,10 @@ export async function runDriverConformanceSuite(fixture: ConformanceFixture): Pr
 
     // 5. Valid write round-trip
     await driver.setActuation([validKey], midAct);
+    if (driver.has("deadzones") && driver.releasePoint) {
+      await driver.setDeadzones([validKey], { release: min });
+      check("setDeadzones/independentRelease", (await driver.getKeySettings())[validKey].release === min);
+    }
     await driver.setRapidTrigger([validKey], { enabled: true, press: midRt, release: midRt });
     const afterValid = (await driver.getKeySettings())[validKey];
     check("writeRoundTrip/actuationAndRT",

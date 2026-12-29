@@ -342,6 +342,9 @@ export class LocalServerDriver extends Driver {
   }
 
   async setDeadzones(keyIds: string[], change: DeadzoneChange) {
+    if (change.release != null && !this.releasePoint) {
+      throw new Error("this keyboard has no independent release point");
+    }
     if (change.top != null) requireFinite(change.top, "top dead zone");
     if (change.bottom != null) requireFinite(change.bottom, "bottom dead zone");
     if (change.release != null) requireFinite(change.release, "release point");
