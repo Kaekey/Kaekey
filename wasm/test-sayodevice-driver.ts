@@ -2,6 +2,7 @@
 // keyboard definition against an independent stateful mock ReportTransport.
 //   npm run test:driver:sayodevice
 
+import { mock as clock } from "node:test";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -436,18 +437,36 @@ check("9. driver layers/switchesGlobal consistent", driver.layers === 0 && drive
   await d.close();
 }
 
-// Check 11: dropped reply produces error naming command and queue recovers on next call
+// Check 11: a timed-out reply can still arrive during the next same-command read.
 {
-  mock.dropNextReply = true;
-  let errMsg = "";
+  const t = new MockSayoO3C();
+  const d = new SayoDeviceDriver(def, t, core, { replyTimeoutMs: 100 });
+  await d.open();
+  t.liveTravelUm = [250, 0, 0];
+  const pending: PendingSayoSend[] = [];
+  t.intercept = p => { pending.push(p); return true; };
+  clock.timers.enable({ apis: ["setTimeout"] });
   try {
-    await driver.getKeySettings();
-  } catch (e) {
-    errMsg = (e as Error).message;
+    const first = d.telemetry().catch(e => e);
+    await new Promise(resolve => setImmediate(resolve));
+    t.liveTravelUm = [1750, 0, 0];
+    const queued = d.telemetry().catch(e => e);
+    clock.timers.tick(100);
+    check("11a. timeout names the lost command", (await first).message?.includes("0x15"));
+    await new Promise(resolve => setImmediate(resolve));
+    pending[0].deliver();
+    const result = await queued;
+    check("11b. queued request refuses stale 0.25 mm without sending",
+      pending.length === 1 && result.message?.includes("reconnect"), JSON.stringify(result));
+    t.intercept = null;
+    const before = t.sent.length;
+    await throws("11c. later telemetry also requires reconnect", () => d.telemetry());
+    check("11d. no ambiguous retries or leaked listeners", t.sent.length === before && t.listenerCount === 0);
+    check("11e. other commands still work", !!(await d.getKeySettings()).k1);
+  } finally {
+    clock.timers.reset();
+    await d.close();
   }
-  check("11a. dropped reply error names command 0x1c", errMsg.includes("0x1c"), errMsg);
-  const recovered = await driver.getKeySettings();
-  check("11b. queue recovers cleanly after timeout", Object.keys(recovered).length === 3);
 }
 
 // Check 12: concurrent read-modify-write serialization (both orders, multi-key, invalid batches, error recovery)
@@ -695,12 +714,14 @@ check("9. driver layers/switchesGlobal consistent", driver.layers === 0 && drive
       desyncErr.includes("lost synchronization") && iMock.listenerCount === 0 && activeTimers.size === 0,
       desyncErr);
 
-    // Re-opening resynchronizes the device so telemetry works again
+    // Re-reading the device identity cannot flush a late report on the same transport.
     await iDrv.open();
-    iMock.liveTravelUm = [900, 0, 0];
-    const afterResync = await iDrv.telemetry();
-    check("13d4. re-opening clears desync state and restores telemetry",
-      afterResync.k1 === 0.9 && iMock.listenerCount === 0 && activeTimers.size === 0);
+    await throws("13d4. open on the same transport cannot clear a desync", () => iDrv.telemetry());
+    const freshMock = new MockSayoO3C();
+    const fresh = new SayoDeviceDriver(def, freshMock, core, FAST_TIMING);
+    await fresh.open();
+    freshMock.liveTravelUm = [1750, 0, 0];
+    check("13d5. a fresh transport returns fresh telemetry", (await fresh.telemetry()).k1 === 1.75);
 
     // 13e. close() during a long pending drain exits immediately with 0 leaked listeners/timers
     const slowMock = new MockSayoO3C();
@@ -721,12 +742,13 @@ check("9. driver layers/switchesGlobal consistent", driver.layers === 0 && drive
       `elapsed=${Date.now() - t0}ms listeners=${slowMock.listenerCount} timers=${activeTimers.size}`);
 
     // 13f. transport.send() rejection cleans up listener & timer and leaves queue healthy
-    iMock.failSend = () => new Error("USB pipe stalled");
-    await throws("13f1. send failure rejects caller", () => iDrv.telemetry());
-    iMock.failSend = null;
-    check("13f2. send failure leaves 0 leaked listeners/timers", iMock.listenerCount === 0 && activeTimers.size === 0);
-    const afterSendErr = await iDrv.telemetry();
-    check("13f3. queue recovers after send failure", afterSendErr.k1 === 0.9);
+    freshMock.failSend = () => new Error("USB pipe stalled");
+    await throws("13f1. send failure rejects caller", () => fresh.telemetry());
+    freshMock.failSend = null;
+    check("13f2. send failure leaves 0 leaked listeners/timers", freshMock.listenerCount === 0 && activeTimers.size === 0);
+    const afterSendErr = await fresh.telemetry();
+    check("13f3. queue recovers after send failure", afterSendErr.k1 === 1.75);
+    await fresh.close();
   } finally {
     globalThis.setTimeout = origSetTimeout;
     globalThis.clearTimeout = origClearTimeout;

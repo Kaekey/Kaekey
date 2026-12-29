@@ -3,6 +3,7 @@
 // failures, and late-reply injection.
 //   npm run test:driver:aula
 
+import { mock as clock } from "node:test";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -18,6 +19,7 @@ import {
   TOUCH,
 } from "../src/lib/core/aula-core.ts";
 import { AulaDriver } from "../src/lib/drivers/aula.ts";
+import { AulaContext } from "../src/lib/drivers/aula/context.ts";
 import { isAbortError } from "../src/lib/drivers/base.ts";
 import { DemoDriver } from "../src/lib/drivers/demo.ts";
 import type { ReportTransport } from "../src/lib/transport/types.ts";
@@ -576,12 +578,104 @@ check("1c. open() populates model, protocol, switches", driver.info().Model === 
   await rejects("4a. transport send failure propagates", () => driver.setActuation(["a"], 2.0));
   await driver.setActuation(["a"], 2.1);
   check("4b. opQueue and exchange queue recover after send failure", mock.getField(keyCode("a"), FIELD.actuation) === 2100);
+}
 
-  mock.dropNextReply = true;
-  await rejects("4c. dropped reply rejects with command id", () => driver.getLighting(),
-    (e) => e instanceof Error && e.message.includes("0x18"));
-  const light = await driver.getLighting();
-  check("4d. queue recovers cleanly after reply timeout", light.settings.brightness === 3 && mock.listenerCount === 0);
+// A lost required response and an expired abort drain both leave ambiguous replies.
+for (const abort of [false, true]) {
+  const t = new MockAulaTransport(def);
+  const d = new AulaDriver(def, t, core, FAST_TIMING);
+  await d.open();
+  const held: PendingSend[] = [];
+  t.intercept = p => { held.push(p); return true; };
+  t.lightingPayload[38] = abort ? 2 : 1;
+  const ac = new AbortController();
+  clock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    const first = d.getLighting(ac.signal).catch(e => e);
+    await new Promise(resolve => setImmediate(resolve));
+    t.lightingPayload[38] = 4;
+    const queued = d.getLighting().catch(e => e);
+    if (abort) ac.abort();
+    clock.timers.tick(abort ? FAST_TIMING.drainTimeoutMs : FAST_TIMING.replyTimeoutMs);
+    const error = await first;
+    check("4c. original failure is preserved", abort ? isAbortError(error) : error.message?.includes("0x18"));
+    await new Promise(resolve => setImmediate(resolve));
+    held[0].deliver();
+    const result = await queued;
+    check("4d. stale brightness cannot reach queued read", held.length === 1 &&
+      result.message?.includes("reconnect"), JSON.stringify(result.settings?.brightness));
+    t.intercept = null;
+    const before = t.sent.length;
+    await rejects("4e. subsequent read needs reconnect", () => d.getLighting());
+    check("4f. no new sends or listeners", t.sent.length === before && t.listenerCount === 0);
+    check("4g. unrelated command still works", !!(await d.getKeySettings()).esc);
+  } finally {
+    clock.timers.reset();
+    await d.close();
+  }
+}
+{
+  const t = new MockAulaTransport(def);
+  const d = new AulaDriver(def, t, core, FAST_TIMING);
+  await d.open();
+  t.lightingPayload[38] = 4;
+  check("4h. fresh transport receives current brightness", (await d.getLighting()).settings.brightness === 4);
+  await d.close();
+}
+
+// Generic requests share a command, but only replies with the same order can collide.
+{
+  const t = new MockAulaTransport(def);
+  const ctx = new AulaContext(def, t, core, FAST_TIMING);
+  t.dropNextReply = true;
+  await rejects("4i. missing generic reply", () => ctx.value(ORDER.profile, PROFILES));
+  await rejects("4j. different argument to the same order is still blocked",
+    () => ctx.exchange(core.query(ORDER.profile, 1), { optional: true }));
+  check("4k. different order remains usable", await ctx.value(ORDER.polling, 7) === t.pollingCode && t.sent.length === 2);
+  await t.close();
+}
+
+// An optional ACK can be absent or arrive just after the write has resolved.
+for (const late of [false, true]) {
+  const t = new MockAulaTransport(def);
+  const ctx = new AulaContext(def, t, core, FAST_TIMING);
+  clock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    let ack: PendingSend | undefined;
+    t.intercept = p => { ack = p; return true; };
+    const write = ctx.exchange(core.query(ORDER.winLock, 1), { optional: true });
+    await new Promise(resolve => setImmediate(resolve));
+    clock.timers.tick(FAST_TIMING.ackTimeoutMs);
+    check("optional ACK timeout permits writes", await write === null);
+    t.winLock = 0;
+    const reads: PendingSend[] = [];
+    t.intercept = p => { reads.push(p); return true; };
+    const read = ctx.value(ORDER.winLock, 0xff);
+    await new Promise(resolve => setImmediate(resolve));
+    if (late) ack!.deliver();
+    clock.timers.tick(FAST_TIMING.drainTimeoutMs);
+    await new Promise(resolve => setImmediate(resolve));
+    reads[0].deliver();
+    check("missing or delayed ACK cannot replace the Win-lock read", await read === 0 && t.listenerCount === 0);
+  } finally {
+    clock.timers.reset();
+    await t.close();
+  }
+}
+
+// Late per-key write ACKs echo op=1 and can be discarded even outside the drain window.
+{
+  const t = new MockAulaTransport(def);
+  const ctx = new AulaContext(def, t, core, FAST_TIMING);
+  const code = keyCode("esc");
+  let ack: PendingSend | undefined;
+  t.intercept = p => { ack = p; return true; };
+  await ctx.writeFields([{ key: code, field: FIELD.actuation, value: 1400 }]);
+  t.setField(code, FIELD.actuation, 2000);
+  t.intercept = () => { ack!.deliver(); return false; };
+  const fields = await ctx.readFields([code], [FIELD.actuation]);
+  check("write ACK cannot satisfy a per-key read", fields.get(code)?.get(FIELD.actuation) === 2000);
+  await t.close();
 }
 
 // ---- 5. AbortSignal: before dispatch, while queued, between batches ---------
@@ -770,27 +864,20 @@ check("1c. open() populates model, protocol, switches", driver.info().Model === 
       freshLight.settings.brightness === 4 && mock.listenerCount === 0 && activeTimers.size === 0,
       `got brightness=${freshLight.settings.brightness} listeners=${mock.listenerCount} timers=${activeTimers.size}`);
 
-    // 6c. In-flight abort when the late reply NEVER arrives: drain times out and cleans up.
-    let neverReply: PendingSend | null = null;
-    mock.intercept = (p) => {
-      if (p.cmd === CMD.prgb && !neverReply) {
-        neverReply = p;
-        return true;
-      }
-      return false;
-    };
+    // 6c. Timeout after only the first of three reports, then inject both remaining parts.
     const lostAc = new AbortController();
-    const lostRead = driver.getLighting(lostAc.signal);
-    await Promise.resolve();
+    let partial: PendingSend | undefined;
+    mock.intercept = p => { partial = p; return true; };
+    const lostRead = driver.telemetry(lostAc.signal);
+    await new Promise(resolve => setImmediate(resolve));
+    partial!.deliverOne();
     lostAc.abort();
-    await rejects("6c1. in-flight abort rejects immediately even if reply is lost", () => lostRead, isAbortError);
+    await rejects("6c1. incomplete telemetry aborts promptly", () => lostRead, isAbortError);
     mock.intercept = null;
-
-    // Next read runs after drainTimeoutMs (40ms) expires and succeeds with 0 leaked listeners/timers
-    const afterTimeout = await driver.getLighting();
-    check("6c2. drain timeout cleans up listener/timer and unblocks next read",
-      afterTimeout.settings.brightness === 4 && mock.listenerCount === 0 && activeTimers.size === 0,
-      `listeners=${mock.listenerCount} timers=${activeTimers.size}`);
+    await rejects("6c2. incomplete drain blocks another telemetry read", () => driver.telemetry(),
+      e => e instanceof Error && e.message.includes("reconnect"));
+    partial!.deliver();
+    check("6c3. no leaked listeners or timers after drain timeout", mock.listenerCount === 0 && activeTimers.size === 0);
 
     // 6d. close() cancels a long pending drain immediately and cleans up its timer & listener.
     const slowMock = new MockAulaTransport(def);

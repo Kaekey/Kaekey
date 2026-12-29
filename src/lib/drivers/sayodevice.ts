@@ -36,7 +36,6 @@ export class SayoDeviceDriver extends Driver {
   // ---- lifecycle -----------------------------------------------------------
 
   async open(): Promise<void> {
-    this.ctx.resetSync();
     const { core } = this.ctx;
     const info = core.decodeDeviceInfo(await this.ctx.ask(core.deviceInfo()));
     // Bootloader / recovery firmware does not advertise AnalogKeyInfo2 (0x1c) or SaveAll (0x0d).
@@ -65,7 +64,6 @@ export class SayoDeviceDriver extends Driver {
 
   async close(): Promise<void> {
     this.ctx.cancelPendingDrain();
-    this.ctx.resetSync();
     await this.ctx.transport.close();
   }
 
