@@ -1,7 +1,7 @@
 // Shared serialized request/reply I/O, per-key field access, and key maps for AULA HE drivers.
 
 import type { AulaCore, KeyRecord, Request } from "../../core/aula-core.ts";
-import { FIELD } from "../../core/aula-core.ts";
+import { CMD, FIELD } from "../../core/aula-core.ts";
 import type { ReportTransport } from "../../transport/types.ts";
 import type { KeyboardDefinition } from "../../types.ts";
 import { makeAbortError } from "../base.ts";
@@ -36,6 +36,8 @@ export class AulaContext {
   private readonly opQueue = new SerialQueue();
   /** Serializes individual HID request/reply exchanges on the wire. */
   private readonly wireQueue = new SerialQueue();
+  // Mirror rx_match in the core. Only generic replies distinguish requests by order.
+  private readonly missedReplies = new Map<string, Error>();
   private activeDrainCancel: (() => void) | null = null;
 
   constructor(definition: KeyboardDefinition, transport: ReportTransport, core: AulaCore, timing: AulaTiming = {}) {
@@ -72,6 +74,10 @@ export class AulaContext {
   exchange(req: Request, { optional = false, signal }: ExchangeOptions = {}): Promise<Uint8Array | null> {
     if (signal?.aborted) return Promise.reject(makeAbortError());
 
+    const identity = req.cmd === CMD.generic ? `${req.cmd}:${req.order}` : String(req.cmd);
+    const missed = this.missedReplies.get(identity);
+    if (missed) return Promise.reject(missed);
+
     return new Promise<Uint8Array | null>((resolveCaller, rejectCaller) => {
       let callerSettled = false;
       let started = false;
@@ -92,6 +98,13 @@ export class AulaContext {
       const run = () => new Promise<void>((releaseQueue) => {
         if (callerSettled || signal?.aborted) {
           settleCaller(null, makeAbortError());
+          releaseQueue();
+          return;
+        }
+        // An earlier request can time out while this one waits for the wire.
+        const blocked = this.missedReplies.get(identity);
+        if (blocked) {
+          settleCaller(null, blocked);
           releaseQueue();
           return;
         }
@@ -122,22 +135,34 @@ export class AulaContext {
           releaseQueue();
         };
 
+        const onTimeout = () => {
+          if (wireDone) return;
+          const command = `0x${req.cmd.toString(16)}` + (req.cmd === CMD.generic ? ` (order ${req.order})` : "");
+          this.missedReplies.set(identity, new Error(`AULA command ${command} lost synchronization, reconnect the device`));
+          finishWire(null, new Error(`keyboard didn't answer command ${command}`));
+        };
+
         const cancelDrain = () => finishWire(null);
 
-        const onInFlightAbort = () => {
+        // PRGB and generic writes may return a read-shaped ACK. Keep the listener
+        // through one drain window, but a truly absent optional ACK is normal.
+        const startDrain = (err?: Error) => {
           if (wireDone || draining) return;
           draining = true;
           if (signal) signal.removeEventListener("abort", onInFlightAbort);
           this.activeDrainCancel = cancelDrain;
           clearTimer();
-          timer = setTimeout(() => finishWire(null), this.drainTimeoutMs);
-          settleCaller(null, makeAbortError());
+          timer = setTimeout(optional ? cancelDrain : onTimeout, this.drainTimeoutMs);
+          settleCaller(null, err);
         };
+        const onInFlightAbort = () => startDrain(makeAbortError());
         if (signal) signal.addEventListener("abort", onInFlightAbort, { once: true });
 
         const off = this.transport.onReport((data) => {
           if (wireDone) return;
           if (!parts.length && !this.core.matches(req, data)) return; // unrelated report
+          // Per-key writes echo the operation byte, so a late ACK is distinguishable.
+          if (req.cmd === CMD.key && req.report[4] === 0 && data[4] === 1) return;
           parts.push(data);
           got += data.length;
           if (got >= req.replySize) {
@@ -152,12 +177,11 @@ export class AulaContext {
           }
         });
 
-        timer = setTimeout(
-          () => optional
-            ? finishWire(null)
-            : finishWire(null, new Error(`keyboard didn't answer command 0x${req.cmd.toString(16)}`)),
-          optional ? this.ackTimeoutMs : this.replyTimeoutMs,
-        );
+        const onAckTimeout = () => {
+          if (req.cmd === CMD.generic || req.cmd === CMD.prgb) startDrain();
+          else finishWire(null);
+        };
+        timer = optional ? setTimeout(onAckTimeout, this.ackTimeoutMs) : setTimeout(onTimeout, this.replyTimeoutMs);
 
         try {
           this.transport.send(req.report).catch((e) => {

@@ -33,13 +33,8 @@ export class SayoDeviceContext {
   private readonly opQueue = new SerialQueue();
   /** Cancels any active post-abort drain wait immediately (called during close()). */
   private activeDrainCancel: (() => void) | null = null;
-  /**
-   * Request identities (`cmd:index`) whose cancelled exchange timed out without observing its late
-   * reply. Because SayoDevice v2 replies match only by `(echo=0x12, cmd, index)` with no per-request
-   * sequence ID, a timeout cannot prove the late reply will never arrive; callers must resynchronize
-   * (`open()` / reconnect) before reusing a desynchronized identity.
-   */
-  private readonly desyncedIdentities = new Set<string>();
+  // Replies carry no sequence number. Only a fresh transport session can clear this state.
+  private readonly missedReplies = new Map<string, Error>();
 
   constructor(
     definition: KeyboardDefinition,
@@ -73,16 +68,6 @@ export class SayoDeviceContext {
     this.activeDrainCancel?.();
   }
 
-  /** Clear desynchronized request identities after a reconnect or re-open. */
-  resetSync(): void {
-    this.desyncedIdentities.clear();
-  }
-
-  /** True if a cancelled request for `(cmd, index)` timed out without draining its reply. */
-  isDesynchronized(cmd: number, index: number): boolean {
-    return this.desyncedIdentities.has(`${cmd}:${index}`);
-  }
-
   /** Serialize a multi-step operation (e.g. read-modify-write + SaveAll) end-to-end.
    *  Never call `serialize()` recursively from inside an already-serialized callback. */
   serialize<T>(fn: () => Promise<T>, signal?: AbortSignal): Promise<T> {
@@ -97,18 +82,13 @@ export class SayoDeviceContext {
    * - In-flight aborts reject the caller promptly with `AbortError` while holding `wireQueue`
    *   for up to `drainTimeoutMs` so a late matching reply is consumed instead of satisfying the
    *   next request with the same `(cmd, index)`.
-   * - If the drain window expires without observing the late reply, `(cmd, index)` is marked
-   *   desynchronized and subsequent requests for that identity reject until resynchronization
-   *   (`open()` / reconnect).
+   * - A reply timeout or expired drain blocks that command and index until reconnect.
    */
   ask(req: SayoRequest, signal?: AbortSignal): Promise<Uint8Array> {
     if (signal?.aborted) return Promise.reject(makeAbortError());
     const identity = requestIdentity(req);
-    if (this.desyncedIdentities.has(identity)) {
-      return Promise.reject(new Error(
-        `SayoDevice command 0x${req.cmd.toString(16)} (index ${req.index}) lost synchronization after a cancelled reply timed out; reconnect or re-open the device`,
-      ));
-    }
+    const missed = this.missedReplies.get(identity);
+    if (missed) return Promise.reject(missed);
 
     return new Promise<Uint8Array>((resolveCaller, rejectCaller) => {
       let callerSettled = false;
@@ -133,10 +113,9 @@ export class SayoDeviceContext {
           releaseQueue();
           return;
         }
-        if (this.desyncedIdentities.has(identity)) {
-          settleCaller(null, new Error(
-            `SayoDevice command 0x${req.cmd.toString(16)} (index ${req.index}) lost synchronization after a cancelled reply timed out; reconnect or re-open the device`,
-          ));
+        const blocked = this.missedReplies.get(identity);
+        if (blocked) {
+          settleCaller(null, blocked);
           releaseQueue();
           return;
         }
@@ -165,6 +144,13 @@ export class SayoDeviceContext {
           releaseQueue();
         };
 
+        const onTimeout = () => {
+          if (wireDone) return;
+          const command = `0x${req.cmd.toString(16)} (index ${req.index})`;
+          this.missedReplies.set(identity, new Error(`SayoDevice command ${command} lost synchronization, reconnect the device`));
+          finishWire(null, new Error(`keyboard didn't answer command ${command}`));
+        };
+
         const cancelDrain = () => finishWire(null);
 
         const onInFlightAbort = () => {
@@ -173,12 +159,7 @@ export class SayoDeviceContext {
           if (signal) signal.removeEventListener("abort", onInFlightAbort);
           this.activeDrainCancel = cancelDrain;
           clearTimer();
-          timer = setTimeout(() => {
-            // Drain timed out without seeing the late reply: the protocol has no per-request
-            // sequence ID, so mark this (cmd, index) identity desynchronized until resync/re-open.
-            this.desyncedIdentities.add(identity);
-            finishWire(null);
-          }, this.drainTimeoutMs);
+          timer = setTimeout(onTimeout, this.drainTimeoutMs);
           settleCaller(null, makeAbortError());
         };
         if (signal) signal.addEventListener("abort", onInFlightAbort, { once: true });
@@ -193,10 +174,7 @@ export class SayoDeviceContext {
           finishWire(data);
         });
 
-        timer = setTimeout(
-          () => finishWire(null, new Error(`keyboard didn't answer command 0x${req.cmd.toString(16)}`)),
-          this.replyTimeoutMs,
-        );
+        timer = setTimeout(onTimeout, this.replyTimeoutMs);
 
         try {
           this.transport.send(req.report).catch((e) => {
