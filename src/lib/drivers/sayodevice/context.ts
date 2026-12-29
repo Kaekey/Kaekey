@@ -28,8 +28,6 @@ export class SayoDeviceContext {
   private readonly replyTimeoutMs: number;
   private readonly drainTimeoutMs: number;
   readonly session = new DriverSession();
-  // Replies carry no sequence number. Only a fresh transport session can clear this state.
-  private readonly missedReplies = new Map<string, Error>();
 
   constructor(
     definition: KeyboardDefinition,
@@ -74,109 +72,18 @@ export class SayoDeviceContext {
    *   next request with the same `(cmd, index)`.
    * - A reply timeout or expired drain blocks that command and index until reconnect.
    */
-  ask(req: SayoRequest, signal?: AbortSignal): Promise<Uint8Array> {
-    if (this.session.signal.aborted || signal?.aborted) return Promise.reject(makeAbortError());
-    const identity = requestIdentity(req);
-    const missed = this.missedReplies.get(identity);
-    if (missed) return Promise.reject(missed);
-
-    return new Promise<Uint8Array>((resolveCaller, rejectCaller) => {
-      let callerSettled = false;
-      let started = false;
-
-      const settleCaller = (v: Uint8Array | null, err?: Error) => {
-        if (callerSettled) return;
-        callerSettled = true;
-        if (signal) signal.removeEventListener("abort", onQueuedAbort);
-        err ? rejectCaller(err) : resolveCaller(v!);
-      };
-
-      const onQueuedAbort = () => {
-        if (started) return;
-        settleCaller(null, makeAbortError());
-      };
-      if (signal) signal.addEventListener("abort", onQueuedAbort, { once: true });
-
-      const run = () => new Promise<void>((releaseQueue) => {
-        if (callerSettled || this.session.signal.aborted || signal?.aborted) {
-          settleCaller(null, makeAbortError());
-          releaseQueue();
-          return;
-        }
-        const blocked = this.missedReplies.get(identity);
-        if (blocked) {
-          settleCaller(null, blocked);
-          releaseQueue();
-          return;
-        }
-        started = true;
-        if (signal) signal.removeEventListener("abort", onQueuedAbort);
-
-        let wireDone = false;
-        let draining = false;
-        let timer: ReturnType<typeof setTimeout> | null = null;
-
-        const clearTimer = () => {
-          if (timer !== null) {
-            clearTimeout(timer);
-            timer = null;
-          }
-        };
-
-        const finishWire = (v: Uint8Array | null, err?: Error) => {
-          if (wireDone) return;
-          wireDone = true;
-          this.session.signal.removeEventListener("abort", onClose);
-          off();
-          clearTimer();
-          if (signal) signal.removeEventListener("abort", onInFlightAbort);
-          if (!draining) settleCaller(v, err);
-          releaseQueue();
-        };
-
-        const onTimeout = () => {
-          if (wireDone) return;
-          const command = `0x${req.cmd.toString(16)} (index ${req.index})`;
-          this.missedReplies.set(identity, new Error(`SayoDevice command ${command} lost synchronization, reconnect the device`));
-          finishWire(null, new Error(`keyboard didn't answer command ${command}`));
-        };
-
-        const onClose = () => finishWire(null, makeAbortError());
-
-        const onInFlightAbort = () => {
-          if (wireDone || draining) return;
-          draining = true;
-          if (signal) signal.removeEventListener("abort", onInFlightAbort);
-          clearTimer();
-          timer = setTimeout(onTimeout, this.drainTimeoutMs);
-          settleCaller(null, makeAbortError());
-        };
-        if (signal) signal.addEventListener("abort", onInFlightAbort, { once: true });
-
-        const off = this.transport.onReport((data) => {
-          if (wireDone) return;
-          if (!this.core.matches(req, data)) return; // ignore unsolicited push frames / unrelated reports
-          if (draining) {
-            finishWire(null);
-            return;
-          }
-          finishWire(data);
-        });
-
-        timer = setTimeout(onTimeout, this.replyTimeoutMs);
-
-        this.session.signal.addEventListener("abort", onClose, { once: true });
-        try {
-          this.transport.send(req.report).catch((e) => {
-            finishWire(null, e instanceof Error ? e : new Error(String(e)));
-          });
-        } catch (e) {
-          finishWire(null, e instanceof Error ? e : new Error(String(e)));
-        }
-      });
-
-      void this.session.wire.enqueue(run).catch(e => settleCaller(null, e));
-    });
+  async ask(req: SayoRequest, signal?: AbortSignal): Promise<Uint8Array> {
+    const command = `0x${req.cmd.toString(16)} (index ${req.index})`;
+    return (await this.session.exchange(this.transport, {
+      report: req.report,
+      identity: requestIdentity(req),
+      signal,
+      replyTimeoutMs: this.replyTimeoutMs,
+      drainTimeoutMs: this.drainTimeoutMs,
+      collect: (data) => (this.core.matches(req, data) ? data : null),
+      timeoutError: () => new Error(`keyboard didn't answer command ${command}`),
+      desyncError: () => new Error(`SayoDevice command ${command} lost synchronization, reconnect the device`),
+    }))!;
   }
 
   async readAnalogKey(keyIndex: number, signal?: AbortSignal): Promise<AnalogKeyRecord> {

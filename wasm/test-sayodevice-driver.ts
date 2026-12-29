@@ -12,6 +12,7 @@ import { isAbortError } from "../src/lib/drivers/base.ts";
 import { SayoDeviceDriver } from "../src/lib/drivers/sayodevice.ts";
 import type { ReportTransport } from "../src/lib/transport/types.ts";
 import type { KeyboardDefinition } from "../src/lib/types.ts";
+import { sayoChecksum, sayoReply as buildReply } from "./test-frame-helpers.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const def: KeyboardDefinition = JSON.parse(readFileSync(join(here, "../public/keyboards/sayodevice-o3c.json"), "utf8"));
@@ -22,31 +23,6 @@ const putU16le = (b: Uint8Array, off: number, v: number) => {
   b[off] = v & 0xff;
   b[off + 1] = (v >> 8) & 0xff;
 };
-
-/** Independent SayoDevice v2 checksum (docs/protocols/sayodevice.md). */
-function sayoChecksum(reportId: number, payload: Uint8Array): number {
-  let sum = (reportId & 0xff) | ((payload[0] & 0xff) << 8);
-  for (let i = 3; i < payload.length; i += 2) {
-    const lo = payload[i];
-    const hi = i + 1 < payload.length ? payload[i + 1] : 0;
-    sum = (sum + (lo | (hi << 8))) & 0xffff;
-  }
-  return sum;
-}
-
-function buildReply(cmd: number, index: number, payload: number[], status = 0): Uint8Array {
-  const out = new Uint8Array(SAYO_REPORT_SIZE);
-  const subLen = 4 + payload.length;
-  out[0] = 0x12;
-  out[3] = subLen & 0xff;
-  out[4] = ((subLen >> 8) & 0x03) | ((status & 0x3f) << 2);
-  out[5] = cmd;
-  out[6] = index;
-  for (let i = 0; i < payload.length; i++) out[7 + i] = payload[i];
-  const cs = sayoChecksum(SAYO_REPORT_ID, out);
-  putU16le(out, 1, cs);
-  return out;
-}
 
 interface MockKeyMem {
   rawData: number;

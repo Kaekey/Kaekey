@@ -24,25 +24,13 @@ import { isAbortError } from "../src/lib/drivers/base.ts";
 import { DemoDriver } from "../src/lib/drivers/demo.ts";
 import type { ReportTransport } from "../src/lib/transport/types.ts";
 import type { KeyboardDefinition } from "../src/lib/types.ts";
+import { aulaReply } from "./test-frame-helpers.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const def: KeyboardDefinition = JSON.parse(
   readFileSync(join(here, "../public/keyboards/aula-win68-he-max.json"), "utf8"),
 );
 const core = await AulaCore.load(readFileSync(join(here, "../public/wasm/aula_core.wasm")));
-
-/** Build a 64-byte AULA reply frame: 5C len (cmd|0x80) chk payload... */
-function aulaReply(cmd: number, payload: number[] | Uint8Array): Uint8Array {
-  const out = new Uint8Array(64);
-  const len = payload.length;
-  out[0] = 0x5c;
-  out[1] = len;
-  out[2] = (cmd | 0x80) & 0xff;
-  for (let i = 0; i < len; i++) out[4 + i] = payload[i];
-  const last = len > 0 ? out[3 + len] : 0;
-  out[3] = (0x35 + 0x5c + len + out[2] + last) & 0xff;
-  return out;
-}
 
 interface PendingSend {
   cmd: number;
