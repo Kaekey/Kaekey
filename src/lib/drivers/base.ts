@@ -189,6 +189,8 @@ export abstract class Driver {
   readonly switchesGlobal: boolean = false;
   /** False when "deadzones" covers only the top/bottom dead zones, without an independent release point. */
   readonly releasePoint: boolean = true;
+  /** Documented finite out-of-range travel policy: "reject" throws before I/O; "clamp" clamps to hardware bounds. */
+  readonly travelRangePolicy: "reject" | "clamp" = "reject";
 
   constructor(definition: KeyboardDefinition) {
     this.definition = definition;

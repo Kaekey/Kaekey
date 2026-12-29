@@ -65,6 +65,8 @@ export class EpomakerDriver extends Driver {
   override readonly switchTypes = EPOMAKER_META.defaultSwitchTypes;
   /** RY5088 stores SUBOP 252 switch calibration in a single global flash sector shared across profiles. */
   override readonly switchesGlobal = EPOMAKER_META.switchesGlobal;
+  /** RY5088 setters clamp finite out-of-range travel/deadzone/switch values to firmware bounds. */
+  override readonly travelRangePolicy = "clamp" as const;
 
   private readonly ctx: EpomakerContext;
   private readonly lighting: EpomakerLightingController;
