@@ -24,7 +24,19 @@ import type {
   SleepTimers,
   SwitchOption,
 } from "../types.ts";
-import { Driver, FEATURES, FeatureNotImplemented, isAbortError, makeAbortError, type Feature, type RapidTriggerChange } from "./base.ts";
+import {
+  DEFAULT_ADVANCED_KEY_CONSTRAINTS,
+  Driver,
+  FEATURES,
+  FeatureNotImplemented,
+  isAbortError,
+  makeAbortError,
+  type AdvancedKeyConstraints,
+  type Feature,
+  type KeycodeCodec,
+  type MacroCodec,
+  type RapidTriggerChange,
+} from "./base.ts";
 import { getFamilyMeta, type DriverFamilyMeta } from "./families.ts";
 
 export interface ServerDevice {
@@ -189,9 +201,12 @@ export class LocalServerDriver extends Driver {
   layers = 0;
   override profileLayers: number | null = null;
   keycodeSet: string | null = null;
+  override keycodeCodec: KeycodeCodec | null = null;
+  override macroCodec: MacroCodec | null = null;
   override canRenameProfiles = true;
   override advancedKeyTypes: ReadonlySet<AdvancedKeyType> | null = null;
   override advancedKeyCode: ((code: number) => boolean) | null = null;
+  override advancedKeyConstraints: AdvancedKeyConstraints = DEFAULT_ADVANCED_KEY_CONSTRAINTS;
   override switchTypes: readonly SwitchOption[] = [];
   override switchesGlobal = false;
   override releasePoint = true;
@@ -214,10 +229,13 @@ export class LocalServerDriver extends Driver {
       ? definition.switchTypes
       : (meta?.defaultSwitchTypes ?? []);
     if (meta) {
+      this.keycodeCodec = meta.keycodeCodec;
+      this.macroCodec = meta.macroCodec;
       this.canRenameProfiles = meta.canRenameProfiles;
       this.profileLayers = meta.profileLayers;
       this.advancedKeyTypes = meta.advancedKeyTypes;
       this.advancedKeyCode = meta.advancedKeyCode;
+      this.advancedKeyConstraints = meta.advancedKeyConstraints;
       this.switchesGlobal = meta.switchesGlobal;
       this.releasePoint = meta.releasePoint;
     }

@@ -1,13 +1,22 @@
 // Simulated keyboard so the UI can be built and tested without hardware.
 // Works with any keyboard definition. Nothing is saved; reloading resets it.
 
-import { MACRO_TOTAL_BYTES, MAX_MACRO_SLOTS, measureEpomakerMacroBytes } from "../epomaker-macro.ts";
 import type {
   AdvancedKey, DeadzoneChange, DeviceSettings, EffectDirectionControl, KeyboardDefinition, KeyDef, KeyMap, KeySettings,
   LightingSettings, MacroEvent, MacroInfo, MacroSlot, ProfileInfo, Rgb, SideLightingInfo, SideLightingSettings, SwitchOption,
 } from "../types.ts";
-import { Driver, FeatureNotImplemented, makeAbortError, type Feature, type RapidTriggerChange } from "./base.ts";
-import { getFamilyMeta, type DriverFamilyMeta } from "./families.ts";
+import {
+  DEFAULT_ADVANCED_KEY_CONSTRAINTS,
+  Driver,
+  FeatureNotImplemented,
+  makeAbortError,
+  type AdvancedKeyConstraints,
+  type Feature,
+  type KeycodeCodec,
+  type MacroCodec,
+  type RapidTriggerChange,
+} from "./base.ts";
+import { DEMO_FALLBACK_MACRO_CODEC, getFamilyMeta, type DriverFamilyMeta } from "./families.ts";
 
 const DEMO_DIRECTIONS: Record<number, EffectDirectionControl> = {
   1: {
@@ -34,9 +43,12 @@ export class DemoDriver extends Driver {
   readonly layers = 4;
   override readonly profileLayers: number | null;
   readonly keycodeSet: string;
+  override readonly keycodeCodec: KeycodeCodec | null;
+  override readonly macroCodec: MacroCodec;
   override readonly canRenameProfiles: boolean;
   override readonly advancedKeyTypes: ReadonlySet<import("../types.ts").AdvancedKeyType> | null;
   override readonly advancedKeyCode: ((code: number) => boolean) | null;
+  override readonly advancedKeyConstraints: AdvancedKeyConstraints;
   override readonly switchTypes: readonly SwitchOption[];
   override readonly switchesGlobal: boolean;
   override readonly releasePoint: boolean;
@@ -71,10 +83,13 @@ export class DemoDriver extends Driver {
     if (definition.driverOptions?.sideLight) caps.push("rgb_side");
     this.setCapabilities(caps);
     this.keycodeSet = meta?.keycodeSet ?? (definition.driver || "aula");
+    this.keycodeCodec = meta?.keycodeCodec ?? null;
+    this.macroCodec = meta?.macroCodec ?? DEMO_FALLBACK_MACRO_CODEC;
     this.profileLayers = meta?.profileLayers ?? null;
     this.canRenameProfiles = meta?.canRenameProfiles ?? true;
     this.advancedKeyTypes = meta?.advancedKeyTypes ?? null;
     this.advancedKeyCode = meta?.advancedKeyCode ?? null;
+    this.advancedKeyConstraints = meta?.advancedKeyConstraints ?? DEFAULT_ADVANCED_KEY_CONSTRAINTS;
     this.switchTypes = definition.switchTypes?.length
       ? definition.switchTypes
       : (meta?.demoSwitchTypes.length ? meta.demoSwitchTypes : meta?.defaultSwitchTypes ?? []);
@@ -103,7 +118,7 @@ export class DemoDriver extends Driver {
     const own = (k: KeyDef) => (typeof k.code === "number" ? k.code : 0);
     const keys = definition.layout.flat();
     this.keymaps = [0, 1, 2, 3].map((layer) => Object.fromEntries(keys.map((k) => [k.id, layer ? transparent : own(k)])));
-    this.macros = Array.from({ length: MAX_MACRO_SLOTS }, (_, slot) => ({
+    this.macros = Array.from({ length: this.macroCodec.maxSlots }, (_, slot) => ({
       slot,
       repeat: 1,
       events: [],
@@ -278,16 +293,16 @@ export class DemoDriver extends Driver {
 
   async getMacros(signal?: AbortSignal): Promise<MacroInfo> {
     this.checkAborted(signal);
-    return { count: MAX_MACRO_SLOTS, maxBytes: MACRO_TOTAL_BYTES, slots: structuredClone(this.macros) };
+    return { count: this.macroCodec.maxSlots, maxBytes: this.macroCodec.maxBytes, slots: structuredClone(this.macros) };
   }
   async setMacro(slot: number, events: MacroEvent[], repeat = 1) {
-    if (!(slot >= 0 && slot < MAX_MACRO_SLOTS)) throw new Error("macro slot out of range");
-    const bytesUsed = measureEpomakerMacroBytes(events);
-    if (bytesUsed > MACRO_TOTAL_BYTES) throw new Error(`Macro exceeds ${MACRO_TOTAL_BYTES}-byte limit`);
+    if (!(slot >= 0 && slot < this.macroCodec.maxSlots)) throw new Error("macro slot out of range");
+    const bytesUsed = this.macroCodec.measureBytes(events);
+    if (bytesUsed > this.macroCodec.maxBytes) throw new Error(`Macro exceeds ${this.macroCodec.maxBytes}-byte limit`);
     this.macros[slot] = { slot, repeat, events: structuredClone(events), bytesUsed };
   }
   async clearMacro(slot: number) {
-    if (!(slot >= 0 && slot < MAX_MACRO_SLOTS)) throw new Error("macro slot out of range");
+    if (!(slot >= 0 && slot < this.macroCodec.maxSlots)) throw new Error("macro slot out of range");
     this.macros[slot] = { slot, repeat: 1, events: [], bytesUsed: 0 };
   }
 

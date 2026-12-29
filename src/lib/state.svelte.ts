@@ -4,7 +4,6 @@ import { SvelteSet } from "svelte/reactivity";
 import { DEFAULT_APPEARANCE, normalizeHex, type AppearancePrefs } from "./appearance";
 import { type Driver, FeatureNotImplemented } from "./drivers/base";
 import type { Connection, DriverEntry, PairedDevice } from "./drivers/registry";
-import { formatEpomakerKeycode } from "./epomaker-macro";
 import {
   STANDARD_PCB_MM,
   buildSwitchCatalog,
@@ -380,12 +379,10 @@ class AppState {
   keycodeName(code: number) {
     const exact = this.keycodes.find((k) => k.code === code)?.name;
     if (exact) return exact;
-    if (this.driver?.keycodeSet === "epomaker") {
-      const formatted = formatEpomakerKeycode(code, (hid) =>
-        this.keycodes.find((k) => k.code === hid)?.name ?? `0x${hid.toString(16).toUpperCase().padStart(2, "0")}`,
-      );
-      if (formatted) return formatted;
-    }
+    const formatted = this.driver?.keycodeCodec?.formatKeycode(code, (base) =>
+      this.keycodes.find((k) => k.code === base)?.name ?? `0x${base.toString(16).toUpperCase().padStart(2, "0")}`,
+    );
+    if (formatted) return formatted;
     return `0x${code.toString(16).toUpperCase().padStart(4, "0")}`;
   }
 

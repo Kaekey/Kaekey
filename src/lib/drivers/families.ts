@@ -5,6 +5,17 @@
 
 import type { AdvancedKeyType, DeviceSettings, SwitchOption } from "../types.ts";
 import { AULA_DEMO_SWITCH_IDS, aulaSwitchOptions } from "./aula/switches.ts";
+import {
+  DEFAULT_ADVANCED_KEY_CONSTRAINTS,
+  type AdvancedKeyConstraints,
+  type KeycodeCodec,
+  type MacroCodec,
+} from "./base.ts";
+import {
+  EPOMAKER_ADVANCED_KEY_CONSTRAINTS,
+  EPOMAKER_KEYCODE_CODEC,
+  EPOMAKER_MACRO_CODEC,
+} from "./epomaker/codecs.ts";
 import { EPOMAKER_ADVANCED_KEY_TYPES, EPOMAKER_SWITCH_TYPES } from "./epomaker/constants.ts";
 
 export interface DriverFamilyMeta {
@@ -13,6 +24,8 @@ export interface DriverFamilyMeta {
   /** Number of keymap layers stored per onboard profile (null = all `layers` are per-profile). */
   readonly profileLayers: number | null;
   readonly keycodeSet: string | null;
+  readonly keycodeCodec: KeycodeCodec | null;
+  readonly macroCodec: MacroCodec | null;
   readonly canRenameProfiles: boolean;
   readonly switchesGlobal: boolean;
   readonly releasePoint: boolean;
@@ -24,6 +37,8 @@ export interface DriverFamilyMeta {
   readonly advancedKeyTypes: ReadonlySet<AdvancedKeyType> | null;
   /** Predicate for action keycodes accepted inside advanced keys (null = all). */
   readonly advancedKeyCode: ((code: number) => boolean) | null;
+  /** Driver-specific constraints for advanced-key UI controls. */
+  readonly advancedKeyConstraints: AdvancedKeyConstraints;
   /** Transparent keycode on Fn layers (Demo defaults). */
   readonly transparentKeycode: number;
   /** Number of custom per-key lighting slots advertised in Demo mode. */
@@ -44,6 +59,8 @@ export const DRIVER_FAMILIES: Readonly<Record<string, DriverFamilyMeta>> = Objec
     layers: 4,
     profileLayers: null,
     keycodeSet: "aula",
+    keycodeCodec: null,
+    macroCodec: null,
     canRenameProfiles: true,
     switchesGlobal: false,
     releasePoint: false,
@@ -51,6 +68,7 @@ export const DRIVER_FAMILIES: Readonly<Record<string, DriverFamilyMeta>> = Objec
     demoSwitchTypes: AULA_DEMO_SWITCHES,
     advancedKeyTypes: null,
     advancedKeyCode: null,
+    advancedKeyConstraints: DEFAULT_ADVANCED_KEY_CONSTRAINTS,
     transparentKeycode: 1,
     demoCustomSlots: 1,
     demoDeviceSettings: {
@@ -66,6 +84,8 @@ export const DRIVER_FAMILIES: Readonly<Record<string, DriverFamilyMeta>> = Objec
     layers: 4,
     profileLayers: 1,
     keycodeSet: "epomaker",
+    keycodeCodec: EPOMAKER_KEYCODE_CODEC,
+    macroCodec: EPOMAKER_MACRO_CODEC,
     canRenameProfiles: false,
     switchesGlobal: true,
     releasePoint: true,
@@ -73,6 +93,7 @@ export const DRIVER_FAMILIES: Readonly<Record<string, DriverFamilyMeta>> = Objec
     demoSwitchTypes: EPOMAKER_SWITCH_TYPES,
     advancedKeyTypes: EPOMAKER_ADVANCED_KEY_TYPES,
     advancedKeyCode: (code: number) => code > 0 && code <= 0xff,
+    advancedKeyConstraints: EPOMAKER_ADVANCED_KEY_CONSTRAINTS,
     transparentKeycode: 0,
     demoCustomSlots: 5,
     demoDeviceSettings: {
@@ -94,6 +115,8 @@ export const DRIVER_FAMILIES: Readonly<Record<string, DriverFamilyMeta>> = Objec
     layers: 0,
     profileLayers: null,
     keycodeSet: null,
+    keycodeCodec: null,
+    macroCodec: null,
     canRenameProfiles: true,
     switchesGlobal: false,
     releasePoint: true,
@@ -101,6 +124,7 @@ export const DRIVER_FAMILIES: Readonly<Record<string, DriverFamilyMeta>> = Objec
     demoSwitchTypes: [],
     advancedKeyTypes: null,
     advancedKeyCode: null,
+    advancedKeyConstraints: DEFAULT_ADVANCED_KEY_CONSTRAINTS,
     transparentKeycode: 1,
     demoCustomSlots: 1,
     demoDeviceSettings: {
@@ -116,3 +140,6 @@ export const DRIVER_FAMILIES: Readonly<Record<string, DriverFamilyMeta>> = Objec
 export function getFamilyMeta(driverId: string): DriverFamilyMeta | null {
   return DRIVER_FAMILIES[driverId] ?? null;
 }
+
+/** Default macro codec used by DemoDriver when simulating macros for families without onboard macros. */
+export const DEMO_FALLBACK_MACRO_CODEC: MacroCodec = EPOMAKER_MACRO_CODEC;

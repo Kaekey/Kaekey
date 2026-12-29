@@ -55,10 +55,13 @@ export class EpomakerDriver extends Driver {
   /** Only layer 0 (base) is stored per profile; Fn1..Fn3 are global per-OS layers. */
   override readonly profileLayers = EPOMAKER_META.profileLayers;
   readonly keycodeSet = EPOMAKER_META.keycodeSet;
+  override readonly keycodeCodec = EPOMAKER_META.keycodeCodec;
+  override readonly macroCodec = EPOMAKER_META.macroCodec;
   readonly canRenameProfiles = EPOMAKER_META.canRenameProfiles;
   readonly advancedKeyTypes = EPOMAKER_META.advancedKeyTypes;
   /** Advanced keys hold one 8-bit HID usage per action: no media, mouse, Fn, macro or modifier-combo codes. */
   readonly advancedKeyCode = EPOMAKER_META.advancedKeyCode;
+  override readonly advancedKeyConstraints = EPOMAKER_META.advancedKeyConstraints;
   override readonly switchTypes = EPOMAKER_META.defaultSwitchTypes;
   /** RY5088 stores SUBOP 252 switch calibration in a single global flash sector shared across profiles. */
   override readonly switchesGlobal = EPOMAKER_META.switchesGlobal;

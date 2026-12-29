@@ -1,6 +1,6 @@
 <!-- Searchable picker with press-to-bind capture for an action keycode (catalogue: app.keycodes). -->
 <script lang="ts">
-  import { resolveDomCodeKeycode } from "../lib/epomaker-macro";
+  import { resolveDomCodeKeycode } from "../lib/hid-keycodes";
   import { confirmDialog } from "../lib/platform";
   import { app } from "../lib/state.svelte";
   import { toast } from "../lib/toasts.svelte";
