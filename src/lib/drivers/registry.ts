@@ -7,8 +7,18 @@ import type { KeyboardDefinition } from "../types.ts";
 import type { Driver, DriverClass } from "./base.ts";
 import { desktop, hid } from "../platform.ts";
 import { DemoDriver } from "./demo.ts";
+import type { KeyValueStorage } from "./epomaker.ts";
 import * as hidDevices from "./hid-devices.ts";
 import { LocalServerDriver, serverDevices } from "./local-server.ts";
+
+/** Host persistence adapter (returns null when localStorage is unavailable or blocked). */
+function hostStorage(): KeyValueStorage | null {
+  try {
+    return globalThis.localStorage ?? null;
+  } catch {
+    return null;
+  }
+}
 
 export interface Connection {
   driver: Driver;
@@ -61,13 +71,13 @@ const hidEntry = (family: hidDevices.HidFamily): DriverEntry => ({
     : `Connect an ${family.label} HE keyboard directly from the browser.`,
   supported: () => hid.supported(),
   request: async (defs) => {
-    const c = await hidDevices.request(family, hid, defs);
+    const c = await hidDevices.request(family, hid, defs, { storage: hostStorage() });
     return c && fromHid(c);
   },
   paired: async (defs) => (await hidDevices.available(family, hid, defs)).map((device) => ({
     label: hidDevices.deviceLabel(family, device, defs),
     def: hidDevices.match(family, device, defs)!.def,
-    connect: async () => fromHid(await hidDevices.connect(family, hid, device, defs)),
+    connect: async () => fromHid(await hidDevices.connect(family, hid, device, defs, { storage: hostStorage() })),
   })),
 });
 

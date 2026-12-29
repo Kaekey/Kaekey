@@ -22,34 +22,38 @@ import type {
   Rgb,
   SwitchOption,
 } from "../types.ts";
-import { AulaContext } from "./aula/context.ts";
+import { AulaContext, type AulaTiming } from "./aula/context.ts";
 import { AulaLightingController } from "./aula/lighting.ts";
 import * as magnetic from "./aula/magnetic.ts";
 import * as settings from "./aula/settings.ts";
 import { aulaSwitchOptions } from "./aula/switches.ts";
-import { Driver, type Feature, type RapidTriggerChange } from "./base.ts";
+import { Driver, FeatureNotImplemented, type Feature, type RapidTriggerChange } from "./base.ts";
+import { DRIVER_FAMILIES } from "./families.ts";
 
 export { AULA_EFFECT_DIRECTIONS, AULA_EFFECTS, AULA_SLEEP_OPTIONS } from "./aula/constants.ts";
 export { aulaSwitchOptions } from "./aula/switches.ts";
 
+const AULA_META = DRIVER_FAMILIES.aula;
+
 export class AulaDriver extends Driver {
   static readonly id = "aula";
   static readonly label = "AULA";
-  readonly capabilities: Set<Feature>;
-  readonly layers = 4;
-  readonly keycodeSet = "aula";
+  readonly layers = AULA_META.layers;
+  readonly keycodeSet = AULA_META.keycodeSet;
   /** Filled from the keyboard's switch list on open (field 25 = position in that list). */
   override switchTypes: readonly SwitchOption[] = [];
   /** Field 24 (release point) reads back as unset on this firmware and the official app never writes it. */
-  override readonly releasePoint = false;
+  override readonly releasePoint = AULA_META.releasePoint;
 
   private readonly ctx: AulaContext;
   private readonly lighting: AulaLightingController;
   private facts: Record<string, string> = {};
 
-  constructor(definition: KeyboardDefinition, transport: ReportTransport, core: AulaCore) {
+  private readonly baseCapabilities: readonly Feature[];
+
+  constructor(definition: KeyboardDefinition, transport: ReportTransport, core: AulaCore, timing?: AulaTiming) {
     super(definition);
-    this.ctx = new AulaContext(definition, transport, core);
+    this.ctx = new AulaContext(definition, transport, core, timing);
     this.lighting = new AulaLightingController(this.ctx);
 
     const caps: Feature[] = [
@@ -68,7 +72,8 @@ export class AulaDriver extends Driver {
     ];
     // "super response" only where the official app offers it (definition: "driverOptions": {"superResponse": true})
     if (definition.driverOptions?.superResponse) caps.push("low_latency");
-    this.capabilities = new Set(caps);
+    this.baseCapabilities = caps;
+    this.setCapabilities(caps);
   }
 
   // ---- lifecycle -----------------------------------------------------------
@@ -80,9 +85,12 @@ export class AulaDriver extends Driver {
     const name = core.decodeName(await this.ctx.ask(core.query(ORDER.name)));
     const protocol = core.decodeVersion(await this.ctx.ask(core.query(ORDER.protocolVersion)));
     const travel = core.decodePrecision(await this.ctx.ask(core.query(ORDER.precision)));
+    // Reset per-instance negotiated state before applying discovered capabilities/switches.
+    this.setCapabilities(this.baseCapabilities);
+    this.switchTypes = this.definition.switchTypes?.length ? this.definition.switchTypes : [];
     // Per-key dead zones since protocol 1.0.1, per-key switches since 1.0.2 (the official app's gates).
     const atLeast = (v: string) => protocol.localeCompare(v, undefined, { numeric: true }) >= 0;
-    if (!atLeast("1.0.1")) this.capabilities.delete("deadzones");
+    if (!atLeast("1.0.1")) this._capabilities.delete("deadzones");
     if (atLeast("1.0.2")) {
       this.switchTypes = aulaSwitchOptions(core.decodeSwitchList(await this.ctx.ask(core.query(ORDER.switchList))));
     }
@@ -99,6 +107,7 @@ export class AulaDriver extends Driver {
     try {
       if (this.lighting.hasLiveTakeover) await this.lighting.rgbLiveRelease();
     } finally {
+      this.ctx.cancelPendingDrain();
       await this.ctx.transport.close();
     }
   }
@@ -107,42 +116,48 @@ export class AulaDriver extends Driver {
 
   // ---- per-key performance & live travel -----------------------------------
 
-  getKeySettings(): Promise<KeyMap<KeySettings>> {
-    return magnetic.getKeySettings(this.ctx, { deadzones: this.has("deadzones"), switchCount: this.switchTypes.length });
+  getKeySettings(signal?: AbortSignal): Promise<KeyMap<KeySettings>> {
+    return magnetic.getKeySettings(this.ctx, { deadzones: this.has("deadzones"), switchCount: this.switchTypes.length }, signal);
   }
   setActuation(keyIds: string[], mm: number) { return magnetic.setActuation(this.ctx, keyIds, mm); }
   setRapidTrigger(keyIds: string[], change: RapidTriggerChange) { return magnetic.setRapidTrigger(this.ctx, keyIds, change); }
-  setDeadzones(keyIds: string[], change: DeadzoneChange) { return magnetic.setDeadzones(this.ctx, keyIds, change); }
-  setSwitchType(keyIds: string[], switchId: number) { return magnetic.setSwitchType(this.ctx, keyIds, switchId, this.switchTypes); }
-  telemetry(_signal?: AbortSignal, focusKeyId?: string): Promise<KeyMap<number>> {
-    return magnetic.telemetry(this.ctx, focusKeyId);
+  setDeadzones(keyIds: string[], change: DeadzoneChange) {
+    if (!this.has("deadzones")) return Promise.reject(new FeatureNotImplemented("deadzones"));
+    return magnetic.setDeadzones(this.ctx, keyIds, change);
+  }
+  setSwitchType(keyIds: string[], switchId: number) {
+    if (!this.has("deadzones")) return Promise.reject(new FeatureNotImplemented("deadzones"));
+    return magnetic.setSwitchType(this.ctx, keyIds, switchId, this.switchTypes);
+  }
+  telemetry(signal?: AbortSignal, focusKeyId?: string): Promise<KeyMap<number>> {
+    return magnetic.telemetry(this.ctx, focusKeyId, signal);
   }
 
   // ---- lighting (live, saved, per-key colours) -----------------------------
 
   rgbLiveSet(colors: KeyMap<Rgb>) { return this.lighting.rgbLiveSet(colors); }
   rgbLiveRelease() { return this.lighting.rgbLiveRelease(); }
-  getLighting(): Promise<LightingInfo> { return this.lighting.getLighting(); }
+  getLighting(signal?: AbortSignal): Promise<LightingInfo> { return this.lighting.getLighting(signal); }
   setLighting(change: Partial<LightingSettings>) { return this.lighting.setLighting(change); }
-  getKeyColors(): Promise<KeyMap<Rgb>> { return this.lighting.getKeyColors(); }
+  getKeyColors(_slot = 0, signal?: AbortSignal): Promise<KeyMap<Rgb>> { return this.lighting.getKeyColors(signal); }
   setKeyColors(colors: KeyMap<Rgb>) { return this.lighting.setKeyColors(colors); }
 
   // ---- profiles & keymaps --------------------------------------------------
 
-  getProfiles(): Promise<ProfileInfo> { return settings.getProfiles(this.ctx); }
+  getProfiles(signal?: AbortSignal): Promise<ProfileInfo> { return settings.getProfiles(this.ctx, signal); }
   setActiveProfile(index: number) { return settings.setActiveProfile(this.ctx, index); }
   renameProfile(index: number, name: string) { return settings.renameProfile(this.ctx, index, name); }
-  getKeymap(layer: number): Promise<KeyMap<number>> { return settings.getKeymap(this.ctx, layer); }
+  getKeymap(layer: number, signal?: AbortSignal): Promise<KeyMap<number>> { return settings.getKeymap(this.ctx, layer, signal); }
   setKeymap(layer: number, changes: KeyMap<number>) { return settings.setKeymap(this.ctx, layer, this.layers, changes); }
 
   // ---- advanced keys -------------------------------------------------------
 
-  getAdvancedKeys(): Promise<AdvancedKey[]> { return magnetic.getAdvancedKeys(this.ctx); }
+  getAdvancedKeys(signal?: AbortSignal): Promise<AdvancedKey[]> { return magnetic.getAdvancedKeys(this.ctx, signal); }
   setAdvancedKey(item: AdvancedKey) { return magnetic.setAdvancedKey(this.ctx, item); }
   clearAdvancedKey(keyId: string) { return magnetic.clearAdvancedKey(this.ctx, keyId); }
 
   // ---- device settings -----------------------------------------------------
 
-  getDeviceSettings(): Promise<DeviceSettings> { return settings.getDeviceSettings(this.ctx); }
+  getDeviceSettings(signal?: AbortSignal): Promise<DeviceSettings> { return settings.getDeviceSettings(this.ctx, signal); }
   setDeviceSettings(change: DeviceSettings) { return settings.setDeviceSettings(this.ctx, change); }
 }

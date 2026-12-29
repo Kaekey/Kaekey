@@ -3,8 +3,8 @@
 
 import { ADV, FIELD, TELEMETRY, TOUCH, type KeyRecord, type Request } from "../../core/aula-core.ts";
 import type { AdvancedKey, DeadzoneChange, KeyMap, KeySettings, SwitchOption } from "../../types.ts";
-import type { RapidTriggerChange } from "../base.ts";
-import { MAX_DEADZONE_UM, UNSET, um } from "./constants.ts";
+import { makeAbortError, type RapidTriggerChange } from "../base.ts";
+import { MAX_DEADZONE_UM, UNSET, checkedUm, requireFinite, um } from "./constants.ts";
 import type { AulaContext } from "./context.ts";
 
 // ---- per-key performance ---------------------------------------------------
@@ -16,11 +16,16 @@ export interface KeySettingsOptions {
   switchCount: number;
 }
 
-export async function getKeySettings(ctx: AulaContext, { deadzones, switchCount }: KeySettingsOptions): Promise<KeyMap<KeySettings>> {
+export async function getKeySettings(
+  ctx: AulaContext,
+  { deadzones, switchCount }: KeySettingsOptions,
+  signal?: AbortSignal,
+): Promise<KeyMap<KeySettings>> {
+  if (signal?.aborted) throw makeAbortError();
   const fields: number[] = [FIELD.mode, FIELD.actuation, FIELD.rtPress, FIELD.rtRelease];
   if (deadzones) fields.push(FIELD.deadPress, FIELD.deadRelease);
   if (switchCount) fields.push(FIELD.switchIndex);
-  const f = await ctx.readFields([...ctx.code.values()], fields);
+  const f = await ctx.readFields([...ctx.code.values()], fields, signal);
   const out: KeyMap<KeySettings> = {};
   for (const [id, c] of ctx.code) {
     const v = f.get(c)!;
@@ -40,43 +45,53 @@ export async function getKeySettings(ctx: AulaContext, { deadzones, switchCount 
 }
 
 export async function setActuation(ctx: AulaContext, keyIds: string[], mm: number) {
-  const codes = keyIds.map((id) => ctx.codeOf(id));
-  const modes = await ctx.modes(codes);
-  const recs: KeyRecord[] = [];
-  for (const key of codes) {
-    const m = modes.get(key)!;
-    // Global mode ignores per-key actuation, so switch those keys to per-key mode.
-    if (ctx.core.touchMode(m) === TOUCH.global) recs.push({ key, field: FIELD.mode, value: ctx.core.withTouchMode(m, TOUCH.perKey) });
-    recs.push({ key, field: FIELD.actuation, value: um(mm) });
-  }
-  await ctx.writeFields(recs);
+  const { min, max } = ctx.definition.travel;
+  const actuationUm = checkedUm(mm, min, max, "actuation");
+  const codes = [...new Set(keyIds.map((id) => ctx.codeOf(id)))];
+  if (!codes.length) return;
+  await ctx.serialize(async () => {
+    const modes = await ctx.modes(codes);
+    const recs: KeyRecord[] = [];
+    for (const key of codes) {
+      const m = modes.get(key)!;
+      // Global mode ignores per-key actuation, so switch those keys to per-key mode.
+      if (ctx.core.touchMode(m) === TOUCH.global) recs.push({ key, field: FIELD.mode, value: ctx.core.withTouchMode(m, TOUCH.perKey) });
+      recs.push({ key, field: FIELD.actuation, value: actuationUm });
+    }
+    await ctx.writeFields(recs);
+  });
 }
 
 export async function setRapidTrigger(ctx: AulaContext, keyIds: string[], { enabled, press, release }: RapidTriggerChange) {
-  const codes = keyIds.map((id) => ctx.codeOf(id));
-  const modes = await ctx.modes(codes);
-  const recs: KeyRecord[] = [];
-  for (const key of codes) {
-    const touch = enabled ? TOUCH.rapidTrigger : TOUCH.perKey;
-    recs.push({ key, field: FIELD.mode, value: ctx.core.withTouchMode(modes.get(key)!, touch) }); // keeps advanced-key type
-    if (enabled && press != null) recs.push({ key, field: FIELD.rtPress, value: um(press) });
-    if (enabled && release != null) recs.push({ key, field: FIELD.rtRelease, value: um(release) });
-  }
-  await ctx.writeFields(recs);
+  const { rtMin, rtMax } = ctx.definition.travel;
+  const pressUm = press != null ? checkedUm(press, rtMin, rtMax, "rapid trigger press") : null;
+  const releaseUm = release != null ? checkedUm(release, rtMin, rtMax, "rapid trigger release") : null;
+  const codes = [...new Set(keyIds.map((id) => ctx.codeOf(id)))];
+  if (!codes.length) return;
+  await ctx.serialize(async () => {
+    const modes = await ctx.modes(codes);
+    const recs: KeyRecord[] = [];
+    for (const key of codes) {
+      const touch = enabled ? TOUCH.rapidTrigger : TOUCH.perKey;
+      recs.push({ key, field: FIELD.mode, value: ctx.core.withTouchMode(modes.get(key)!, touch) }); // keeps advanced-key type
+      if (enabled && pressUm != null) recs.push({ key, field: FIELD.rtPress, value: pressUm });
+      if (enabled && releaseUm != null) recs.push({ key, field: FIELD.rtRelease, value: releaseUm });
+    }
+    await ctx.writeFields(recs);
+  });
 }
 
 /** Top (trigger) and bottom (bottom-out) dead zones, per key, like the official app since protocol 1.0.1. */
 export async function setDeadzones(ctx: AulaContext, keyIds: string[], { top, bottom, release }: DeadzoneChange) {
   if (release != null) throw new Error("this keyboard has no independent release point");
-  const checked = (mm: number, what: string) => {
-    const v = um(mm);
-    if (!(v >= 0 && v <= MAX_DEADZONE_UM)) throw new Error(`${what} dead zone must be 0-${MAX_DEADZONE_UM / 1000} mm`);
-    return v;
-  };
+  const topUm = top != null ? checkedUm(top, 0, MAX_DEADZONE_UM / 1000, "top dead zone") : null;
+  const bottomUm = bottom != null ? checkedUm(bottom, 0, MAX_DEADZONE_UM / 1000, "bottom dead zone") : null;
+  const codes = [...new Set(keyIds.map((id) => ctx.codeOf(id)))];
+  if (!codes.length || (topUm == null && bottomUm == null)) return;
   const recs: KeyRecord[] = [];
-  for (const key of keyIds.map((id) => ctx.codeOf(id))) {
-    if (top != null) recs.push({ key, field: FIELD.deadPress, value: checked(top, "top") });
-    if (bottom != null) recs.push({ key, field: FIELD.deadRelease, value: checked(bottom, "bottom") });
+  for (const key of codes) {
+    if (topUm != null) recs.push({ key, field: FIELD.deadPress, value: topUm });
+    if (bottomUm != null) recs.push({ key, field: FIELD.deadRelease, value: bottomUm });
   }
   await ctx.writeFields(recs);
 }
@@ -86,18 +101,21 @@ export async function setSwitchType(ctx: AulaContext, keyIds: string[], switchId
   if (!(Number.isInteger(switchId) && switchId >= 0 && switchId < switchTypes.length)) {
     throw new Error(`switch must be one of ${switchTypes.map((s) => s.id).join(", ") || "(none reported)"}`);
   }
-  await ctx.writeFields(keyIds.map((id) => ({ key: ctx.codeOf(id), field: FIELD.switchIndex, value: switchId })));
+  const codes = [...new Set(keyIds.map((id) => ctx.codeOf(id)))];
+  if (!codes.length) return;
+  await ctx.writeFields(codes.map((key) => ({ key, field: FIELD.switchIndex, value: switchId })));
 }
 
 // ---- live travel -------------------------------------------------------------
 
-export async function telemetry(ctx: AulaContext, focusKeyId?: string): Promise<KeyMap<number>> {
+export async function telemetry(ctx: AulaContext, focusKeyId?: string, signal?: AbortSignal): Promise<KeyMap<number>> {
+  if (signal?.aborted) throw makeAbortError();
   const focusPos = focusKeyId != null ? ctx.pos.get(focusKeyId) : undefined;
   if (focusPos) {
     const focusIdx = ctx.core.matrixIndex(focusPos[0], focusPos[1]);
     const half: 1 | 2 = focusIdx < 63 ? 1 : 2; // a half is 3 rows x 21 columns = 63 values
     const base = half === 1 ? 0 : 63;
-    const t = ctx.core.decodeTelemetry(await ctx.ask(ctx.core.telemetry(TELEMETRY.travelUm, half)));
+    const t = ctx.core.decodeTelemetry(await ctx.ask(ctx.core.telemetry(TELEMETRY.travelUm, half), signal));
     if (t.mode !== TELEMETRY.travelUm) throw new Error(`telemetry reply for mode ${t.mode}`);
     const out: KeyMap<number> = {};
     for (const [id, [row, col]] of ctx.pos) {
@@ -108,7 +126,8 @@ export async function telemetry(ctx: AulaContext, focusKeyId?: string): Promise<
   }
   const grid: number[] = [];
   for (const half of [1, 2] as const) {
-    const t = ctx.core.decodeTelemetry(await ctx.ask(ctx.core.telemetry(TELEMETRY.travelUm, half)));
+    if (signal?.aborted) throw makeAbortError();
+    const t = ctx.core.decodeTelemetry(await ctx.ask(ctx.core.telemetry(TELEMETRY.travelUm, half), signal));
     if (t.mode !== TELEMETRY.travelUm) throw new Error(`telemetry reply for mode ${t.mode}`);
     grid.push(...t.values);
   }
@@ -119,12 +138,13 @@ export async function telemetry(ctx: AulaContext, focusKeyId?: string): Promise<
 
 // ---- advanced keys -----------------------------------------------------------
 
-export async function getAdvancedKeys(ctx: AulaContext): Promise<AdvancedKey[]> {
-  const modes = await ctx.modes([...ctx.code.values()]);
+export async function getAdvancedKeys(ctx: AulaContext, signal?: AbortSignal): Promise<AdvancedKey[]> {
+  if (signal?.aborted) throw makeAbortError();
+  const modes = await ctx.modes([...ctx.code.values()], signal);
   const used = [...modes].filter(([, m]) => ctx.core.advType(m)).map(([c]) => c);
   if (!used.length) return [];
   const extra = [FIELD.depth1, FIELD.depth1 + 1, FIELD.depth1 + 2, ...[0, 1, 2, 3, 4, 5, 6, 7].map((i) => FIELD.action1 + i), FIELD.holdTime];
-  const f = await ctx.readFields(used, extra);
+  const f = await ctx.readFields(used, extra, signal);
   const idOf = ctx.idByCode;
   const out: AdvancedKey[] = [];
   const seen = new Set<number>();
@@ -141,7 +161,8 @@ export async function getAdvancedKeys(ctx: AulaContext): Promise<AdvancedKey[]> 
       if (seen.has(c)) continue;
       let a = c, b = codes[0], mode = 0;
       if (t === ADV.socd) {
-        const r = ctx.core.decodeSocd(await ctx.ask(ctx.core.socd(0, c, 0, 0, 0)));
+        if (signal?.aborted) throw makeAbortError();
+        const r = ctx.core.decodeSocd(await ctx.ask(ctx.core.socd(0, c, 0, 0, 0), signal));
         if (r.a) { a = r.a; b = r.b; }
         mode = r.mode;
       }
@@ -158,22 +179,42 @@ export async function setAdvancedKey(ctx: AulaContext, item: AdvancedKey) {
   const k = ctx.codeOf(item.key);
   let req: Request;
   switch (item.type) {
-    case "mod_tap": req = ctx.core.modTap(k, item.hold, item.tap, item.holdMs); break;
-    case "toggle": req = ctx.core.toggle(k, item.code, item.holdMs); break;
-    case "release": req = ctx.core.release(k, item.code); break;
-    case "dks": req = ctx.core.dks(k, item.codes, item.masks, um(item.depth)); break;
-    case "multi_point": req = ctx.core.multiPoint(k, item.codes, item.depths.map(um)); break;
-    case "socd": req = ctx.core.socd(1, k, ctx.codeOf(item.other), item.mode, 10); break;
-    case "depth_duel": req = ctx.core.depthDuel(k, ctx.codeOf(item.other)); break;
-    default: throw new Error(`can't create a ${item.type} key`);
+    case "mod_tap":
+      requireFinite(item.holdMs, "hold time");
+      req = ctx.core.modTap(k, item.hold, item.tap, item.holdMs);
+      break;
+    case "toggle":
+      requireFinite(item.holdMs, "hold time");
+      req = ctx.core.toggle(k, item.code, item.holdMs);
+      break;
+    case "release":
+      req = ctx.core.release(k, item.code);
+      break;
+    case "dks":
+      requireFinite(item.depth, "DKS depth");
+      req = ctx.core.dks(k, item.codes, item.masks, um(item.depth));
+      break;
+    case "multi_point":
+      for (const d of item.depths) requireFinite(d, "multi-point depth");
+      req = ctx.core.multiPoint(k, item.codes, item.depths.map(um));
+      break;
+    case "socd":
+      req = ctx.core.socd(1, k, ctx.codeOf(item.other), item.mode, 10);
+      break;
+    case "depth_duel":
+      req = ctx.core.depthDuel(k, ctx.codeOf(item.other));
+      break;
+    default:
+      throw new Error(`can't create a ${item.type} key`);
   }
-  await clearAdvancedKey(ctx, item.key);
-  if ("other" in item) await clearAdvancedKey(ctx, item.other);
-  await ctx.ask(req);
+  await ctx.serialize(async () => {
+    await clearAdvancedKeyUnlocked(ctx, item.key);
+    if ("other" in item) await clearAdvancedKeyUnlocked(ctx, item.other);
+    await ctx.ask(req);
+  });
 }
 
-/** Back to a normal key, keeping its touch mode; a SOCD / depth-duel partner is cleared too. */
-export async function clearAdvancedKey(ctx: AulaContext, keyId: string) {
+async function clearAdvancedKeyUnlocked(ctx: AulaContext, keyId: string) {
   const c = ctx.codeOf(keyId);
   const f = (await ctx.readFields([c], [FIELD.mode, FIELD.action1])).get(c)!;
   const mode = f.get(FIELD.mode) ?? 0, t = ctx.core.advType(mode);
@@ -186,4 +227,10 @@ export async function clearAdvancedKey(ctx: AulaContext, keyId: string) {
   const all = [...new Set(keys.filter(Boolean))];
   const modes = await ctx.modes(all);
   await ctx.writeFields(all.map((key) => ({ key, field: FIELD.mode, value: ctx.core.withTouchMode(0, ctx.core.touchMode(modes.get(key)!)) })));
+}
+
+/** Back to a normal key, keeping its touch mode; a SOCD / depth-duel partner is cleared too. */
+export async function clearAdvancedKey(ctx: AulaContext, keyId: string) {
+  ctx.codeOf(keyId);
+  await ctx.serialize(() => clearAdvancedKeyUnlocked(ctx, keyId));
 }

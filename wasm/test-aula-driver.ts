@@ -1,0 +1,837 @@
+// End-to-end driver test: real AulaDriver + AulaCore (wasm) + AULA WIN 68 HE MAX
+// keyboard definition against a stateful fake ReportTransport with controllable delays,
+// failures, and late-reply injection.
+//   npm run test:driver:aula
+
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  ADV,
+  AulaCore,
+  CMD,
+  FIELD,
+  ORDER,
+  PROFILES,
+  TELEMETRY,
+  TOUCH,
+} from "../src/lib/core/aula-core.ts";
+import { AulaDriver } from "../src/lib/drivers/aula.ts";
+import { isAbortError } from "../src/lib/drivers/base.ts";
+import type { ReportTransport } from "../src/lib/transport/types.ts";
+import type { KeyboardDefinition } from "../src/lib/types.ts";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const def: KeyboardDefinition = JSON.parse(
+  readFileSync(join(here, "../public/keyboards/aula-win68-he-max.json"), "utf8"),
+);
+const core = await AulaCore.load(readFileSync(join(here, "../public/wasm/aula_core.wasm")));
+
+/** Build a 64-byte AULA reply frame: 5C len (cmd|0x80) chk payload... */
+function aulaReply(cmd: number, payload: number[] | Uint8Array): Uint8Array {
+  const out = new Uint8Array(64);
+  const len = payload.length;
+  out[0] = 0x5c;
+  out[1] = len;
+  out[2] = (cmd | 0x80) & 0xff;
+  for (let i = 0; i < len; i++) out[4 + i] = payload[i];
+  const last = len > 0 ? out[3 + len] : 0;
+  out[3] = (0x35 + 0x5c + len + out[2] + last) & 0xff;
+  return out;
+}
+
+interface PendingSend {
+  cmd: number;
+  order: number;
+  report: Uint8Array;
+  replies: Uint8Array[];
+  deliver: () => void;
+  deliverOne: () => void;
+}
+
+/** Stateful fake AULA HE keyboard over ReportTransport. */
+class MockAulaTransport implements ReportTransport {
+  sent: Uint8Array[] = [];
+  closed = false;
+  bootloader = false;
+  protocolVersion: [number, number, number] = [1, 0, 2];
+  switchIds: number[] = [11, 1, 2];
+  activeProfile = 0;
+  profileNames = ["Profile 1", "FPS", "Typing", ""];
+  pollingCode = 3; // 1000 Hz
+  isMac = 0;
+  winLock = 0;
+  telemetryHalf1 = new Uint16Array(63);
+  telemetryHalf2 = new Uint16Array(63);
+  lightingPayload: Uint8Array;
+
+  /** Per-key field storage: keycode -> field -> u16 value. */
+  fields = new Map<number, Map<number, number>>();
+  /** SOCD pairs: keycode -> { a, b, mode, delay }. */
+  socdPairs = new Map<number, { a: number; b: number; mode: number; delay: number }>();
+
+  /** Test hooks for delays, failures, and manual reply delivery. */
+  delayMs = 0;
+  failNextSend: Error | null = null;
+  dropNextReply = false;
+  emitUnrelatedNoise = false;
+  /** When set, intercepts matching sends instead of auto-replying; test drives delivery. */
+  intercept: ((p: PendingSend) => boolean) | null = null;
+  onSent: ((cmd: number, report: Uint8Array) => void) | null = null;
+
+  private listeners = new Set<(data: Uint8Array) => void>();
+  private readonly rows: number[][] = Array.from({ length: 6 }, () => new Array<number>(21).fill(0));
+
+  constructor(definition: KeyboardDefinition) {
+    // Populate a valid 6x21 matrix covering every key in the definition.
+    let idx = 0;
+    for (const row of definition.layout) {
+      for (const k of row) {
+        const code = k.code as number;
+        const r = Math.floor(idx / 21);
+        const c = idx % 21;
+        this.rows[r][c] = code;
+        idx++;
+        const m = new Map<number, number>();
+        m.set(FIELD.mode, (TOUCH.global << 4) | ADV.none);
+        m.set(FIELD.actuation, 2000);
+        m.set(FIELD.rtPress, 300);
+        m.set(FIELD.rtRelease, 350);
+        m.set(FIELD.deadPress, 100);
+        m.set(FIELD.deadRelease, 100);
+        m.set(FIELD.switchIndex, 0);
+        m.set(FIELD.layer0, code);
+        this.fields.set(code, m);
+      }
+    }
+    // Minimal valid 44-byte PRGB lighting payload (matching dec_lighting layout).
+    this.lightingPayload = new Uint8Array(44);
+    for (let i = 0; i < 7; i++) {
+      this.lightingPayload[5 + i * 4 + 3] = 0xff;
+    }
+    this.lightingPayload[37] = 0x01; // lighting on
+    this.lightingPayload[38] = 3; // brightness
+    this.lightingPayload[39] = 1; // effect 1
+    this.lightingPayload[40] = 2; // speed
+    this.lightingPayload[41] = 5; // sleep minutes
+  }
+
+  get listenerCount(): number {
+    return this.listeners.size;
+  }
+
+  onReport(listener: (data: Uint8Array) => void) {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  async close() {
+    this.closed = true;
+    this.listeners.clear();
+  }
+
+  emit(report: Uint8Array) {
+    for (const l of [...this.listeners]) l(report);
+  }
+
+  getField(code: number, field: number): number {
+    return this.fields.get(code)?.get(field) ?? 0;
+  }
+
+  setField(code: number, field: number, value: number) {
+    let m = this.fields.get(code);
+    if (!m) {
+      m = new Map();
+      this.fields.set(code, m);
+    }
+    m.set(field, value);
+  }
+
+  async send(report: Uint8Array): Promise<void> {
+    if (this.failNextSend) {
+      const err = this.failNextSend;
+      this.failNextSend = null;
+      throw err;
+    }
+    const copy = report.slice();
+    this.sent.push(copy);
+    const cmd = copy[2];
+    const order = cmd === CMD.generic ? copy[4] : 0;
+    this.onSent?.(cmd, copy);
+
+    if (this.dropNextReply) {
+      this.dropNextReply = false;
+      return;
+    }
+
+    const replies = this.buildReplies(copy);
+    if (!replies.length) return;
+
+    let cursor = 0;
+    const pending: PendingSend = {
+      cmd,
+      order,
+      report: copy,
+      replies,
+      deliver: () => {
+        if (this.emitUnrelatedNoise) {
+          this.emit(aulaReply(0x7e, [1, 2, 3]));
+        }
+        while (cursor < replies.length) {
+          this.emit(replies[cursor++]);
+        }
+      },
+      deliverOne: () => {
+        if (cursor < replies.length) this.emit(replies[cursor++]);
+      },
+    };
+
+    if (this.intercept && this.intercept(pending)) return;
+
+    if (this.delayMs > 0) {
+      setTimeout(() => pending.deliver(), this.delayMs);
+    } else {
+      queueMicrotask(() => pending.deliver());
+    }
+  }
+
+  private buildReplies(req: Uint8Array): Uint8Array[] {
+    const cmd = req[2];
+    const pl = req.subarray(4);
+
+    if (cmd === CMD.sync) {
+      const p = new Uint8Array(55);
+      p[1] = 0x34; p[2] = 0x12; // boardId
+      p[7] = this.bootloader ? 0xff : 0x01;
+      const enc = new TextEncoder();
+      p.set(enc.encode("SN001"), 9);
+      p.set(enc.encode("V1.0.2"), 26);
+      p.set(enc.encode("2025-01-01"), 43);
+      return [aulaReply(CMD.sync, p)];
+    }
+
+    if (cmd === CMD.generic) {
+      const order = pl[0];
+      if (order === ORDER.name) {
+        const name = new TextEncoder().encode("WIN68HE MAX");
+        const p = new Uint8Array(34);
+        p[1] = order;
+        p.set(name, 2);
+        return [aulaReply(CMD.generic, p)];
+      }
+      if (order === ORDER.protocolVersion) {
+        const [maj, min, pat] = this.protocolVersion;
+        return [aulaReply(CMD.generic, [0, order, ((min & 0xf) << 4) | (pat & 0xf), maj & 0xf])];
+      }
+      if (order === ORDER.precision) {
+        // precision = 10 um, min = 100 um (0.1 mm), max = 3400 um (3.4 mm)
+        return [aulaReply(CMD.generic, [0, order, 10, 100 & 0xff, 100 >> 8, 3400 & 0xff, 3400 >> 8])];
+      }
+      if (order === ORDER.switchList) {
+        const p = new Uint8Array(2 + this.switchIds.length * 2 + 2);
+        p[1] = order;
+        this.switchIds.forEach((id, i) => {
+          p[2 + i * 2] = (id >> 8) & 0xff;
+          p[2 + i * 2 + 1] = id & 0xff;
+        });
+        return [aulaReply(CMD.generic, p)];
+      }
+      if (order === ORDER.profile) {
+        const arg = pl[1];
+        if (arg < PROFILES) this.activeProfile = arg;
+        return [aulaReply(CMD.generic, [0, order, this.activeProfile])];
+      }
+      if (order === ORDER.profileName) {
+        const op = pl[1];
+        const prof = pl[2];
+        if (op === 1) {
+          const end = pl.subarray(4, 54).indexOf(0);
+          const raw = pl.subarray(4, end < 0 ? 54 : 4 + end);
+          this.profileNames[prof] = new TextDecoder().decode(raw);
+        }
+        const p = new Uint8Array(55);
+        p[1] = order;
+        p[2] = op;
+        p[3] = prof;
+        p[4] = 50;
+        p.set(new TextEncoder().encode(this.profileNames[prof] ?? ""), 5);
+        return [aulaReply(CMD.generic, p)];
+      }
+      if (order === ORDER.polling) {
+        const arg = pl[1];
+        if (arg !== 7) this.pollingCode = arg;
+        return [aulaReply(CMD.generic, [0, order, this.pollingCode])];
+      }
+      if (order === ORDER.isMac) return [aulaReply(CMD.generic, [0, order, this.isMac])];
+      if (order === ORDER.setMac) { this.isMac = 1; return [aulaReply(CMD.generic, [0, order, 1])]; }
+      if (order === ORDER.setWin) { this.isMac = 0; return [aulaReply(CMD.generic, [0, order, 1])]; }
+      if (order === ORDER.winLock) {
+        const arg = pl[1];
+        if (arg === 1) this.winLock = this.winLock ? 0 : 1;
+        return [aulaReply(CMD.generic, [0, order, this.winLock])];
+      }
+      return [];
+    }
+
+    if (cmd === CMD.defkey) {
+      const rowA = pl[1];
+      const rowB = pl[2];
+      const p = new Uint8Array(45);
+      p[1] = rowA;
+      for (let i = 0; i < 21; i++) p[2 + i] = this.rows[rowA]?.[i] ?? 0;
+      p[23] = rowB;
+      for (let i = 0; i < 21; i++) p[24 + i] = this.rows[rowB]?.[i] ?? 0;
+      return [aulaReply(CMD.defkey, p)];
+    }
+
+    if (cmd === CMD.key) {
+      const op = pl[0];
+      const resp = new Uint8Array(57);
+      resp[0] = op;
+      for (let i = 0; i < 14; i++) {
+        const off = 1 + i * 4;
+        const key = pl[off];
+        const field = pl[off + 1];
+        const val = pl[off + 2] | (pl[off + 3] << 8);
+        if (op === 0) {
+          if (key === 0xff || key === 0) break;
+          const v = this.getField(key, field);
+          resp[off] = key;
+          resp[off + 1] = field;
+          resp[off + 2] = v & 0xff;
+          resp[off + 3] = (v >> 8) & 0xff;
+        } else {
+          if (key === 0) break;
+          this.setField(key, field, val);
+          resp[off] = key;
+          resp[off + 1] = field;
+          resp[off + 2] = val & 0xff;
+          resp[off + 3] = (val >> 8) & 0xff;
+        }
+      }
+      return [aulaReply(CMD.key, resp)];
+    }
+
+    if (cmd === CMD.telemetry) {
+      const mode = pl[0];
+      const half = pl[1];
+      const src = half === 1 ? this.telemetryHalf1 : this.telemetryHalf2;
+      const full = new Uint8Array(192);
+      full[0] = 0x5c;
+      full[1] = 128;
+      full[2] = (CMD.telemetry | 0x80) & 0xff;
+      full[4] = 0;
+      full[5] = mode;
+      for (let i = 0; i < 63; i++) {
+        full[6 + i * 2] = src[i] & 0xff;
+        full[6 + i * 2 + 1] = (src[i] >> 8) & 0xff;
+      }
+      return [full.slice(0, 64), full.slice(64, 128), full.slice(128, 192)];
+    }
+
+    if (cmd === CMD.prgb) {
+      const op = pl[0];
+      if (op === 1) {
+        const n = req[1];
+        this.lightingPayload = pl.slice(0, n);
+        this.lightingPayload[0] = 0;
+      }
+      return [aulaReply(CMD.prgb, this.lightingPayload)];
+    }
+
+    if (cmd === CMD.rgbLiveSet) {
+      return [aulaReply(CMD.rgbLiveSet, [0])];
+    }
+
+    if (cmd === CMD.keyColors) {
+      const op = pl[0];
+      const resp = new Uint8Array(57);
+      resp[0] = op;
+      for (let i = 0; i < 14; i++) {
+        const off = 1 + i * 4;
+        const k = pl[off];
+        if (k === 0xff || k === 0) break;
+        resp[off] = k;
+        resp[off + 1] = 10;
+        resp[off + 2] = 20;
+        resp[off + 3] = 30;
+      }
+      return [aulaReply(CMD.keyColors, resp)];
+    }
+
+    if (cmd === CMD.modTap) {
+      const key = pl[1];
+      const cur = this.getField(key, FIELD.mode);
+      this.setField(key, FIELD.mode, (cur & 0xf0) | ADV.modTap);
+      this.setField(key, FIELD.action1, pl[2] | (pl[3] << 8));
+      this.setField(key, FIELD.action1 + 1, pl[4] | (pl[5] << 8));
+      this.setField(key, FIELD.holdTime, pl[6]);
+      return [aulaReply(CMD.modTap, [0])];
+    }
+
+    if (cmd === CMD.socd) {
+      const op = pl[0];
+      const a = pl[1];
+      if (op === 1) {
+        const b = pl[2];
+        const mode = pl[8];
+        const delay = pl[9] | (pl[10] << 8);
+        this.socdPairs.set(a, { a, b, mode, delay });
+        this.socdPairs.set(b, { a, b, mode, delay });
+        this.setField(a, FIELD.mode, (this.getField(a, FIELD.mode) & 0xf0) | ADV.socd);
+        this.setField(b, FIELD.mode, (this.getField(b, FIELD.mode) & 0xf0) | ADV.socd);
+        this.setField(a, FIELD.action1, b);
+        this.setField(b, FIELD.action1, a);
+        return [aulaReply(CMD.socd, [0])];
+      }
+      const pair = this.socdPairs.get(a) ?? { a: 0, b: 0, mode: 0, delay: 0 };
+      const resp = new Uint8Array(11);
+      resp[1] = pair.a;
+      resp[2] = pair.b;
+      resp[8] = pair.mode;
+      resp[9] = pair.delay & 0xff;
+      resp[10] = (pair.delay >> 8) & 0xff;
+      return [aulaReply(CMD.socd, resp)];
+    }
+
+    return [];
+  }
+}
+
+const FAST_TIMING = { replyTimeoutMs: 80, ackTimeoutMs: 40, drainTimeoutMs: 40 };
+
+let pass = 0;
+const fails: string[] = [];
+function check(name: string, ok: boolean, detail = "") {
+  if (ok) pass++;
+  else fails.push(`${name}${detail ? `: ${detail}` : ""}`);
+}
+async function rejects(name: string, fn: () => Promise<unknown>, pred?: (e: unknown) => boolean) {
+  try {
+    await fn();
+    fails.push(`${name}: expected rejection, succeeded`);
+  } catch (e) {
+    if (pred && !pred(e)) {
+      fails.push(`${name}: unexpected error ${e instanceof Error ? `${e.name}: ${e.message}` : String(e)}`);
+    } else {
+      pass++;
+    }
+  }
+}
+const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+const keyCode = (id: string) => def.layout.flat().find((k) => k.id === id)!.code as number;
+
+// ---- 1. Lifecycle & capability gating ---------------------------------------
+
+{
+  const boot = new MockAulaTransport(def);
+  boot.bootloader = true;
+  const d = new AulaDriver(def, boot, core, FAST_TIMING);
+  await rejects("1a. open() refuses bootloader mode", () => d.open());
+
+  const oldFw = new MockAulaTransport(def);
+  oldFw.protocolVersion = [1, 0, 0];
+  const dOld = new AulaDriver(def, oldFw, core, FAST_TIMING);
+  await dOld.open();
+  check("1b. protocol 1.0.0 removes deadzones and skips switch list", !dOld.has("deadzones") && dOld.switchTypes.length === 0);
+  await dOld.close();
+}
+
+const mock = new MockAulaTransport(def);
+mock.emitUnrelatedNoise = true;
+const driver = new AulaDriver(def, mock, core, FAST_TIMING);
+await driver.open();
+check("1c. open() populates model, protocol, switches", driver.info().Model === "WIN68HE MAX" && driver.switchTypes.length === 3);
+
+// ---- 2. Validation before reading modes (zero I/O on bad input) -------------
+
+{
+  const sentBefore = mock.sent.length;
+  // Actuation limits: min=0.1, max=3.4; RT limits: rtMin=0.01, rtMax=3.4
+  await rejects("2a. setActuation rejects NaN", () => driver.setActuation(["a"], Number.NaN));
+  await rejects("2b. setActuation rejects Infinity", () => driver.setActuation(["a"], Number.POSITIVE_INFINITY));
+  await rejects("2c. setActuation rejects -Infinity", () => driver.setActuation(["a"], Number.NEGATIVE_INFINITY));
+  await rejects("2d. setActuation rejects below travel.min (0.05 < 0.1)", () => driver.setActuation(["a"], 0.05));
+  await rejects("2e. setActuation rejects above travel.max (3.41 > 3.4)", () => driver.setActuation(["a"], 3.41));
+  await rejects("2f. setActuation rejects unknown key in batch", () => driver.setActuation(["a", "no_such_key"], 1.5));
+
+  await rejects("2g. setRapidTrigger rejects NaN press", () => driver.setRapidTrigger(["a"], { enabled: true, press: Number.NaN }));
+  await rejects("2h. setRapidTrigger rejects Infinity release", () => driver.setRapidTrigger(["a"], { enabled: true, release: Number.POSITIVE_INFINITY }));
+  await rejects("2i. setRapidTrigger rejects below rtMin (0.005)", () => driver.setRapidTrigger(["a"], { enabled: true, press: 0.005 }));
+  await rejects("2j. setRapidTrigger rejects above rtMax (3.5)", () => driver.setRapidTrigger(["a"], { enabled: true, release: 3.5 }));
+  await rejects("2k. setRapidTrigger rejects bad press even when enabled=false", () => driver.setRapidTrigger(["a"], { enabled: false, press: 9.9 }));
+  await rejects("2l. setRapidTrigger rejects unknown key in batch", () => driver.setRapidTrigger(["a", "nope"], { enabled: true, press: 0.2 }));
+
+  await rejects("2m. setDeadzones rejects release point", () => driver.setDeadzones(["a"], { release: 1.0 }));
+  await rejects("2n. setDeadzones rejects NaN top", () => driver.setDeadzones(["a"], { top: Number.NaN }));
+  await rejects("2o. setDeadzones rejects out-of-range bottom (1.5)", () => driver.setDeadzones(["a"], { bottom: 1.5 }));
+  await rejects("2p. setDeadzones rejects unknown key", () => driver.setDeadzones(["a", "nope"], { top: 0.2 }));
+  await rejects("2q. setSwitchType rejects invalid switch id", () => driver.setSwitchType(["a"], 99));
+  await rejects("2r. clearAdvancedKey rejects unknown key", () => driver.clearAdvancedKey("nope"));
+
+  check("2s. zero HID reports sent on any invalid input", mock.sent.length === sentBefore,
+    `sent ${mock.sent.length - sentBefore} reports`);
+
+  // RT accepts 0.01 mm (below actuation min 0.1 mm, valid within rtMin=0.01..3.4)
+  await driver.setRapidTrigger(["a"], { enabled: true, press: 0.01, release: 3.4 });
+  check("2t. RT accepts rtMin=0.01 and rtMax=3.4",
+    mock.getField(keyCode("a"), FIELD.rtPress) === 10 && mock.getField(keyCode("a"), FIELD.rtRelease) === 3400);
+
+  // Preserve omitted RT fields
+  await driver.setRapidTrigger(["a"], { enabled: true, press: 0.25 });
+  check("2u. setRapidTrigger preserves omitted release",
+    mock.getField(keyCode("a"), FIELD.rtPress) === 250 && mock.getField(keyCode("a"), FIELD.rtRelease) === 3400);
+  await driver.setRapidTrigger(["a"], { enabled: true, release: 0.4 });
+  check("2v. setRapidTrigger preserves omitted press",
+    mock.getField(keyCode("a"), FIELD.rtPress) === 250 && mock.getField(keyCode("a"), FIELD.rtRelease) === 400);
+  await driver.setRapidTrigger(["a"], { enabled: false });
+  check("2w. setRapidTrigger disable preserves stored press/release",
+    core.touchMode(mock.getField(keyCode("a"), FIELD.mode)) === TOUCH.perKey
+    && mock.getField(keyCode("a"), FIELD.rtPress) === 250
+    && mock.getField(keyCode("a"), FIELD.rtRelease) === 400);
+}
+
+// ---- 3. Concurrent mode updates (serialization in both orders) --------------
+
+{
+  // Order A: setRapidTrigger + setActuation from global mode, with advanced-key nibble intact
+  const codeA = keyCode("a");
+  mock.setField(codeA, FIELD.mode, (TOUCH.global << 4) | ADV.modTap);
+  mock.setField(codeA, FIELD.actuation, 2000);
+  mock.delayMs = 5;
+  await Promise.all([
+    driver.setRapidTrigger(["a"], { enabled: true, press: 0.2, release: 0.3 }),
+    driver.setActuation(["a"], 1.5),
+  ]);
+  mock.delayMs = 0;
+  const modeA = mock.getField(codeA, FIELD.mode);
+  check("3a. concurrent [RT, actuation] keeps RT enabled, distance=1.5mm, adv nibble intact",
+    core.touchMode(modeA) === TOUCH.rapidTrigger
+    && core.advType(modeA) === ADV.modTap
+    && mock.getField(codeA, FIELD.actuation) === 1500
+    && mock.getField(codeA, FIELD.rtPress) === 200
+    && mock.getField(codeA, FIELD.rtRelease) === 300,
+    `mode=0x${modeA.toString(16)} act=${mock.getField(codeA, FIELD.actuation)}`);
+
+  // Order B: setActuation + setRapidTrigger from global mode, with advanced-key nibble intact
+  const codeS = keyCode("s");
+  mock.setField(codeS, FIELD.mode, (TOUCH.global << 4) | ADV.toggle);
+  mock.setField(codeS, FIELD.actuation, 2000);
+  mock.delayMs = 5;
+  await Promise.all([
+    driver.setActuation(["s"], 1.8),
+    driver.setRapidTrigger(["s"], { enabled: true, press: 0.15, release: 0.25 }),
+  ]);
+  mock.delayMs = 0;
+  const modeS = mock.getField(codeS, FIELD.mode);
+  check("3b. concurrent [actuation, RT] keeps RT enabled, distance=1.8mm, adv nibble intact",
+    core.touchMode(modeS) === TOUCH.rapidTrigger
+    && core.advType(modeS) === ADV.toggle
+    && mock.getField(codeS, FIELD.actuation) === 1800,
+    `mode=0x${modeS.toString(16)} act=${mock.getField(codeS, FIELD.actuation)}`);
+
+  // Order C: clearAdvancedKey + setRapidTrigger concurrently (both orders)
+  const codeD = keyCode("d");
+  mock.setField(codeD, FIELD.mode, (TOUCH.global << 4) | ADV.modTap);
+  mock.delayMs = 5;
+  await Promise.all([
+    driver.clearAdvancedKey("d"),
+    driver.setRapidTrigger(["d"], { enabled: true }),
+  ]);
+  mock.delayMs = 0;
+  const modeD = mock.getField(codeD, FIELD.mode);
+  check("3c. concurrent [clearAdvancedKey, RT] clears adv nibble and enables RT",
+    core.touchMode(modeD) === TOUCH.rapidTrigger && core.advType(modeD) === ADV.none,
+    `mode=0x${modeD.toString(16)}`);
+
+  const codeF = keyCode("f");
+  mock.setField(codeF, FIELD.mode, (TOUCH.global << 4) | ADV.modTap);
+  mock.delayMs = 5;
+  await Promise.all([
+    driver.setRapidTrigger(["f"], { enabled: true }),
+    driver.clearAdvancedKey("f"),
+  ]);
+  mock.delayMs = 0;
+  const modeF = mock.getField(codeF, FIELD.mode);
+  check("3d. concurrent [RT, clearAdvancedKey] enables RT and clears adv nibble",
+    core.touchMode(modeF) === TOUCH.rapidTrigger && core.advType(modeF) === ADV.none,
+    `mode=0x${modeF.toString(16)}`);
+
+  // setAdvancedKey calls clearAdvancedKeyUnlocked internally without deadlocking opQueue
+  await driver.setAdvancedKey({ type: "mod_tap", key: "f", hold: 224, tap: 9, holdMs: 200 });
+  const modeFAfter = mock.getField(codeF, FIELD.mode);
+  check("3e. setAdvancedKey completes without deadlock and preserves touch mode",
+    core.touchMode(modeFAfter) === TOUCH.rapidTrigger && core.advType(modeFAfter) === ADV.modTap,
+    `mode=0x${modeFAfter.toString(16)}`);
+}
+
+// ---- 4. Recovery after transport failure & reply timeout --------------------
+
+{
+  mock.failNextSend = new Error("simulated USB write error");
+  await rejects("4a. transport send failure propagates", () => driver.setActuation(["a"], 2.0));
+  await driver.setActuation(["a"], 2.1);
+  check("4b. opQueue and exchange queue recover after send failure", mock.getField(keyCode("a"), FIELD.actuation) === 2100);
+
+  mock.dropNextReply = true;
+  await rejects("4c. dropped reply rejects with command id", () => driver.getLighting(),
+    (e) => e instanceof Error && e.message.includes("0x18"));
+  const light = await driver.getLighting();
+  check("4d. queue recovers cleanly after reply timeout", light.settings.brightness === 3 && mock.listenerCount === 0);
+}
+
+// ---- 5. AbortSignal: before dispatch, while queued, between batches ---------
+
+{
+  // 5a. Pre-aborted signal on every public read: zero I/O, zero listeners
+  const pre = new AbortController();
+  pre.abort();
+  const sentBefore = mock.sent.length;
+  await rejects("5a1. getKeySettings pre-aborted", () => driver.getKeySettings(pre.signal), isAbortError);
+  await rejects("5a2. telemetry pre-aborted", () => driver.telemetry(pre.signal), isAbortError);
+  await rejects("5a3. getLighting pre-aborted", () => driver.getLighting(pre.signal), isAbortError);
+  await rejects("5a4. getKeyColors pre-aborted", () => driver.getKeyColors(0, pre.signal), isAbortError);
+  await rejects("5a5. getProfiles pre-aborted", () => driver.getProfiles(pre.signal), isAbortError);
+  await rejects("5a6. getKeymap pre-aborted", () => driver.getKeymap(0, pre.signal), isAbortError);
+  await rejects("5a7. getAdvancedKeys pre-aborted", () => driver.getAdvancedKeys(pre.signal), isAbortError);
+  await rejects("5a8. getDeviceSettings pre-aborted", () => driver.getDeviceSettings(pre.signal), isAbortError);
+  check("5a9. pre-aborted reads send zero reports and leave zero listeners",
+    mock.sent.length === sentBefore && mock.listenerCount === 0);
+
+  // 5b. Abort while queued behind an in-flight exchange
+  let heldFirst: PendingSend | null = null;
+  mock.intercept = (p) => {
+    if (!heldFirst) { heldFirst = p; return true; }
+    return false;
+  };
+  const sentBeforeQueue = mock.sent.length;
+  const first = driver.getLighting();
+  // Wait a microtask so `first` is dispatched on the wire
+  await Promise.resolve();
+  const queuedAc = new AbortController();
+  const second = driver.getDeviceSettings(queuedAc.signal);
+  queuedAc.abort();
+  await rejects("5b1. queued read rejects immediately on abort", () => second, isAbortError);
+  // Now release the first request; the aborted second must never send any report.
+  mock.intercept = null;
+  heldFirst!.deliver();
+  const firstRes = await first;
+  check("5b2. first read finishes and aborted queued read sent zero reports",
+    firstRes.settings.effect === 1 && mock.sent.length === sentBeforeQueue + 1 && mock.listenerCount === 0,
+    `sent=${mock.sent.length - sentBeforeQueue} listeners=${mock.listenerCount}`);
+
+  // 5c. Abort between multi-batch field reads (getKeySettings sends >14 records = multiple batches)
+  const batchAc = new AbortController();
+  let keyBatchCount = 0;
+  mock.onSent = (cmd) => {
+    if (cmd === CMD.key) {
+      keyBatchCount++;
+      if (keyBatchCount === 1) {
+        // Abort right after the first batch reply arrives (before batch 2 is sent)
+        setTimeout(() => batchAc.abort(), 0);
+      }
+    }
+  };
+  mock.delayMs = 0;
+  // Wait: use intercept to deliver batch 1 cleanly then abort before batch 2
+  mock.onSent = null;
+  keyBatchCount = 0;
+  mock.intercept = (p) => {
+    if (p.cmd === CMD.key) {
+      keyBatchCount++;
+      if (keyBatchCount === 1) {
+        queueMicrotask(() => {
+          p.deliver();
+          batchAc.abort();
+        });
+        return true;
+      }
+    }
+    return false;
+  };
+  await rejects("5c1. multi-batch getKeySettings stops between batches on abort",
+    () => driver.getKeySettings(batchAc.signal), isAbortError);
+  mock.intercept = null;
+  check("5c2. no second batch was sent after abort", keyBatchCount === 1 && mock.listenerCount === 0,
+    `batches=${keyBatchCount} listeners=${mock.listenerCount}`);
+
+  // 5d. Abort telemetry between half 1 and half 2 -> half 2 is never sent
+  const halfAc = new AbortController();
+  let telHalfCount = 0;
+  mock.intercept = (p) => {
+    if (p.cmd === CMD.telemetry) {
+      telHalfCount++;
+      if (telHalfCount === 1) {
+        queueMicrotask(() => {
+          p.deliver();
+          halfAc.abort();
+        });
+        return true;
+      }
+    }
+    return false;
+  };
+  await rejects("5d1. telemetry aborts between half 1 and half 2",
+    () => driver.telemetry(halfAc.signal), isAbortError);
+  mock.intercept = null;
+  check("5d2. half 2 was never sent after abort", telHalfCount === 1 && mock.listenerCount === 0,
+    `halves=${telHalfCount} listeners=${mock.listenerCount}`);
+}
+
+// ---- 6. Abort in-flight + late-reply isolation (same-command reads) ---------
+
+{
+  // Track timers created/cleared during abort + drain to prove zero leaked timers.
+  const origSetTimeout = globalThis.setTimeout;
+  const origClearTimeout = globalThis.clearTimeout;
+  const activeTimers = new Set<ReturnType<typeof setTimeout>>();
+  globalThis.setTimeout = ((fn: (...args: unknown[]) => void, ms?: number, ...args: unknown[]) => {
+    const id = origSetTimeout((...a: unknown[]) => {
+      activeTimers.delete(id);
+      fn(...a);
+    }, ms, ...args);
+    activeTimers.add(id);
+    return id;
+  }) as typeof setTimeout;
+  globalThis.clearTimeout = ((id: ReturnType<typeof setTimeout>) => {
+    activeTimers.delete(id);
+    origClearTimeout(id);
+  }) as typeof clearTimeout;
+
+  try {
+    // 6a. Multi-report telemetry: abort after 1st of 3 reports; late reports 2 & 3 arrive;
+    //     next telemetry read must NOT be poisoned and must return fresh values!
+    const escCode = keyCode("esc");
+    // esc is at matrix index 0 (row 0, col 0) in half 1
+    mock.telemetryHalf1[0] = 1110; // stale value from aborted read
+    let heldTel: PendingSend | null = null;
+    mock.intercept = (p) => {
+      if (p.cmd === CMD.telemetry && !heldTel) {
+        heldTel = p;
+        return true;
+      }
+      return false;
+    };
+
+    const telAc = new AbortController();
+    const abortedTel = driver.telemetry(telAc.signal);
+    await Promise.resolve();
+    // Deliver only 1st of 3 reports, then abort
+    heldTel!.deliverOne();
+    telAc.abort();
+    await rejects("6a1. telemetry aborts promptly after 1st report", () => abortedTel, isAbortError);
+
+    // Immediately start a next same-command telemetry read with fresh keyboard data
+    mock.telemetryHalf1[0] = 2750;
+    const freshTelPromise = driver.telemetry();
+    // Now deliver the late remaining 2 reports of the aborted first telemetry request!
+    await wait(5);
+    heldTel!.deliver();
+    mock.intercept = null;
+
+    const freshTel = await freshTelPromise;
+    check("6a2. next telemetry gets fresh value (2.75 mm), not stale late reply (1.11 mm)",
+      freshTel.esc === 2.75 && mock.listenerCount === 0 && activeTimers.size === 0,
+      `got esc=${freshTel.esc} listeners=${mock.listenerCount} timers=${activeTimers.size}`);
+    // Confirm escKeyCode sanity
+    check("6a3. esc key present in telemetry", escCode === 41 && typeof freshTel.esc === "number");
+
+    // 6b. Single-report same-command read (getLighting): abort before reply arrives;
+    //     stale reply arrives late; next getLighting gets fresh state.
+    mock.lightingPayload[38] = 1; // stale brightness 1
+    let heldLight: PendingSend | null = null;
+    mock.intercept = (p) => {
+      if (p.cmd === CMD.prgb && !heldLight) {
+        heldLight = p;
+        return true;
+      }
+      return false;
+    };
+    const lightAc = new AbortController();
+    const abortedLight = driver.getLighting(lightAc.signal);
+    await Promise.resolve();
+    lightAc.abort();
+    await rejects("6b1. in-flight getLighting aborts promptly", () => abortedLight, isAbortError);
+
+    // Update lighting on the keyboard and issue next same-command read immediately
+    mock.lightingPayload[38] = 4; // fresh brightness 4
+    const freshLightPromise = driver.getLighting();
+    // Late stale reply for the aborted read arrives
+    await wait(5);
+    heldLight!.deliver();
+    mock.intercept = null;
+
+    const freshLight = await freshLightPromise;
+    check("6b2. next getLighting gets fresh brightness (4), not stale late reply (1)",
+      freshLight.settings.brightness === 4 && mock.listenerCount === 0 && activeTimers.size === 0,
+      `got brightness=${freshLight.settings.brightness} listeners=${mock.listenerCount} timers=${activeTimers.size}`);
+
+    // 6c. In-flight abort when the late reply NEVER arrives: drain times out and cleans up.
+    let neverReply: PendingSend | null = null;
+    mock.intercept = (p) => {
+      if (p.cmd === CMD.prgb && !neverReply) {
+        neverReply = p;
+        return true;
+      }
+      return false;
+    };
+    const lostAc = new AbortController();
+    const lostRead = driver.getLighting(lostAc.signal);
+    await Promise.resolve();
+    lostAc.abort();
+    await rejects("6c1. in-flight abort rejects immediately even if reply is lost", () => lostRead, isAbortError);
+    mock.intercept = null;
+
+    // Next read runs after drainTimeoutMs (40ms) expires and succeeds with 0 leaked listeners/timers
+    const afterTimeout = await driver.getLighting();
+    check("6c2. drain timeout cleans up listener/timer and unblocks next read",
+      afterTimeout.settings.brightness === 4 && mock.listenerCount === 0 && activeTimers.size === 0,
+      `listeners=${mock.listenerCount} timers=${activeTimers.size}`);
+
+    // 6d. close() cancels a long pending drain immediately and cleans up its timer & listener.
+    const slowMock = new MockAulaTransport(def);
+    const slowDriver = new AulaDriver(def, slowMock, core, { replyTimeoutMs: 5000, ackTimeoutMs: 5000, drainTimeoutMs: 60_000 });
+    await slowDriver.open();
+    slowMock.intercept = () => true; // never replies
+    const slowAc = new AbortController();
+    const slowRead = slowDriver.getLighting(slowAc.signal);
+    await Promise.resolve();
+    slowAc.abort();
+    await rejects("6d1. slow in-flight read aborts immediately", () => slowRead, isAbortError);
+    const t0 = Date.now();
+    await slowDriver.close();
+    check("6d2. close() cancels pending drain promptly with zero leaked timers/listeners",
+      Date.now() - t0 < 200 && slowMock.closed && slowMock.listenerCount === 0 && activeTimers.size === 0,
+      `elapsed=${Date.now() - t0}ms listeners=${slowMock.listenerCount} timers=${activeTimers.size}`);
+  } finally {
+    globalThis.setTimeout = origSetTimeout;
+    globalThis.clearTimeout = origClearTimeout;
+  }
+}
+
+// ---- 7. Live RGB takeover & close() cleanup ---------------------------------
+
+{
+  await driver.rgbLiveSet({ a: [255, 0, 0] });
+  check("7a. rgbLiveSet switches lighting to custom takeover", mock.lightingPayload[39] === 21);
+  await driver.close();
+  check("7b. close() restores saved lighting and closes transport",
+    mock.lightingPayload[39] === 1 && mock.closed && mock.listenerCount === 0);
+
+  // If rgbLiveRelease fails during close(), transport.close() is still called.
+  const failCloseMock = new MockAulaTransport(def);
+  const failCloseDriver = new AulaDriver(def, failCloseMock, core, FAST_TIMING);
+  await failCloseDriver.open();
+  await failCloseDriver.rgbLiveSet({ a: [0, 255, 0] });
+  failCloseMock.failNextSend = new Error("USB disconnected");
+  await rejects("7c. close() surfaces rgbLiveRelease failure", () => failCloseDriver.close());
+  check("7d. transport.close() still ran in finally despite release failure", failCloseMock.closed);
+}
+
+console.log(`aula driver: ${pass} passed, ${fails.length} failed`);
+if (fails.length) {
+  for (const f of fails) console.error("  FAIL", f);
+  process.exit(1);
+}

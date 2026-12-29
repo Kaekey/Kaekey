@@ -1,5 +1,5 @@
 import type { HidBackend } from "./hid-backend.ts";
-import type { FeatureReportTransport, ReportTransport } from "./types.ts";
+import { withTimeout, type FeatureReportTransport, type ReportTransport } from "./types.ts";
 
 /** ReportTransport over WebHID. The device must be one the user granted access to. */
 export class WebHidTransport implements ReportTransport {
@@ -39,16 +39,6 @@ export class WebHidTransport implements ReportTransport {
 }
 
 const FEATURE_TIMEOUT_MS = 3000;
-
-function withTimeout<T>(promise: Promise<T>, ms: number, what: string): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error(`${what} timed out after ${ms} ms`)), ms);
-    promise.then(
-      (v) => { clearTimeout(timer); resolve(v); },
-      (e) => { clearTimeout(timer); reject(e); },
-    );
-  });
-}
 
 /** FeatureReportTransport over WebHID (sendFeatureReport / receiveFeatureReport with report id 0). */
 export class WebHidFeatureTransport implements FeatureReportTransport {

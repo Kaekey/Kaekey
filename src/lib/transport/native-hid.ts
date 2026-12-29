@@ -4,7 +4,7 @@
 
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type { HidBackend, HidDeviceRef, HidFilter, OpenableFeatureTransport } from "./hid-backend.ts";
-import type { ReportTransport } from "./types.ts";
+import { withTimeout, type ReportTransport } from "./types.ts";
 
 /** A device as the Rust side lists it: one entry per device path, with all its collections. */
 interface NativeDevice extends HidDeviceRef {
@@ -14,16 +14,6 @@ interface NativeDevice extends HidDeviceRef {
 const FEATURE_TIMEOUT_MS = 3000;
 const DISCONNECT_POLL_MS = 1000;
 const CONNECT_POLL_MS = 1500;
-
-function withTimeout<T>(promise: Promise<T>, ms: number, what: string): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error(`${what} timed out after ${ms} ms`)), ms);
-    promise.then(
-      (v) => { clearTimeout(timer); resolve(v); },
-      (e) => { clearTimeout(timer); reject(e); },
-    );
-  });
-}
 
 /** Rust returns errors as plain strings; turn them into Errors so callers can read `.message`. */
 async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {

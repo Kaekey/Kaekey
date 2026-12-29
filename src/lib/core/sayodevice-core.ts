@@ -4,6 +4,8 @@
 // implementation (e.g. a Rust build) means replacing public/wasm/sayodevice_core.wasm;
 // nothing else changes. Framework-free and Node-compatible (used by the tests).
 
+import { loadWasmCore, type LoadedWasmCore, type WasmExports, type WasmSource } from "./wasm-loader.ts";
+
 export const SAYODEVICE_ABI_VERSION = 1;
 export const SAYO_REPORT_ID = 0x22;
 export const SAYO_REPORT_SIZE = 1023;
@@ -61,9 +63,6 @@ export interface AnalogKeyRecord {
   rapidReleaseLevel: number;
 }
 
-type Fn = (...args: number[]) => number;
-type Exports = Record<string, Fn> & { memory: WebAssembly.Memory };
-
 const REQUIRED = [
   "abi_version", "tx_ptr", "rx_ptr", "arg_ptr", "out_ptr", "buf_size", "report_size",
   "rx_match", "rt_enabled", "with_rt_enabled",
@@ -82,37 +81,29 @@ const putU16le = (b: Uint8Array, off: number, v: number) => {
 export class SayoCoreError extends Error {}
 
 export class SayoDeviceCore {
-  private readonly x: Exports;
+  private readonly x: WasmExports;
   private readonly size: number;
+  private readonly buf: (ptr: number, len: number) => Uint8Array;
 
-  private constructor(exports: Exports) {
-    this.x = exports;
-    const missing = REQUIRED.filter((n) => typeof exports[n] !== "function");
-    if (missing.length || !(exports.memory instanceof WebAssembly.Memory)) {
-      throw new SayoCoreError(`sayodevice core is missing exports: ${missing.join(", ") || "memory"}`);
-    }
-    const v = exports.abi_version();
-    if (v !== SAYODEVICE_ABI_VERSION) {
-      throw new SayoCoreError(`sayodevice core ABI ${v}, expected ${SAYODEVICE_ABI_VERSION}`);
-    }
-    this.size = exports.buf_size();
-    if (this.size < SAYO_REPORT_SIZE) {
-      throw new SayoCoreError(`sayodevice core buf_size ${this.size} < ${SAYO_REPORT_SIZE}`);
-    }
+  private constructor(loaded: LoadedWasmCore) {
+    this.x = loaded.exports;
+    this.size = loaded.bufSize;
+    this.buf = loaded.view;
   }
 
   /** Load from a URL (browser) or from bytes (Node / tests). The core needs no imports. */
-  static async load(source: string | URL | BufferSource): Promise<SayoDeviceCore> {
-    const bytes = typeof source === "string" || source instanceof URL
-      ? await (await fetch(source)).arrayBuffer()
-      : source;
-    const { instance } = await WebAssembly.instantiate(bytes, {});
-    return new SayoDeviceCore(instance.exports as unknown as Exports);
+  static async load(source: WasmSource): Promise<SayoDeviceCore> {
+    return new SayoDeviceCore(await loadWasmCore(source, {
+      label: "sayodevice core",
+      abiVersion: SAYODEVICE_ABI_VERSION,
+      requiredExports: REQUIRED,
+      minBufSize: SAYO_REPORT_SIZE,
+      makeError: (msg) => new SayoCoreError(msg),
+    }));
   }
 
   // ---- buffers -------------------------------------------------------------
 
-  private buf(ptr: number, len: number) { return new Uint8Array(this.x.memory.buffer, ptr, len); }
   private writeArg(bytes: ArrayLike<number>) {
     if (bytes.length > this.size) throw new SayoCoreError("argument too large");
     this.buf(this.x.arg_ptr(), bytes.length).set(bytes);
