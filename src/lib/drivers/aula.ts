@@ -28,23 +28,28 @@ import * as magnetic from "./aula/magnetic.ts";
 import * as settings from "./aula/settings.ts";
 import { aulaSwitchOptions } from "./aula/switches.ts";
 import { Driver, FeatureNotImplemented, type Feature, type RapidTriggerChange } from "./base.ts";
+import { DRIVER_FAMILIES } from "./families.ts";
 
 export { AULA_EFFECT_DIRECTIONS, AULA_EFFECTS, AULA_SLEEP_OPTIONS } from "./aula/constants.ts";
 export { aulaSwitchOptions } from "./aula/switches.ts";
 
+const AULA_META = DRIVER_FAMILIES.aula;
+
 export class AulaDriver extends Driver {
   static readonly id = "aula";
   static readonly label = "AULA";
-  readonly layers = 4;
-  readonly keycodeSet = "aula";
+  readonly layers = AULA_META.layers;
+  readonly keycodeSet = AULA_META.keycodeSet;
   /** Filled from the keyboard's switch list on open (field 25 = position in that list). */
   override switchTypes: readonly SwitchOption[] = [];
   /** Field 24 (release point) reads back as unset on this firmware and the official app never writes it. */
-  override readonly releasePoint = false;
+  override readonly releasePoint = AULA_META.releasePoint;
 
   private readonly ctx: AulaContext;
   private readonly lighting: AulaLightingController;
   private facts: Record<string, string> = {};
+
+  private readonly baseCapabilities: readonly Feature[];
 
   constructor(definition: KeyboardDefinition, transport: ReportTransport, core: AulaCore, timing?: AulaTiming) {
     super(definition);
@@ -67,6 +72,7 @@ export class AulaDriver extends Driver {
     ];
     // "super response" only where the official app offers it (definition: "driverOptions": {"superResponse": true})
     if (definition.driverOptions?.superResponse) caps.push("low_latency");
+    this.baseCapabilities = caps;
     this.setCapabilities(caps);
   }
 
@@ -79,6 +85,9 @@ export class AulaDriver extends Driver {
     const name = core.decodeName(await this.ctx.ask(core.query(ORDER.name)));
     const protocol = core.decodeVersion(await this.ctx.ask(core.query(ORDER.protocolVersion)));
     const travel = core.decodePrecision(await this.ctx.ask(core.query(ORDER.precision)));
+    // Reset per-instance negotiated state before applying discovered capabilities/switches.
+    this.setCapabilities(this.baseCapabilities);
+    this.switchTypes = this.definition.switchTypes?.length ? this.definition.switchTypes : [];
     // Per-key dead zones since protocol 1.0.1, per-key switches since 1.0.2 (the official app's gates).
     const atLeast = (v: string) => protocol.localeCompare(v, undefined, { numeric: true }) >= 0;
     if (!atLeast("1.0.1")) this._capabilities.delete("deadzones");

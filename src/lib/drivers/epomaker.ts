@@ -27,11 +27,12 @@ import type {
   SideLightingSettings,
 } from "../types.ts";
 import { Driver, FeatureNotImplemented, type Feature, type RapidTriggerChange } from "./base.ts";
-import { EPOMAKER_ADVANCED_KEY_TYPES, EPOMAKER_SWITCH_TYPES, requireFinite } from "./epomaker/constants.ts";
+import { requireFinite } from "./epomaker/constants.ts";
 import { EpomakerContext, type EpomakerTiming } from "./epomaker/context.ts";
 import { EpomakerLightingController } from "./epomaker/lighting.ts";
 import * as magnetic from "./epomaker/magnetic.ts";
 import * as settings from "./epomaker/settings.ts";
+import { DRIVER_FAMILIES } from "./families.ts";
 
 export {
   EPOMAKER_ADVANCED_KEY_TYPES,
@@ -45,20 +46,22 @@ export {
 } from "./epomaker/constants.ts";
 export type { EpomakerTiming, KeyValueStorage } from "./epomaker/context.ts";
 
+const EPOMAKER_META = DRIVER_FAMILIES.epomaker;
+
 export class EpomakerDriver extends Driver {
   static readonly id = "epomaker";
   static readonly label = "Epomaker";
-  readonly layers = 4;
+  readonly layers = EPOMAKER_META.layers;
   /** Only layer 0 (base) is stored per profile; Fn1..Fn3 are global per-OS layers. */
-  override readonly profileLayers = 1;
-  readonly keycodeSet = "epomaker";
-  readonly canRenameProfiles = false;
-  readonly advancedKeyTypes = EPOMAKER_ADVANCED_KEY_TYPES;
+  override readonly profileLayers = EPOMAKER_META.profileLayers;
+  readonly keycodeSet = EPOMAKER_META.keycodeSet;
+  readonly canRenameProfiles = EPOMAKER_META.canRenameProfiles;
+  readonly advancedKeyTypes = EPOMAKER_META.advancedKeyTypes;
   /** Advanced keys hold one 8-bit HID usage per action: no media, mouse, Fn, macro or modifier-combo codes. */
-  readonly advancedKeyCode = (code: number) => code > 0 && code <= 0xff;
-  override readonly switchTypes = EPOMAKER_SWITCH_TYPES;
+  readonly advancedKeyCode = EPOMAKER_META.advancedKeyCode;
+  override readonly switchTypes = EPOMAKER_META.defaultSwitchTypes;
   /** RY5088 stores SUBOP 252 switch calibration in a single global flash sector shared across profiles. */
-  override readonly switchesGlobal = true;
+  override readonly switchesGlobal = EPOMAKER_META.switchesGlobal;
 
   private readonly ctx: EpomakerContext;
   private readonly lighting: EpomakerLightingController;

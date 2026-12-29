@@ -25,8 +25,7 @@ import type {
   SwitchOption,
 } from "../types.ts";
 import { Driver, FEATURES, FeatureNotImplemented, isAbortError, makeAbortError, type Feature, type RapidTriggerChange } from "./base.ts";
-import { aulaSwitchOptions } from "./aula/switches.ts";
-import { EPOMAKER_ADVANCED_KEY_TYPES, EPOMAKER_SWITCH_TYPES } from "./epomaker.ts";
+import { getFamilyMeta, type DriverFamilyMeta } from "./families.ts";
 
 export interface ServerDevice {
   id: string;
@@ -199,6 +198,8 @@ export class LocalServerDriver extends Driver {
 
   private readonly base: string;
   private readonly deviceId: string;
+  private readonly familyMeta: DriverFamilyMeta | null;
+  private readonly defaultSwitchTypes: readonly SwitchOption[];
   private facts: Record<string, string> = {};
   private connected = false;
   private closing: Promise<void> | null = null;
@@ -207,24 +208,40 @@ export class LocalServerDriver extends Driver {
     super(definition);
     this.deviceId = deviceId;
     this.base = base;
-    if (definition.driver === "epomaker") {
-      this.canRenameProfiles = false;
-      this.profileLayers = 1;
-      this.advancedKeyTypes = EPOMAKER_ADVANCED_KEY_TYPES;
-      this.advancedKeyCode = (code) => code > 0 && code <= 0xff; // same limit as the WebHID driver
-      this.switchTypes = EPOMAKER_SWITCH_TYPES;
-      this.switchesGlobal = true;
+    const meta = getFamilyMeta(definition.driver);
+    this.familyMeta = meta;
+    this.defaultSwitchTypes = definition.switchTypes?.length
+      ? definition.switchTypes
+      : (meta?.defaultSwitchTypes ?? []);
+    if (meta) {
+      this.canRenameProfiles = meta.canRenameProfiles;
+      this.profileLayers = meta.profileLayers;
+      this.advancedKeyTypes = meta.advancedKeyTypes;
+      this.advancedKeyCode = meta.advancedKeyCode;
+      this.switchesGlobal = meta.switchesGlobal;
+      this.releasePoint = meta.releasePoint;
     }
-    if (definition.driver === "aula") this.releasePoint = false; // AULA firmware has no independent release point
+    this.switchTypes = this.defaultSwitchTypes;
   }
 
   async open() {
     const s = await api<ServerState>(this.base, "POST", "connect", { device: this.deviceId }, { expectJson: true });
     this.connected = true;
+    // Reset per-instance negotiated state before applying the newly connected device's metadata.
+    this.layers = 0;
+    this.keycodeSet = null;
+    this.switchTypes = this.defaultSwitchTypes;
+    this.facts = {};
     this.setCapabilities((s.capabilities ?? []).filter(isFeature));
-    if (Array.isArray(s.switch_types) && s.switch_types.length > 0) this.switchTypes = s.switch_types;
-    else if (this.definition.driver === "aula" && Array.isArray(s.switch_ids)) this.switchTypes = aulaSwitchOptions(s.switch_ids);
-    if (this.has("remap")) { this.layers = 4; this.keycodeSet = this.definition.driver; }
+    if (Array.isArray(s.switch_types) && s.switch_types.length > 0) {
+      this.switchTypes = s.switch_types;
+    } else if (this.familyMeta?.resolveSwitchIds && Array.isArray(s.switch_ids)) {
+      this.switchTypes = this.familyMeta.resolveSwitchIds(s.switch_ids);
+    }
+    if (this.has("remap")) {
+      this.layers = this.familyMeta?.layers || 4;
+      this.keycodeSet = this.familyMeta?.keycodeSet ?? this.definition.driver;
+    }
     this.facts = Object.fromEntries(Object.entries(s.info ?? {}).map(([k, v]) => [k.replace(/_/g, " "), String(v)]));
   }
 

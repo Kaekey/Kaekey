@@ -7,8 +7,7 @@ import type {
   LightingSettings, MacroEvent, MacroInfo, MacroSlot, ProfileInfo, Rgb, SideLightingInfo, SideLightingSettings, SwitchOption,
 } from "../types.ts";
 import { Driver, FeatureNotImplemented, makeAbortError, type Feature, type RapidTriggerChange } from "./base.ts";
-import { AULA_DEMO_SWITCH_IDS, aulaSwitchOptions } from "./aula/switches.ts";
-import { EPOMAKER_SWITCH_TYPES } from "./epomaker.ts";
+import { getFamilyMeta, type DriverFamilyMeta } from "./families.ts";
 
 const DEMO_DIRECTIONS: Record<number, EffectDirectionControl> = {
   1: {
@@ -33,9 +32,15 @@ export class DemoDriver extends Driver {
   static readonly id = "demo";
   static readonly label = "Demo";
   readonly layers = 4;
+  override readonly profileLayers: number | null;
   readonly keycodeSet: string;
+  override readonly canRenameProfiles: boolean;
+  override readonly advancedKeyTypes: ReadonlySet<import("../types.ts").AdvancedKeyType> | null;
+  override readonly advancedKeyCode: ((code: number) => boolean) | null;
   override readonly switchTypes: readonly SwitchOption[];
   override readonly switchesGlobal: boolean;
+  override readonly releasePoint: boolean;
+  private readonly familyMeta: DriverFamilyMeta | null;
 
   private lighting: LightingSettings = {
     on: true, effect: 1, brightness: 3, speed: 2, direction: false, option: 0, sleepMinutes: 5, staticColor: 0, effectColor: 0,
@@ -59,35 +64,29 @@ export class DemoDriver extends Driver {
 
   constructor(definition: KeyboardDefinition) {
     super(definition);
-    const isEpomaker = definition.driver === "epomaker";
-    const isAula = definition.driver === "aula";
+    const meta = getFamilyMeta(definition.driver);
+    this.familyMeta = meta;
     const caps: Feature[] = ["actuation", "rapid_trigger", "continuous_rt", "deadzones", "telemetry", "rgb_live",
       "rgb_effects", "profiles", "remap", "advanced_keys", "macros", "polling_rate", "os_mode", "low_latency"];
     if (definition.driverOptions?.sideLight) caps.push("rgb_side");
     this.setCapabilities(caps);
-    this.keycodeSet = definition.driver || "aula";
+    this.keycodeSet = meta?.keycodeSet ?? (definition.driver || "aula");
+    this.profileLayers = meta?.profileLayers ?? null;
+    this.canRenameProfiles = meta?.canRenameProfiles ?? true;
+    this.advancedKeyTypes = meta?.advancedKeyTypes ?? null;
+    this.advancedKeyCode = meta?.advancedKeyCode ?? null;
     this.switchTypes = definition.switchTypes?.length
       ? definition.switchTypes
-      : isAula
-        ? aulaSwitchOptions([...AULA_DEMO_SWITCH_IDS])
-        : EPOMAKER_SWITCH_TYPES;
-    this.switchesGlobal = isEpomaker;
-    this.device = isEpomaker
-      ? {
-          pollingRate: 1000,
-          pollingRates: [8000, 4000, 2000, 1000, 500, 250, 125],
-          osMode: "win",
-          autoOs: false,
-          fnIndex: 0,
-          debounce: 3,
-          antiGhosting: true,
-          rtStability: 1,
-          wasdSwap: false,
-          switchType: 0,
-          sleepTimers: { btSleepMin: 5, rf24SleepMin: 5, btDeepSleepMin: 30, rf24DeepSleepMin: 30 },
-        }
-      : { pollingRate: 1000, pollingRates: [8000, 4000, 2000, 1000, 500, 250, 125], osMode: "win", winLock: false };
-    const transparent = isEpomaker ? 0 : 1;
+      : (meta?.demoSwitchTypes.length ? meta.demoSwitchTypes : meta?.defaultSwitchTypes ?? []);
+    this.switchesGlobal = meta?.switchesGlobal ?? false;
+    this.releasePoint = meta?.releasePoint ?? true;
+    this.device = structuredClone(meta?.demoDeviceSettings ?? {
+      pollingRate: 1000,
+      pollingRates: [8000, 4000, 2000, 1000, 500, 250, 125],
+      osMode: "win",
+      winLock: false,
+    });
+    const transparent = meta?.transparentKeycode ?? 1;
     const actuation = Math.min(1.6, definition.travel.max / 2);
     this.settings = Object.fromEntries(
       this.keyIds.map((id) => [id, {
@@ -206,7 +205,7 @@ export class DemoDriver extends Driver {
   async getLighting(signal?: AbortSignal) {
     this.checkAborted(signal);
     return { settings: structuredClone(this.lighting), effects: ["Static", "Wave", "Breathing", "Ripple", "Rainbow", "Custom (per-key)"],
-      staticEffect: 0, customEffect: 5, customSlots: this.definition.driver === "epomaker" ? 5 : 1,
+      staticEffect: 0, customEffect: 5, customSlots: this.familyMeta?.demoCustomSlots ?? 1,
       maxBrightness: 4, maxSpeed: 4, sleepOptions: [0, 1, 2, 5, 10, 30, 60],
       effectDirections: DEMO_DIRECTIONS };
   }

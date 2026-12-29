@@ -35,6 +35,7 @@ export class SayoDeviceDriver extends Driver {
     if (info.modelCode === 0 || !info.apiList.includes(CMD.analogKey2) || !info.apiList.includes(CMD.saveAll)) {
       throw new Error("Device is in bootloader or unsupported mode (missing AnalogKey2/SaveAll); refusing to touch it.");
     }
+    this.setCapabilities(["actuation", "rapid_trigger", "telemetry"]);
     // Gate live travel telemetry on cmd 0x15 advertisement, matching the vendor configurator.
     if (!info.apiList.includes(CMD.hallInfoUm)) {
       this._capabilities.delete("telemetry");
