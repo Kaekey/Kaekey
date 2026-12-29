@@ -27,7 +27,7 @@ import { AulaLightingController } from "./aula/lighting.ts";
 import * as magnetic from "./aula/magnetic.ts";
 import * as settings from "./aula/settings.ts";
 import { aulaSwitchOptions } from "./aula/switches.ts";
-import { Driver, type Feature, type RapidTriggerChange } from "./base.ts";
+import { Driver, FeatureNotImplemented, type Feature, type RapidTriggerChange } from "./base.ts";
 
 export { AULA_EFFECT_DIRECTIONS, AULA_EFFECTS, AULA_SLEEP_OPTIONS } from "./aula/constants.ts";
 export { aulaSwitchOptions } from "./aula/switches.ts";
@@ -113,8 +113,14 @@ export class AulaDriver extends Driver {
   }
   setActuation(keyIds: string[], mm: number) { return magnetic.setActuation(this.ctx, keyIds, mm); }
   setRapidTrigger(keyIds: string[], change: RapidTriggerChange) { return magnetic.setRapidTrigger(this.ctx, keyIds, change); }
-  setDeadzones(keyIds: string[], change: DeadzoneChange) { return magnetic.setDeadzones(this.ctx, keyIds, change); }
-  setSwitchType(keyIds: string[], switchId: number) { return magnetic.setSwitchType(this.ctx, keyIds, switchId, this.switchTypes); }
+  setDeadzones(keyIds: string[], change: DeadzoneChange) {
+    if (!this.has("deadzones")) return Promise.reject(new FeatureNotImplemented("deadzones"));
+    return magnetic.setDeadzones(this.ctx, keyIds, change);
+  }
+  setSwitchType(keyIds: string[], switchId: number) {
+    if (!this.has("deadzones")) return Promise.reject(new FeatureNotImplemented("deadzones"));
+    return magnetic.setSwitchType(this.ctx, keyIds, switchId, this.switchTypes);
+  }
   telemetry(signal?: AbortSignal, focusKeyId?: string): Promise<KeyMap<number>> {
     return magnetic.telemetry(this.ctx, focusKeyId, signal);
   }

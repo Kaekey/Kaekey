@@ -9,7 +9,7 @@
 import { CMD, type SayoDeviceCore } from "../core/sayodevice-core.ts";
 import type { ReportTransport } from "../transport/types.ts";
 import type { KeyboardDefinition, KeyMap, KeySettings } from "../types.ts";
-import { Driver, type Feature, type RapidTriggerChange } from "./base.ts";
+import { Driver, FeatureNotImplemented, type Feature, type RapidTriggerChange } from "./base.ts";
 import { SayoDeviceContext } from "./sayodevice/context.ts";
 import * as magnetic from "./sayodevice/magnetic.ts";
 
@@ -78,6 +78,7 @@ export class SayoDeviceDriver extends Driver {
   }
 
   telemetry(signal?: AbortSignal): Promise<KeyMap<number>> {
+    if (!this.has("telemetry")) return Promise.reject(new FeatureNotImplemented("telemetry"));
     return magnetic.telemetry(this.ctx, signal);
   }
 }

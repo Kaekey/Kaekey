@@ -1,14 +1,14 @@
 // Simulated keyboard so the UI can be built and tested without hardware.
 // Works with any keyboard definition. Nothing is saved; reloading resets it.
 
-import { MACRO_TOTAL_BYTES, MAX_MACRO_SLOTS, measureEpomakerMacroBytes } from "../epomaker-macro";
+import { MACRO_TOTAL_BYTES, MAX_MACRO_SLOTS, measureEpomakerMacroBytes } from "../epomaker-macro.ts";
 import type {
   AdvancedKey, DeadzoneChange, DeviceSettings, EffectDirectionControl, KeyboardDefinition, KeyDef, KeyMap, KeySettings,
   LightingSettings, MacroEvent, MacroInfo, MacroSlot, ProfileInfo, Rgb, SideLightingInfo, SideLightingSettings, SwitchOption,
-} from "../types";
-import { Driver, type Feature, type RapidTriggerChange } from "./base";
-import { AULA_DEMO_SWITCH_IDS, aulaSwitchOptions } from "./aula/switches";
-import { EPOMAKER_SWITCH_TYPES } from "./epomaker";
+} from "../types.ts";
+import { Driver, FeatureNotImplemented, makeAbortError, type Feature, type RapidTriggerChange } from "./base.ts";
+import { AULA_DEMO_SWITCH_IDS, aulaSwitchOptions } from "./aula/switches.ts";
+import { EPOMAKER_SWITCH_TYPES } from "./epomaker.ts";
 
 const DEMO_DIRECTIONS: Record<number, EffectDirectionControl> = {
   1: {
@@ -115,39 +115,79 @@ export class DemoDriver extends Driver {
 
   info() { return { Mode: "Demo", Note: "Simulated keyboard. Changes are not saved." }; }
 
-  async getKeySettings() { return structuredClone(this.settings); }
+  override async close() {
+    this.colors = {};
+  }
+
+  private checkAborted(signal?: AbortSignal) {
+    if (signal?.aborted) throw makeAbortError();
+  }
+
+  private checkedKeys(keyIds: string[]): string[] {
+    for (const id of keyIds) {
+      if (!(id in this.settings)) throw new Error(`unknown key "${id}"`);
+    }
+    return [...new Set(keyIds)];
+  }
+
+  private checkedMm(mm: number, min: number, max: number, what: string): number {
+    if (!Number.isFinite(mm)) throw new Error(`${what} must be a finite number`);
+    const v = Math.round(mm * 1000);
+    if (v < Math.round(min * 1000) || v > Math.round(max * 1000)) {
+      throw new Error(`${what} ${mm} mm is out of range (${min}–${max} mm)`);
+    }
+    return mm;
+  }
+
+  async getKeySettings(signal?: AbortSignal) {
+    this.checkAborted(signal);
+    return structuredClone(this.settings);
+  }
 
   async setActuation(keyIds: string[], mm: number) {
-    for (const id of keyIds) {
-      this.settings[id].actuation = mm;
-      this.settings[id].release = mm;
+    const { min, max } = this.definition.travel;
+    const val = this.checkedMm(mm, min, max, "actuation");
+    for (const id of this.checkedKeys(keyIds)) {
+      this.settings[id].actuation = val;
+      this.settings[id].release = val;
     }
   }
 
   async setDeadzones(keyIds: string[], { top, bottom, release }: DeadzoneChange) {
-    for (const id of keyIds) {
+    const { min, max } = this.definition.travel;
+    const topVal = top != null ? this.checkedMm(top, 0, 1, "top dead zone") : null;
+    const bottomVal = bottom != null ? this.checkedMm(bottom, 0, 1, "bottom dead zone") : null;
+    const releaseVal = release != null ? this.checkedMm(release, min, max, "release point") : null;
+    for (const id of this.checkedKeys(keyIds)) {
       const s = this.settings[id];
-      if (top != null) s.topDeadzone = top;
-      if (bottom != null) s.bottomDeadzone = bottom;
-      if (release != null) s.release = release;
+      if (topVal != null) s.topDeadzone = topVal;
+      if (bottomVal != null) s.bottomDeadzone = bottomVal;
+      if (releaseVal != null) s.release = releaseVal;
     }
   }
 
   async setSwitchType(keyIds: string[], switchId: number) {
-    for (const id of keyIds) this.settings[id].switchType = switchId;
+    if (!Number.isInteger(switchId) || switchId < 0 || switchId >= this.switchTypes.length) {
+      throw new Error(`switch must be 0-${Math.max(0, this.switchTypes.length - 1)}`);
+    }
+    for (const id of this.checkedKeys(keyIds)) this.settings[id].switchType = switchId;
   }
 
   async setRapidTrigger(keyIds: string[], { enabled, press, release }: RapidTriggerChange) {
-    for (const id of keyIds) {
+    const { rtMin, rtMax } = this.definition.travel;
+    const pressVal = press != null ? this.checkedMm(press, rtMin, rtMax, "rapid trigger press") : null;
+    const releaseVal = release != null ? this.checkedMm(release, rtMin, rtMax, "rapid trigger release") : null;
+    for (const id of this.checkedKeys(keyIds)) {
       const s = this.settings[id];
       s.rt = enabled;
-      if (press != null) s.rtPress = press;
-      if (release != null) s.rtRelease = release;
+      if (pressVal != null) s.rtPress = pressVal;
+      if (releaseVal != null) s.rtRelease = releaseVal;
     }
   }
 
   /** A pretend typist: a few keys pressed in sequence, each press lasting ~0.4 s. */
-  async telemetry() {
+  async telemetry(signal?: AbortSignal) {
+    this.checkAborted(signal);
     const t = (performance.now() - this.t0) / 1000;
     const max = this.definition.travel.max;
     const n = this.keyIds.length;
@@ -164,7 +204,8 @@ export class DemoDriver extends Driver {
   async rgbLiveSet(colors: KeyMap<Rgb>) { Object.assign(this.colors, colors); }
   async rgbLiveRelease() { this.colors = {}; }
 
-  async getLighting() {
+  async getLighting(signal?: AbortSignal) {
+    this.checkAborted(signal);
     return { settings: structuredClone(this.lighting), effects: ["Static", "Wave", "Breathing", "Ripple", "Rainbow", "Custom (per-key)"],
       staticEffect: 0, customEffect: 5, customSlots: this.definition.driver === "epomaker" ? 5 : 1,
       maxBrightness: 4, maxSpeed: 4, sleepOptions: [0, 1, 2, 5, 10, 30, 60],
@@ -191,7 +232,9 @@ export class DemoDriver extends Driver {
     Object.assign(this.keyColorSlots[idx], structuredClone(colors));
   }
 
-  async getSideLighting(): Promise<SideLightingInfo> {
+  async getSideLighting(signal?: AbortSignal): Promise<SideLightingInfo> {
+    if (!this.has("rgb_side")) throw new FeatureNotImplemented("rgb_side");
+    this.checkAborted(signal);
     return {
       settings: structuredClone(this.sideLighting),
       effects: ["Static", "Breath", "Neon", "Wave", "Snake"],
@@ -203,27 +246,40 @@ export class DemoDriver extends Driver {
     };
   }
   async setSideLighting(change: Partial<SideLightingSettings>) {
+    if (!this.has("rgb_side")) throw new FeatureNotImplemented("rgb_side");
     Object.assign(this.sideLighting, structuredClone(change));
   }
 
-  async getProfiles() { return structuredClone(this.profiles); }
+  async getProfiles(signal?: AbortSignal) {
+    this.checkAborted(signal);
+    return structuredClone(this.profiles);
+  }
   async setActiveProfile(i: number) { this.profiles.active = i; }
   async renameProfile(i: number, name: string) { this.profiles.names[i] = name; }
 
-  async getKeymap(layer: number) { return { ...this.keymaps[layer] }; }
+  async getKeymap(layer: number, signal?: AbortSignal) {
+    this.checkAborted(signal);
+    return { ...this.keymaps[layer] };
+  }
   async setKeymap(layer: number, changes: KeyMap<number>) { Object.assign(this.keymaps[layer], changes); }
 
-  async getAdvancedKeys() { return structuredClone([...this.advanced.values()]); }
+  async getAdvancedKeys(signal?: AbortSignal) {
+    this.checkAborted(signal);
+    return structuredClone([...this.advanced.values()]);
+  }
   async setAdvancedKey(item: AdvancedKey) {
+    this.checkedKeys("other" in item ? [item.key, item.other] : [item.key]);
     await this.clearAdvancedKey(item.key);
     if ("other" in item) await this.clearAdvancedKey(item.other);
     this.advanced.set(item.key, structuredClone(item));
   }
   async clearAdvancedKey(id: string) {
+    this.checkedKeys([id]);
     for (const [k, a] of this.advanced) if (k === id || ("other" in a && a.other === id)) this.advanced.delete(k);
   }
 
-  async getMacros(): Promise<MacroInfo> {
+  async getMacros(signal?: AbortSignal): Promise<MacroInfo> {
+    this.checkAborted(signal);
     return { count: MAX_MACRO_SLOTS, maxBytes: MACRO_TOTAL_BYTES, slots: structuredClone(this.macros) };
   }
   async setMacro(slot: number, events: MacroEvent[], repeat = 1) {
@@ -237,7 +293,10 @@ export class DemoDriver extends Driver {
     this.macros[slot] = { slot, repeat: 1, events: [], bytesUsed: 0 };
   }
 
-  async getDeviceSettings() { return structuredClone(this.device); }
+  async getDeviceSettings(signal?: AbortSignal) {
+    this.checkAborted(signal);
+    return structuredClone(this.device);
+  }
   async setDeviceSettings(change: DeviceSettings) {
     const { sleepTimers, ...rest } = change;
     Object.assign(this.device, rest);

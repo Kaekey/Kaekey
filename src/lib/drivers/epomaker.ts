@@ -26,7 +26,7 @@ import type {
   SideLightingInfo,
   SideLightingSettings,
 } from "../types.ts";
-import { Driver, type Feature, type RapidTriggerChange } from "./base.ts";
+import { Driver, FeatureNotImplemented, type Feature, type RapidTriggerChange } from "./base.ts";
 import { EPOMAKER_ADVANCED_KEY_TYPES, EPOMAKER_SWITCH_TYPES, requireFinite } from "./epomaker/constants.ts";
 import { EpomakerContext, type EpomakerTiming } from "./epomaker/context.ts";
 import { EpomakerLightingController } from "./epomaker/lighting.ts";
@@ -178,8 +178,14 @@ export class EpomakerDriver extends Driver {
   rgbLiveRelease() { return this.lighting.rgbLiveRelease(); }
   getLighting(signal?: AbortSignal): Promise<LightingInfo> { return this.lighting.getLighting(signal); }
   setLighting(change: Partial<LightingSettings>) { return this.lighting.setLighting(change); }
-  getSideLighting(signal?: AbortSignal): Promise<SideLightingInfo> { return this.lighting.getSideLighting(signal); }
-  setSideLighting(change: Partial<SideLightingSettings>) { return this.lighting.setSideLighting(change); }
+  getSideLighting(signal?: AbortSignal): Promise<SideLightingInfo> {
+    if (!this.has("rgb_side")) return Promise.reject(new FeatureNotImplemented("rgb_side"));
+    return this.lighting.getSideLighting(signal);
+  }
+  setSideLighting(change: Partial<SideLightingSettings>) {
+    if (!this.has("rgb_side")) return Promise.reject(new FeatureNotImplemented("rgb_side"));
+    return this.lighting.setSideLighting(change);
+  }
   getKeyColors(slot?: number): Promise<KeyMap<Rgb>> { return this.lighting.getKeyColors(slot); }
   setKeyColors(colors: KeyMap<Rgb>, slot?: number) { return this.lighting.setKeyColors(colors, slot); }
 

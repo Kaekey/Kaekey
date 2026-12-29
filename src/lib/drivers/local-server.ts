@@ -295,14 +295,20 @@ export class LocalServerDriver extends Driver {
   }
 
   async setActuation(keyIds: string[], mm: number) {
+    if (!Number.isFinite(mm)) throw new Error("actuation must be a finite number");
     await api(this.base, "POST", "keys/actuation", { keys: keyIds, mm });
   }
 
   async setRapidTrigger(keyIds: string[], { enabled, press, release }: RapidTriggerChange) {
+    if (press != null && !Number.isFinite(press)) throw new Error("rapid trigger press must be a finite number");
+    if (release != null && !Number.isFinite(release)) throw new Error("rapid trigger release must be a finite number");
     await api(this.base, "POST", "keys/rapid-trigger", { keys: keyIds, enabled, press, release });
   }
 
   async setDeadzones(keyIds: string[], change: DeadzoneChange) {
+    if (change.top != null && !Number.isFinite(change.top)) throw new Error("top dead zone must be a finite number");
+    if (change.bottom != null && !Number.isFinite(change.bottom)) throw new Error("bottom dead zone must be a finite number");
+    if (change.release != null && !Number.isFinite(change.release)) throw new Error("release point must be a finite number");
     await api(this.base, "POST", "keys/deadzones", { keys: keyIds, ...change });
   }
 
