@@ -20,10 +20,12 @@ import {
   readLocalProfileNames,
   readPcbThickness,
   readSwitchLabels,
+  readSwitchView,
   writeCustomSwitches,
   writeLocalProfileName,
   writePcbThickness,
   writeSwitchLabels,
+  writeSwitchView,
   type StorageBackend,
 } from "../src/lib/state/prefs-store.ts";
 import { TelemetryHub, startTelemetryPolling, type TelemetryFocus } from "../src/lib/state/telemetry.ts";
@@ -67,9 +69,31 @@ function makeMemoryStorage(initial: Record<string, string> = {}): StorageBackend
   check("1d. writing standard PCB depth clears storage key", !("kaekey.pcbDepth.board1" in mem.dump()));
 
   const app0 = readAppearancePrefs(store);
-  const app1 = mergeAppearancePrefs(app0, { customAccent: "#ABCDEF", customBg: "not-hex" });
-  check("1e. mergeAppearancePrefs normalizes valid hex and preserves fallback on invalid hex",
-    app1.customAccent === "#abcdef" && app1.customBg === app0.customBg);
+  const app1 = mergeAppearancePrefs(app0, {
+    customAccent: "#ABCDEF",
+    customBg: "not-hex",
+    accentMode: "gradient",
+    gradientId: "sunset",
+    customGradientAngle: 90,
+    corners: "sharp",
+  });
+  check("1e. mergeAppearancePrefs normalizes valid hex, gradient, corners and preserves fallback on invalid hex",
+    app1.customAccent === "#abcdef" && app1.customBg === app0.customBg
+    && app1.accentMode === "gradient" && app1.gradientId === "sunset"
+    && app1.customGradientAngle === 90 && app1.corners === "sharp");
+
+  store.set("appearance", JSON.stringify({ gradients: true, corners: "rounded", customGradientAngle: 45 }));
+  const legacyApp = readAppearancePrefs(store);
+  check("1e2. readAppearancePrefs migrates legacy gradients flag and restores corners/angle",
+    legacyApp.accentMode === "gradient" && legacyApp.corners === "rounded" && legacyApp.customGradientAngle === 45);
+
+  check("1e3. readSwitchView defaults to caps-off and writeSwitchView round-trips",
+    readSwitchView(store) === "caps-off");
+  writeSwitchView(store, "always");
+  check("1e4. writeSwitchView persists non-default mode", readSwitchView(store) === "always");
+  writeSwitchView(store, "caps-off");
+  check("1e5. writeSwitchView clears default caps-off mode from storage",
+    !("kaekey.switchView" in mem.dump()) && readSwitchView(store) === "caps-off");
 
   const trimmed = writeLocalProfileName(store, "board1", 1, "  FPS  ");
   check("1f. writeLocalProfileName trims and persists",

@@ -92,7 +92,7 @@
   const fitDiagnosis = $derived.by(() => {
     if (!fitKeyId) return { tone: "muted", text: "Select or press a key all the way down to check its calibration fit." };
     if (fitPeak < 0.2 && fitCurrent > 0.15) {
-      return { tone: "warn", text: `Rest reading is ${fmt(fitCurrent)} mm — initial flux may be higher than Preset #${fitPresetId}. Try a higher-flux preset or add top deadzone.` };
+      return { tone: "warn", text: `Rest reading is ${fmt(fitCurrent)} mm: initial flux may be higher than Preset #${fitPresetId}. Try a higher-flux preset or add top deadzone.` };
     }
     if (fitPeak < 0.25) {
       return { tone: "muted", text: `Press ${app.keyName(fitKeyId)} all the way to bottom-out to verify full travel range.` };
@@ -106,7 +106,7 @@
         : "Try a lower-flux preset or adjust PCB depth below.";
       return {
         tone: "warn",
-        text: `Peaked short at ${fmt(fitPeak)} / ${fmt(maxTravel)} mm — bottom flux may be weaker than Preset #${fitPresetId}. ${lowHint}`,
+        text: `Peaked short at ${fmt(fitPeak)} / ${fmt(maxTravel)} mm: bottom flux may be weaker than Preset #${fitPresetId}. ${lowHint}`,
       };
     }
     return { tone: "ok", text: `Good range (${fmt(fitPeak)} / ${fmt(maxTravel)} mm) on Preset #${fitPresetId}.` };
@@ -162,8 +162,7 @@
   }
 </script>
 
-<Card title="Live calibration fit-check"
-  desc="Press a key all the way down to verify your chosen preset tracks its full physical stroke cleanly.">
+<Card title="Live calibration fit-check">
   {#snippet actions()}
     <button class="btn small ghost" onclick={() => (fitPeak = 0)}>Reset peak</button>
   {/snippet}
@@ -172,12 +171,14 @@
       <span class="row" style="gap: 6px">
         <span>Inspecting <strong>{app.keyName(fitKeyId)}</strong></span>
         {#if fitSwitch}
-          <span>·</span>
-          <SwitchIcon stem={fitSwitch.color} housing={fitSwitch.housingColor} translucent={fitSwitch.translucent} boxStem={fitSwitch.boxStem} stemShape={fitSwitch.stemShape} housingShape={fitSwitch.housingShape} size={18} />
+          <SwitchIcon sw={fitSwitch} size={18} />
           <span>{fitSwitch.name}</span>
         {/if}
       </span>
-      <span class="muted">Preset #{fitPresetId} · Peak {fmt(fitPeak)} mm</span>
+      <span class="row muted" style="gap: 10px">
+        <span>Preset #{fitPresetId}</span>
+        <span>Peak {fmt(fitPeak)} mm</span>
+      </span>
     </div>
     <Meter label="Live" value={fitCurrent} max={maxTravel} mark={app.settings?.[fitKeyId]?.actuation} on={fitCurrent >= (app.settings?.[fitKeyId]?.actuation ?? maxTravel)} />
     <Meter label="Peak" value={fitPeak} max={maxTravel} />
@@ -191,11 +192,11 @@
           <strong class="small">PCB / sensor depth</strong>
           <HelpTip term="PCB thickness & magnetic flux"
             text="Hall-effect sensors sit on the underside of the PCB. A thicker PCB (e.g. 2.0 mm) or deeper switch mount puts the magnet farther from the sensor, weakening measured Gauss by ~15–20%; a thinner flex-cut 1.2 mm PCB boosts flux by ~20–24%."
-            tip="Switch datasheets quote Gauss at 1.6 mm. Adjust this depth—or use Auto-detect from a live key press—so Kaekey maps switches like Six Realms accurately between #5 KOM and #2 Jade Pro." />
+            tip="Switch datasheets quote Gauss at 1.6 mm. Adjust this depth or use Detect depth from a live key press so Kaekey maps switches accurately." />
         </div>
-        <div class="row" style="gap: 6px">
-          <span class="badge" class:ok={!pcbNonDefault} class:exp={pcbNonDefault}>
-            {app.pcbThicknessMm.toFixed(2)} mm · {pcbScalePct === 0 ? "0%" : pcbScalePct > 0 ? `+${pcbScalePct}%` : `${pcbScalePct}%`} flux
+        <div class="row" style="gap: 8px">
+          <span class="sw-pcb-val" class:warn-text={pcbNonDefault}>
+            {app.pcbThicknessMm.toFixed(2)} mm ({pcbScalePct === 0 ? "0%" : pcbScalePct > 0 ? `+${pcbScalePct}%` : `${pcbScalePct}%`} flux)
           </span>
           <button type="button" class="btn small ghost" onclick={() => (pcbProbeOpen = !pcbProbeOpen)}>
             {pcbProbeOpen ? "Hide probe" : "Detect depth"}
@@ -274,19 +275,20 @@
   .sw-diag {
     margin: 0;
     font-size: 13px;
-    padding: 8px 10px;
-    border-radius: 8px;
-    background: var(--panel-2);
-    border: 1px solid var(--line);
+    padding: 4px 0;
     color: var(--muted);
   }
   .sw-diag.ok {
-    border-color: color-mix(in oklab, var(--ok) 45%, transparent);
     color: var(--ok);
   }
   .sw-diag.warn {
-    border-color: color-mix(in oklab, var(--warn) 50%, transparent);
     color: var(--warn);
+  }
+  .sw-pcb-val {
+    font-family: var(--mono);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    color: var(--muted);
   }
   .sw-pcb-box {
     display: grid;
@@ -315,10 +317,8 @@
   .sw-pcb-probe {
     display: grid;
     gap: 8px;
-    padding: 10px;
-    border-radius: 9px;
-    border: 1px solid var(--line);
-    background: var(--bg);
+    padding-top: 10px;
+    border-top: 1px solid color-mix(in oklab, var(--line) 70%, transparent);
   }
   .sw-probe-select {
     max-width: 260px;
@@ -330,9 +330,9 @@
     align-items: center;
     gap: 6px;
     padding: 4px 10px;
-    border-radius: 8px;
+    border-radius: var(--radius-s);
     border: 1px solid var(--line);
-    background: var(--panel);
+    background: var(--panel-2);
     color: var(--text);
     font-size: 12.5px;
     cursor: pointer;

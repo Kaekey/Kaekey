@@ -189,10 +189,9 @@
   .sw-filter-panel {
     display: grid;
     gap: 10px;
-    padding: 14px 16px;
-    border-radius: 12px;
-    border: 1px solid var(--line);
-    background: var(--bg);
+    padding: 12px 0;
+    border-top: 1px solid var(--line);
+    border-bottom: 1px solid var(--line);
   }
   .sw-filter-row {
     display: grid;
@@ -201,12 +200,10 @@
     gap: 10px;
   }
   .sw-filter-label {
-    font-size: 12px;
-    font-weight: 650;
-    text-transform: uppercase;
-    letter-spacing: .04em;
+    font-size: 12.5px;
+    font-weight: 600;
     color: var(--muted);
-    padding-top: 6px;
+    padding-top: 5px;
   }
   .sw-chip-group {
     display: flex;
@@ -223,9 +220,9 @@
     align-items: center;
     gap: 6px;
     padding: 4px 10px;
-    border-radius: 8px;
+    border-radius: var(--radius-s);
     border: 1px solid var(--line);
-    background: var(--panel);
+    background: var(--panel-2);
     color: var(--text);
     font-size: 12.5px;
     cursor: pointer;
@@ -257,7 +254,7 @@
     flex-wrap: wrap;
     gap: 8px;
     padding-top: 8px;
-    border-top: 1px solid var(--line);
+    border-top: 1px solid color-mix(in oklab, var(--line) 70%, transparent);
   }
   @media (max-width: 720px) {
     .sw-filter-row {

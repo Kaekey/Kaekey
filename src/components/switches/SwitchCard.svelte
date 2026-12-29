@@ -8,7 +8,7 @@
     presetAccentColor,
     type CatalogSwitch,
   } from "../../lib/switch-catalog-core";
-  import { plural } from "../../lib/util";
+  import { fmt, plural } from "../../lib/util";
 
   interface Props {
     sw: CatalogSwitch;
@@ -44,40 +44,36 @@
 <div class="sw-card" class:active={isActive} class:stock-card={isStockForBoard}>
   <div class="sw-card-head">
     <div class="row gap" style="min-width: 0">
-      <SwitchIcon stem={sw.color} housing={sw.housingColor} translucent={sw.translucent} boxStem={sw.boxStem} stemShape={sw.stemShape} housingShape={sw.housingShape} size={38} />
+      <SwitchIcon {sw} size={38} />
       <div class="grow" style="min-width: 0">
         <div class="sw-name" title={sw.name}>{sw.name}</div>
-        <div class="muted small">{sw.brand}{#if sw.forceRange} · {sw.forceRange}{/if}</div>
+        <div class="muted small">{sw.brand}{#if sw.forceRange}, {sw.forceRange}{/if}</div>
       </div>
     </div>
-    <div class="row" style="gap: 4px; flex: none">
+    <div class="row" style="gap: 6px; flex: none">
       {#if isStockForBoard}
-        <span class="badge ok" title="Ships as a stock switch on {app.def?.name}">Stock</span>
+        <span class="sw-origin-tag stock" title="Ships as a stock switch on {app.def?.name}">Stock</span>
       {/if}
-      {#if sw.origin === "native"}
-        <span class="badge ok">Native #{sw.nativePresetId}</span>
-      {:else if sw.origin === "custom"}
-        <span class="badge exp">Custom</span>
+      {#if sw.origin === "custom"}
+        <span class="sw-origin-tag">Custom</span>
         <button type="button" class="btn small ghost" style="padding: 2px 6px" title="Delete custom switch"
           onclick={(e) => onRemoveCustom(e, sw)}>×</button>
-      {:else if !isStockForBoard}
-        <span class="badge off">3rd Party</span>
       {/if}
     </div>
   </div>
 
   <div class="sw-specs">
-    {#if sw.travelMm > 0}<span class="sw-pill">{sw.travelMm.toFixed(2)} mm</span>{/if}
+    {#if sw.travelMm > 0}<span class="sw-spec">{fmt(sw.travelMm)} mm</span>{/if}
     {#if sw.bottomFluxGs > 0}
-      <span class="sw-pill" title={pcbNonDefault && sw.origin !== "native"
-        ? `Nominal ${sw.initFluxGs}→${sw.bottomFluxGs} Gs (1.6 mm PCB) · Effective ~${match.effectiveInitFluxGs}→${match.effectiveBottomFluxGs} Gs at ${app.pcbThicknessMm.toFixed(2)} mm PCB`
+      <span class="sw-spec" title={pcbNonDefault && sw.origin !== "native"
+        ? `Nominal ${sw.initFluxGs}–${sw.bottomFluxGs} Gs (1.6 mm PCB), effective ~${match.effectiveInitFluxGs}–${match.effectiveBottomFluxGs} Gs at ${app.pcbThicknessMm.toFixed(2)} mm PCB`
         : undefined}>
-        {sw.initFluxGs}→{sw.bottomFluxGs} Gs{#if pcbNonDefault && sw.origin !== "native"} · ~{match.effectiveBottomFluxGs}{/if}
+        {sw.initFluxGs}–{sw.bottomFluxGs} Gs{#if pcbNonDefault && sw.origin !== "native"} (~{match.effectiveBottomFluxGs}){/if}
       </span>
     {/if}
-    <span class="sw-pill">{SOUND_LABELS[sw.sound].split(" / ")[0]}</span>
+    <span class="sw-spec">{SOUND_LABELS[sw.sound].split(" / ")[0]}</span>
     {#if hasCatalog}
-      <span class="sw-pill" class:warn-pill={sw.polarity === "S-down"}>{sw.polarity}</span>
+      <span class="sw-spec" class:warn-spec={sw.polarity === "S-down"}>{sw.polarity}</span>
     {/if}
   </div>
 
@@ -90,15 +86,13 @@
       <span class="sw-dot" style:background={presetAccentColor(match.presetId, nativePresets)}></span>
       <span class="grow small">
         {#if match.quality === "native"}
-          Direct flash LUT <strong>#{match.presetId}</strong>
+          Native LUT <strong>#{match.presetId}</strong>
         {:else}
           Maps to <strong>#{match.presetId} {match.presetName.replace("Gateron Magnetic ", "")}</strong>
         {/if}
       </span>
       {#if match.quality !== "native"}
-        <span class="badge" class:ok={match.quality === "close"} class:todo={match.quality === "approx"}>
-          {match.score}%
-        </span>
+        <span class="sw-score" class:approx={match.quality === "approx"}>{match.score}%</span>
       {/if}
     </div>
 
@@ -108,7 +102,7 @@
   {/if}
 
   <div class="row between gap sw-actions">
-    <button type="button" class="btn small" class:primary={selectedCount > 0}
+    <button type="button" class="btn small sw-apply" class:primary={isActive && selectedCount > 0}
       disabled={!selectedCount || applyingId !== null} onclick={() => onApplySelected(sw)}>
       {#if applyingId === sw.id}
         Applying…
@@ -134,9 +128,9 @@
     display: flex;
     flex-direction: column;
     gap: 10px;
-    padding: 14px;
-    border-radius: 12px;
-    border: 1px solid var(--line);
+    padding: 13px;
+    border-radius: var(--radius);
+    border: 1px solid color-mix(in oklab, var(--line) 80%, transparent);
     background: var(--panel-2);
     transition: border-color .15s, box-shadow .15s;
   }
@@ -161,23 +155,31 @@
     font-size: 14.5px;
     line-height: 1.25;
   }
+  .sw-origin-tag {
+    font-size: 11.5px;
+    font-weight: 550;
+    color: var(--muted);
+    padding: 1px 6px;
+    border-radius: var(--radius-xs);
+    background: var(--panel);
+    white-space: nowrap;
+  }
+  .sw-origin-tag.stock {
+    color: var(--ok);
+  }
   .sw-specs {
     display: flex;
     flex-wrap: wrap;
-    gap: 5px;
+    gap: 4px 10px;
   }
-  .sw-pill {
-    font-size: 11.5px;
-    padding: 2px 7px;
-    border-radius: 6px;
-    background: var(--bg);
-    border: 1px solid var(--line);
+  .sw-spec {
+    font-size: 12px;
     color: var(--muted);
     font-variant-numeric: tabular-nums;
   }
-  .sw-pill.warn-pill {
-    border-color: var(--err);
+  .sw-spec.warn-spec {
     color: var(--err);
+    font-weight: 600;
   }
   .sw-notes {
     margin: 0;
@@ -189,11 +191,18 @@
     display: flex;
     align-items: center;
     gap: 7px;
-    padding: 6px 8px;
-    border-radius: 8px;
-    background: var(--panel);
-    border: 1px solid var(--line);
+    padding-top: 8px;
+    border-top: 1px solid color-mix(in oklab, var(--line) 70%, transparent);
     margin-top: auto;
+  }
+  .sw-score {
+    font-size: 12px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    color: var(--muted);
+  }
+  .sw-score.approx {
+    color: var(--warn);
   }
   .sw-hint {
     margin: 0;
@@ -203,5 +212,10 @@
   }
   .sw-actions {
     padding-top: 2px;
+  }
+  .sw-apply:hover:not(:disabled) {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--accent-ink);
   }
 </style>

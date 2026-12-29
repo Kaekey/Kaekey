@@ -5,6 +5,7 @@ import { SvelteSet } from "svelte/reactivity";
 import { DEFAULT_APPEARANCE, type AppearancePrefs } from "./appearance";
 import { type Driver, FeatureNotImplemented } from "./drivers/base";
 import type { Connection, DriverEntry, PairedDevice } from "./drivers/registry";
+import type { SwitchViewMode } from "./key-meta";
 import {
   ReconnectWindow,
   findUniquePairedHardware,
@@ -23,7 +24,9 @@ import {
   prefsStore,
   readAppearancePrefs,
   readLocalProfileNames,
+  readSwitchView,
   writeLocalProfileName,
+  writeSwitchView,
 } from "./state/prefs-store";
 import { SwitchCatalogState } from "./state/switch-catalog.svelte";
 import { TelemetryHub, type TelemetryFocus, type TelemetryListener } from "./state/telemetry";
@@ -36,6 +39,7 @@ export type { ApplyOptions, HistoryEntry, SaveStatus } from "./state/history";
 export type { TelemetryFocus, TelemetryListener } from "./state/telemetry";
 
 export type Theme = "system" | "dark" | "light";
+export type { SwitchViewMode };
 
 class AppState {
   defs = $state<KeyboardDefinition[]>([]);
@@ -49,13 +53,16 @@ class AppState {
   /** Optional key for single-page high-rate telemetry polling (used by KeyTester). */
   telemetryFocus = $state.raw<TelemetryFocus | null>(null);
   liveColors = $state<KeyMap<Rgb>>({});
+  /** Passive real-time preview of the board's active saved lighting effect (never triggers painter save). */
+  previewColors = $state.raw<KeyMap<Rgb>>({});
   peaks = $state<KeyMap<number>>({});
   selection = new SvelteSet<string>();
   /** Per-session UI choices that should survive page switches. */
-  ui = $state({ split: false, color: "#7c5cff" });
+  ui = $state({ split: false, color: "#3b82f6" });
   theme = $state<Theme>((prefsStore.get("theme") as Theme) ?? "system");
   effectiveTheme = $state<"dark" | "light">("dark");
   appearance = $state<AppearancePrefs>(readAppearancePrefs(prefsStore));
+  switchView = $state<SwitchViewMode>(readSwitchView(prefsStore));
   navCollapsed = $state(prefsStore.get("navCollapsed") === "1");
   deviceDialogOpen = $state(false);
   connecting = $state(false);
@@ -212,6 +219,13 @@ class AppState {
     return id ? this.settings?.[id] ?? null : null;
   }
 
+  private readonly hasLiveColors = $derived(Object.keys(this.liveColors).length > 0);
+
+  /** Active RGB colour to render for a key on Lighting (live takeover wins over passive board preview). */
+  displayedKeyColor(id: string): Rgb | undefined {
+    return this.hasLiveColors ? this.liveColors[id] : this.previewColors[id];
+  }
+
   refreshInfo() {
     this.deviceInfo = this.driver ? { ...this.driver.info() } : {};
   }
@@ -304,6 +318,7 @@ class AppState {
       this.selection.clear();
       this.telemetry = {};
       this.liveColors = {};
+      this.previewColors = {};
       this.peaks = {};
       this.def = c.def;
       this.driver = c.driver;
@@ -359,6 +374,7 @@ class AppState {
     this.telemetry = {};
     this.telemetryFocus = null;
     this.liveColors = {};
+    this.previewColors = {};
     this.peaks = {};
     this.profiles = null;
     this.remap.map = null;
@@ -422,6 +438,7 @@ class AppState {
       ended = true;
       this.history.endWrite(label);
       this.liveColors = {};
+      this.previewColors = {};
       this.history.clearHistory();
       await this.loadSettings();
       await Promise.all([this.loadProfiles(), this.loadAdvanced()]);
@@ -607,6 +624,11 @@ class AppState {
   resetAppearance() {
     this.appearance = { ...DEFAULT_APPEARANCE };
     prefsStore.set("appearance", null);
+  }
+
+  setSwitchView(mode: SwitchViewMode) {
+    this.switchView = mode;
+    writeSwitchView(prefsStore, mode);
   }
 
   toggleNav() {

@@ -314,7 +314,7 @@
       await app.assignCatalogSwitch([keyId], preset);
       peakResetSeq += 1;
       toast(
-        `Set ${app.keyName(keyId)} to #${preset.nativePresetId} ${preset.name.replace("Gateron Magnetic ", "")} — press it all the way down to measure PCB depth`,
+        `Set ${app.keyName(keyId)} to #${preset.nativePresetId} ${preset.name.replace("Gateron Magnetic ", "")}. Press it all the way down to measure PCB depth.`,
         "info",
         3000,
       );
@@ -351,12 +351,7 @@
     <SelectionHint what="the installed magnetic switch" />
 
     <div class="grid two">
-      <Card title="Installed on board"
-        desc={!hasCatalog
-          ? "Click any installed switch below to select all keys currently assigned to it."
-          : app.driver?.switchesGlobal
-            ? `This keyboard exposes ${plural(nativePresets.length, "native LUT curve")} globally across all onboard profiles. Third-party and custom switches automatically map to their closest calibration curve.`
-            : `This keyboard exposes ${plural(nativePresets.length, "native LUT curve")} in firmware. Third-party and custom switches automatically map to their closest calibration curve.`}>
+      <Card title="Installed on board">
         {#snippet help()}
           <HelpTip term="Firmware LUT curves" diagram="lut"
             text="Hall-effect sensors read magnetic strength in Gauss (Gs), not millimetres. A Look-Up Table (LUT) converts each switch's magnetic field into exact travel distance. Picking the closest LUT ensures 1.00 mm really means 1.00 mm."
@@ -369,9 +364,9 @@
               <button type="button" class="sw-legend-chip" class:active aria-pressed={active}
                 onclick={() => selectKeys(item.keys)}
                 title={active ? `Click to deselect ${item.keys.length} keys` : `Click to select all ${item.keys.length} keys using ${item.sw.name}`}>
-                <SwitchIcon stem={item.sw.color} housing={item.sw.housingColor} translucent={item.sw.translucent} boxStem={item.sw.boxStem} stemShape={item.sw.stemShape} housingShape={item.sw.housingShape} size={18} />
+                <SwitchIcon sw={item.sw} size={18} />
                 <span class="sw-legend-name">{item.sw.name}</span>
-                <span class="muted small">#{item.presetId} · {item.keys.length}</span>
+                <span class="muted small">#{item.presetId} ({item.keys.length})</span>
               </button>
             {/each}
           </div>
@@ -395,8 +390,7 @@
       />
     </div>
 
-    <Card title="Switch selector"
-      desc="Organise switches into sections by any characteristic and combine filters to narrow down your physical switches.">
+    <Card title="Switch selector">
       {#snippet actions()}
         <div class="row gap wrap">
           <span class="muted small">
@@ -517,13 +511,7 @@
       <!-- Active Filter Summary & Result Count Strip -->
       <div class="sw-status-bar">
         <span class="muted small">
-          Showing <strong>{filteredSwitches.length}</strong> of {app.allSwitches.length} switches
-          {#if hasCatalog && groupBy !== "none" && groupedSwitches.length > 0}
-            · {plural(groupedSwitches.length, "section")} by {GROUP_BY_LABELS[groupBy].toLowerCase()}
-          {/if}
-          {#if hasCatalog && pcbNonDefault}
-            · LUTs matched for <strong>{app.pcbThicknessMm.toFixed(2)} mm PCB</strong>
-          {/if}
+          Showing <strong>{filteredSwitches.length}</strong> of {app.allSwitches.length} switches{#if hasCatalog && groupBy !== "none" && groupedSwitches.length > 0}, {plural(groupedSwitches.length, "section")} by {GROUP_BY_LABELS[groupBy].toLowerCase()}{/if}{#if hasCatalog && pcbNonDefault}, matched for <strong>{app.pcbThicknessMm.toFixed(2)} mm PCB</strong>{/if}
         </span>
         {#if activeFilterTags.length > 0}
           <div class="sw-active-tags">
@@ -595,9 +583,6 @@
               <button type="button" class="sw-section-head" aria-expanded={!isCollapsed}
                 onclick={() => toggleGroupCollapsed(grp.id)}>
                 <div class="row gap" style="min-width: 0">
-                  {#if grp.accent}
-                    <span class="sw-section-bar" style:background={grp.accent} aria-hidden="true"></span>
-                  {/if}
                   <div class="sw-section-titles">
                     <span class="sw-section-title">{grp.title}</span>
                     {#if grp.subtitle}
@@ -659,7 +644,7 @@
     align-items: center;
     gap: 7px;
     padding: 6px 10px;
-    border-radius: 9px;
+    border-radius: var(--radius-s);
     border: 1px solid var(--line);
     background: var(--panel-2);
     cursor: pointer;
@@ -683,18 +668,17 @@
     flex: none;
     display: inline-block;
   }
-
   /* ---- Toolbar & status bar ---- */
   .sw-toolbar {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 8px;
+    gap: 8px 10px;
   }
   .sw-search-wrap {
     position: relative;
-    flex: 1 1 210px;
-    min-width: 180px;
+    flex: 1 1 170px;
+    min-width: 150px;
   }
   .sw-search {
     width: 100%;
@@ -708,7 +692,7 @@
     width: 22px;
     height: 22px;
     border: 0;
-    border-radius: 6px;
+    border-radius: var(--radius-xs);
     background: transparent;
     color: var(--muted);
     cursor: pointer;
@@ -724,26 +708,24 @@
   .sw-select-group {
     display: inline-flex;
     align-items: center;
-    gap: 7px;
-    padding: 2px 3px 2px 10px;
-    border-radius: 9px;
-    border: 1px solid var(--line);
-    background: var(--bg);
+    gap: 6px;
+    min-width: 0;
     max-width: 100%;
   }
   .sw-select-label {
-    font-size: 12px;
-    font-weight: 600;
+    font-size: 12.5px;
+    font-weight: 550;
     color: var(--muted);
     white-space: nowrap;
+    flex: none;
   }
   .sw-select-group select.input {
-    border: 0;
-    background: var(--panel-2);
-    padding: 5px 8px;
-    border-radius: 7px;
+    padding: 6px 10px;
     font-size: 13px;
     cursor: pointer;
+    min-width: 0;
+    max-width: min(200px, 100%);
+    text-overflow: ellipsis;
   }
   .sw-filter-toggle {
     display: inline-flex;
@@ -760,7 +742,7 @@
     min-width: 19px;
     height: 19px;
     padding: 0 5px;
-    border-radius: 99px;
+    border-radius: var(--radius-tag);
     background: var(--accent);
     color: var(--accent-ink);
     font-size: 11px;
@@ -796,7 +778,7 @@
     align-items: center;
     gap: 6px;
     padding: 3px 9px;
-    border-radius: 99px;
+    border-radius: var(--radius-tag);
     border: 1px solid color-mix(in oklab, var(--accent) 55%, var(--line));
     background: var(--accent-soft);
     color: var(--text);
@@ -809,16 +791,14 @@
     filter: brightness(1.08);
   }
 
-  /* ---- Physically separated characteristic sections ---- */
+  /* ---- Hairline-separated switch characteristic sections ---- */
   .sw-sections {
     display: grid;
-    gap: 16px;
+    gap: 12px;
   }
   .sw-section {
-    border-radius: 13px;
-    border: 1px solid var(--line);
-    background: color-mix(in oklab, var(--bg) 62%, var(--panel));
-    overflow: hidden;
+    border-top: 1px solid var(--line);
+    padding-top: 4px;
   }
   .sw-section-head {
     width: 100%;
@@ -826,26 +806,16 @@
     align-items: center;
     justify-content: space-between;
     gap: 12px;
-    padding: 12px 15px;
+    padding: 8px 4px;
     border: 0;
-    background: color-mix(in oklab, var(--panel-2) 55%, transparent);
-    border-bottom: 1px solid var(--line);
+    border-radius: var(--radius-s);
+    background: transparent;
     text-align: left;
     cursor: pointer;
     transition: background .14s;
   }
-  .sw-section.collapsed .sw-section-head {
-    border-bottom: 0;
-  }
   .sw-section-head:hover {
-    background: var(--panel-2);
-  }
-  .sw-section-bar {
-    width: 4px;
-    align-self: stretch;
-    min-height: 24px;
-    border-radius: 99px;
-    flex: none;
+    background: color-mix(in oklab, var(--panel-2) 60%, transparent);
   }
   .sw-section-titles {
     display: flex;
@@ -863,28 +833,21 @@
     color: var(--muted);
   }
   .sw-section-count {
-    font-size: 12px;
-    font-weight: 600;
+    font-size: 12.5px;
     color: var(--muted);
-    padding: 3px 9px;
-    border-radius: 99px;
-    background: var(--bg);
-    border: 1px solid var(--line);
     white-space: nowrap;
     font-variant-numeric: tabular-nums;
   }
   .sw-section-body {
-    padding: 14px;
+    padding: 6px 0 8px;
   }
   .sw-empty {
     display: grid;
     gap: 8px;
     justify-items: center;
     text-align: center;
-    padding: 36px 18px;
-    border-radius: 12px;
-    border: 1px dashed var(--line);
-    background: var(--bg);
+    padding: 32px 18px;
+    border-top: 1px solid var(--line);
   }
   .sw-empty p {
     margin: 0 0 4px;
@@ -892,8 +855,8 @@
   }
   .sw-grid {
     display: grid;
-    gap: 12px;
-    grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+    gap: 10px;
+    grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr));
   }
   .sw-add-card {
     display: flex;
@@ -901,28 +864,27 @@
     align-items: center;
     justify-content: center;
     text-align: center;
-    gap: 8px;
-    min-height: 190px;
-    padding: 20px;
-    border-radius: 12px;
-    border: 2px dashed var(--line);
-    background: color-mix(in oklab, var(--panel-2) 45%, transparent);
+    gap: 6px;
+    min-height: 180px;
+    padding: 18px;
+    border-radius: var(--radius);
+    border: 1px dashed var(--line);
+    background: transparent;
     cursor: pointer;
-    transition: border-color .15s, background .15s, transform .12s;
+    transition: border-color .15s, background .15s;
   }
   .sw-add-card:hover {
     border-color: var(--accent);
     background: var(--accent-soft);
-    transform: translateY(-1px);
   }
   .sw-add-banner {
     display: flex;
     align-items: center;
-    gap: 14px;
-    padding: 14px 16px;
-    border-radius: 12px;
-    border: 1.5px dashed var(--line);
-    background: color-mix(in oklab, var(--panel-2) 45%, transparent);
+    gap: 12px;
+    padding: 12px 14px;
+    border-radius: var(--radius);
+    border: 1px dashed var(--line);
+    background: transparent;
     cursor: pointer;
     transition: border-color .15s, background .15s;
   }
@@ -931,22 +893,19 @@
     background: var(--accent-soft);
   }
   .sw-add-plus {
-    width: 42px;
-    height: 42px;
-    border-radius: 50%;
+    width: 32px;
+    height: 32px;
     display: grid;
     place-items: center;
-    font-size: 26px;
+    font-size: 24px;
     font-weight: 500;
     line-height: 1;
     color: var(--accent);
-    border: 1.5px dashed var(--accent);
-    background: var(--bg);
     flex: none;
   }
   .sw-add-plus.small-plus {
-    width: 34px;
-    height: 34px;
-    font-size: 21px;
+    width: 26px;
+    height: 26px;
+    font-size: 20px;
   }
 </style>

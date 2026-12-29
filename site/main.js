@@ -92,27 +92,24 @@ function draw() {
 
   const actuation = +slider.value;
   if (history.length > 1) {
-    const fill = ctx.createLinearGradient(0, top, 0, bottom);
-    fill.addColorStop(0, "#8b6cff");
-    fill.addColorStop(1, "#2fd5b5");
     ctx.beginPath();
     ctx.moveTo(x(history[0].t), y(0));
     for (const p of history) ctx.lineTo(x(p.t), y(p.depth));
     ctx.lineTo(x(now), y(0));
-    ctx.globalAlpha = .25;
-    ctx.fillStyle = fill;
+    ctx.globalAlpha = .18;
+    ctx.fillStyle = "#3b82f6";
     ctx.fill();
     ctx.globalAlpha = 1;
     ctx.beginPath();
     for (const p of history) ctx.lineTo(x(p.t), y(p.depth));
-    ctx.strokeStyle = fill;
-    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = "#3b82f6";
+    ctx.lineWidth = 2.25;
     ctx.lineJoin = "round";
     ctx.stroke();
   }
 
   ctx.setLineDash([5, 4]);
-  ctx.strokeStyle = "#c9bcff";
+  ctx.strokeStyle = "#93c5fd";
   ctx.lineWidth = 1.25;
   ctx.beginPath();
   ctx.moveTo(left, y(actuation));
@@ -121,8 +118,8 @@ function draw() {
   ctx.setLineDash([]);
 
   // Below it, when each kind of key counts as pressed.
-  lane("fixed", bottom + 10, "#8b92a5", "off");
-  lane("rapid", bottom + 30, "#2fd5b5", "on");
+  lane("fixed", bottom + 10, "#8c93a5", "off");
+  lane("rapid", bottom + 30, "#22b8cf", "on");
 
   function lane(kind, top, colour, label) {
     ctx.fillStyle = colour;

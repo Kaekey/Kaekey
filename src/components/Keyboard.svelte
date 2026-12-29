@@ -1,14 +1,29 @@
+<script module lang="ts">
+  let nextBoardUid = 0;
+</script>
+
 <!-- Draws any keyboard definition. In "select" mode keys can be clicked or dragged across
      to select them (selection lives in app.selection); "view" mode is read-only. -->
 <script lang="ts">
+  import { isRgbLit, rgbCss, type SwitchDisplayMode } from "../lib/key-meta";
   import type { OverlayFn } from "../lib/overlay";
   import { app } from "../lib/state.svelte";
+  import type { CatalogSwitch } from "../lib/switch-catalog-core";
   import type { KeyboardDefinition } from "../lib/types";
   import { inkFor } from "../lib/util";
+  import KeyHoverCard from "./KeyHoverCard.svelte";
+  import SwitchGlyph from "./SwitchGlyph.svelte";
+  import SwitchLedOverlay from "./SwitchLedOverlay.svelte";
 
-  let { def, overlay, mode = "select" }: {
-    def: KeyboardDefinition; overlay?: OverlayFn; mode?: "select" | "view";
+  let { def, overlay, mode = "select", switchDisplay = "none", pageId }: {
+    def: KeyboardDefinition;
+    overlay?: OverlayFn;
+    mode?: "select" | "view";
+    switchDisplay?: SwitchDisplayMode;
+    pageId?: string;
   } = $props();
+
+  const boardUid = ++nextBoardUid;
 
   // Absolute positions in key units, computed once per definition.
   const keys = $derived.by(() => {
@@ -25,12 +40,36 @@
     });
     return out;
   });
+  const keysById = $derived(new Map(keys.map((k) => [k.id, k])));
   const cols = $derived(Math.max(...keys.map((k) => k.x + k.w)));
   const rows = $derived(Math.max(def.layout.length, ...keys.map((k) => k.y + k.h)));
 
   let width = $state(0);
-  const u = $derived(Math.max(26, Math.min(58, Math.floor((width - 40) / cols))));
+  const u = $derived(Math.max(20, Math.min(58, Math.floor((width - 28) / cols))));
+  const compact = $derived(u < 36);
   const selectable = $derived(mode === "select");
+  const showSwitchArt = $derived(switchDisplay !== "none" && !compact);
+
+  // Deduplicate switch SVG geometry on the board into a small <symbol> sprite table
+  // so 80–108 keys reuse 1–4 symbols instead of stamping hundreds of inline paths.
+  const switchSprite = $derived.by(() => {
+    const symbols: CatalogSwitch[] = [];
+    const keySymbol = new Map<string, number>();
+    if (!showSwitchArt) return { symbols, keySymbol };
+    const byId = new Map<string, number>();
+    for (const k of keys) {
+      const sw = app.switchForKey(k.id);
+      if (!sw) continue;
+      let idx = byId.get(sw.id);
+      if (idx === undefined) {
+        idx = symbols.length;
+        symbols.push(sw);
+        byId.set(sw.id, idx);
+      }
+      keySymbol.set(k.id, idx);
+    }
+    return { symbols, keySymbol };
+  });
 
   let frameEl: HTMLDivElement | undefined;
   let boardEl: HTMLDivElement | undefined;
@@ -38,6 +77,10 @@
   const DRAG_THRESHOLD = 6;
   interface MarqueeRect { x: number; y: number; w: number; h: number; removing: boolean; }
   let marquee = $state<MarqueeRect | null>(null);
+
+  // Floating mouse-hover key inspection card (suppressed on touch & during drag).
+  let hover = $state<{ id: string; x: number; y: number } | null>(null);
+  const hoveredKey = $derived(hover && !marquee ? keysById.get(hover.id) ?? null : null);
 
   let pointerId: number | null = null;
   let startX = 0;
@@ -77,7 +120,18 @@
     }
   }
 
+  function updateHoverFromPointer(e: PointerEvent) {
+    if (e.pointerType !== "mouse" || pointerId !== null) {
+      if (hover) hover = null;
+      return;
+    }
+    const btn = (e.target as HTMLElement | null)?.closest<HTMLButtonElement>("button.key[data-id]");
+    const id = btn?.dataset.id ?? null;
+    hover = id ? { id, x: e.clientX, y: e.clientY } : null;
+  }
+
   function onBoardPointerDown(e: PointerEvent) {
+    hover = null;
     if (!selectable || e.button !== 0 || !boardEl || !frameEl) return;
     e.preventDefault();
     const rect = boardEl.getBoundingClientRect();
@@ -97,7 +151,11 @@
   }
 
   function onBoardPointerMove(e: PointerEvent) {
-    if (pointerId === null || e.pointerId !== pointerId) return;
+    if (pointerId === null) {
+      updateHoverFromPointer(e);
+      return;
+    }
+    if (e.pointerId !== pointerId) return;
     const curX = e.clientX - boardOriginX;
     const curY = e.clientY - boardOriginY;
     if (!draggingBox && Math.hypot(curX - startX, curY - startY) >= DRAG_THRESHOLD) {
@@ -131,31 +189,75 @@
   }
 </script>
 
+<svelte:window onscroll={() => (hover = null)} onblur={() => (hover = null)} />
+
 <div class="kb" class:readonly={!selectable} bind:clientWidth={width}>
+  {#if switchSprite.symbols.length}
+    <svg class="sw-sprite" width="0" height="0" aria-hidden="true" focusable="false">
+      <defs>
+        {#each switchSprite.symbols as sw, idx (sw.id)}
+          <symbol id="kb-sw-{boardUid}-{idx}" viewBox="0 0 40 40" fill="none">
+            <SwitchGlyph {sw} />
+          </symbol>
+        {/each}
+      </defs>
+    </svg>
+  {/if}
+
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div class="board-frame" bind:this={frameEl}
     onpointerdown={onBoardPointerDown}
     onpointermove={onBoardPointerMove}
+    onpointerleave={() => (hover = null)}
     onpointerup={(e) => finishPointer(e, false)}
     onpointercancel={(e) => finishPointer(e, true)}>
-    <div class="board" class:compact={u < 36} bind:this={boardEl} role="group" aria-label="{def.name} keys"
+    <div class="board" class:compact bind:this={boardEl} role="group" aria-label="{def.name} keys"
       style:--u="{u}px" style:--cols={cols} style:--rows={rows}>
       {#each keys as k (k.id)}
         {@const o = overlay?.(k.id) ?? {}}
         {@const selected = app.selection.has(k.id)}
-        <button type="button" class="key" data-id={k.id} class:selected class:lit={!!o.bg} class:tinted={!!o.tint}
-          class:has-dot={o.dot} class:has-sw={o.sw}
-          title={o.tooltip ? `${k.title} — ${o.tooltip}` : k.title} aria-pressed={selectable ? selected : undefined}
+        {@const swIdx = showSwitchArt ? switchSprite.keySymbol.get(k.id) : undefined}
+        {@const swObj = swIdx !== undefined ? switchSprite.symbols[swIdx] : undefined}
+        {@const capsOff = switchDisplay === "caps-off" && swIdx !== undefined}
+        {@const swBadge = switchDisplay === "badge" && swIdx !== undefined}
+        {@const ledLit = isRgbLit(o.bg)}
+        <button type="button" class="key" data-id={k.id}
+          class:selected class:lit={!!o.bg} class:tinted={!!o.tint && !capsOff}
+          class:caps-off={capsOff} class:sw-badge={swBadge}
+          class:led-on={capsOff && ledLit}
+          class:led-translucent={capsOff && ledLit && !!swObj?.translucent}
+          class:has-dot={o.dot} class:has-sw={o.sw && !capsOff && !swBadge}
+          aria-label={o.tooltip ? `${k.title}, ${o.tooltip}` : k.title}
+          aria-pressed={selectable ? selected : undefined}
           style:--x={k.x} style:--y={k.y} style:--w={k.w} style:--h={k.h} style:--fill={o.fill ?? 0}
-          style:--key-bg={o.bg ? `rgb(${o.bg.join(",")})` : null} style:--key-ink={o.bg ? inkFor(o.bg) : null}
+          style:--key-bg={rgbCss(o.bg)} style:--key-ink={o.bg ? inkFor(o.bg) : null}
           style:--key-tint={o.tint ?? null}
           onkeydown={(e) => keydown(e, k.id)}>
           <span class="fill"></span>
+          {#if capsOff}
+            {#if k.w >= 2}
+              <span class="key-stabs" aria-hidden="true">
+                <span class="stab"></span>
+                <span class="stab"></span>
+              </span>
+            {/if}
+            <svg class="key-sw-art" viewBox="0 0 40 40" aria-hidden="true" focusable="false">
+              <use href="#kb-sw-{boardUid}-{swIdx}" />
+              <SwitchLedOverlay rgb={o.bg} housingShape={swObj?.housingShape} />
+            </svg>
+          {/if}
           <span class="key-label">{k.label}</span>
-          <span class="sub">{o.sub ?? ""}</span>
+          {#if o.sub}<span class="sub">{o.sub}</span>{/if}
           <span class="dot"></span>
           {#if o.adv}<span class="key-adv">{o.adv}</span>{/if}
-          {#if o.sw}<span class="key-sw"></span>{/if}
+          {#if swBadge}
+            <svg class="key-sw-badge" viewBox="0 0 40 40" aria-hidden="true" focusable="false">
+              <use href="#kb-sw-{boardUid}-{swIdx}" />
+              <SwitchLedOverlay rgb={o.bg} housingShape={swObj?.housingShape} compact />
+            </svg>
+          {:else if o.sw && !capsOff}
+            <span class="key-sw"></span>
+          {/if}
         </button>
       {/each}
       {#if marquee}
@@ -166,3 +268,14 @@
     </div>
   </div>
 </div>
+
+{#if hoveredKey && hover}
+  <KeyHoverCard
+    keyId={hoveredKey.id}
+    label={hoveredKey.label}
+    title={hoveredKey.title}
+    x={hover.x}
+    y={hover.y}
+    {pageId}
+  />
+{/if}

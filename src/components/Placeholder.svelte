@@ -21,7 +21,7 @@
   {#if todo || note}
     <p class="todo-tag">
       {#if todo}<Icon name="code" /><code>TODO({feature})</code>{/if}
-      {#if note}<span class="muted">{todo ? " · " : ""}{note}</span>{/if}
+      {#if note}<span class="muted">{todo ? " " : ""}{note}</span>{/if}
     </p>
   {/if}
 </section>

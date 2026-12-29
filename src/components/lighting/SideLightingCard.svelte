@@ -2,8 +2,8 @@
   import Card from "../Card.svelte";
   import Slider from "../Slider.svelte";
   import Toggle from "../Toggle.svelte";
-  import type { Rgb, SideLightingInfo, SideLightingSettings } from "../../lib/types";
-  import { hexToRgb } from "../../lib/util";
+  import type { SideLightingInfo, SideLightingSettings } from "../../lib/types";
+  import { hexToRgb, rgbToHex as toHex } from "../../lib/util";
 
   interface Props {
     sideInfo: SideLightingInfo | null;
@@ -15,7 +15,6 @@
 
   let { sideInfo, sideError, swatches, onSetSide, onRetry }: Props = $props();
 
-  const toHex = ([r, g, b]: Rgb) => "#" + [r, g, b].map((v) => v.toString(16).padStart(2, "0")).join("");
   const side = $derived(sideInfo?.settings);
   const sideIsStatic = $derived(side?.effect === sideInfo?.staticEffect);
   const sideAlwaysRainbow = $derived(!!(side && sideInfo?.alwaysRainbow?.includes(side.effect)));

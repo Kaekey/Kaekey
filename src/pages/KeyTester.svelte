@@ -151,20 +151,19 @@
 
 <div class="page">
   <FeatureGate feature="telemetry">
-    <Card title="Travel waveform & press debugger"
-      desc="High-rate analog depth graph for the active key (click any key below to lock it for maximum polling speed).">
+    <Card title="Travel waveform & press debugger">
       {#snippet actions()}
         <div class="row gap wrap">
           {#if app.driver?.wireless}
-            <span class="badge off" title="Paced for 2.4 GHz wireless stability — plug in USB for maximum polling rate">2.4G</span>
+            <span class="badge off" title="Paced for 2.4 GHz wireless stability (plug in USB for maximum polling rate)">2.4G</span>
           {/if}
-          <div class="row" role="group" aria-label="Waveform time window">
+          <div class="segmented" role="radiogroup" aria-label="Waveform time window">
             {#each WINDOW_OPTIONS as w (w)}
               <button
                 type="button"
-                class="btn small"
-                class:primary={windowMs === w}
-                class:ghost={windowMs !== w}
+                role="radio"
+                class:active={windowMs === w}
+                aria-checked={windowMs === w}
                 onclick={() => (windowMs = w)}
               >{w / 1000}s</button>
             {/each}
@@ -198,7 +197,7 @@
     </Card>
 
     <div class="grid two">
-      <Card title="Live travel" desc="Press keys to see how far each one moves, in millimetres.">
+      <Card title="Live travel">
         <div class="feedback">
           {#each top(app.telemetry) as [id, v] (id)}
             <button type="button" class="meter-btn" class:active={watchedId === id} onclick={() => inspectKey(id)}>
@@ -209,7 +208,7 @@
           {/each}
         </div>
       </Card>
-      <Card title="Peak travel" desc="Deepest press per key since you opened this page.">
+      <Card title="Peak travel">
         {#snippet actions()}
           <button class="btn small ghost" onclick={() => { app.peaks = {}; clearWave(); }}>Reset</button>
         {/snippet}

@@ -11,9 +11,9 @@
     type SoundProfile,
   } from "../../lib/switch-catalog-core";
   import { toast } from "../../lib/toasts.svelte";
-  import { plural } from "../../lib/util";
+  import { fmt, plural } from "../../lib/util";
 
-  const STEM_SWATCHES = ["#3ddc97", "#22d3ee", "#8b6cff", "#f43f5e", "#fb923c", "#facc15", "#f8fafc", "#1e293b"];
+  const STEM_SWATCHES = ["#3ddc97", "#22d3ee", "#3b82f6", "#f43f5e", "#fb923c", "#facc15", "#f8fafc", "#1e293b"];
   const HOUSING_SWATCHES = ["#e2e8f0", "#efe7d6", "#1e293b", "#d1fae5", "#fce7f3", "#dbeafe", "#fef3c7", "#dc2626"];
 
   interface Props {
@@ -33,7 +33,7 @@
   let customForce = $state("");
   let customSound = $state<SoundProfile>("creamy");
   let customPolarity = $state<MagnetPolarity>("N-down");
-  let customColor = $state("#8b6cff");
+  let customColor = $state("#3b82f6");
   let customHousingColor = $state("#e2e8f0");
   let customTranslucent = $state(true);
   let customBoxStem = $state(true);
@@ -178,11 +178,11 @@
       <div class="row gap">
         <span class="sw-dot" style:background={presetAccentColor(customMatch.presetId, nativePresets)}></span>
         <span>
-          Recommended firmware preset{pcbNonDefault ? ` (@ ${app.pcbThicknessMm.toFixed(2)} mm PCB)` : ""}:
-          <strong>#{customMatch.presetId} · {customMatch.presetName}</strong>
+          Recommended firmware preset{pcbNonDefault ? ` (${fmt(app.pcbThicknessMm)} mm PCB)` : ""}:
+          <strong>#{customMatch.presetId} {customMatch.presetName}</strong>
         </span>
       </div>
-      <span class="badge" class:ok={customMatch.quality !== "approx"} class:todo={customMatch.quality === "approx"}>
+      <span class="sw-score" class:approx={customMatch.quality === "approx"}>
         {customMatch.score}% match ({customMatch.quality === "close" ? "Close" : "Approximate"})
       </span>
     </div>
@@ -213,10 +213,9 @@
   .sw-custom-form {
     display: grid;
     gap: 12px;
-    padding: 16px;
-    border-radius: 12px;
-    border: 1px dashed var(--accent);
-    background: color-mix(in oklab, var(--accent) 6%, var(--bg));
+    padding: 14px 0;
+    border-top: 1px solid var(--line);
+    border-bottom: 1px solid var(--line);
   }
   .sw-custom-visuals {
     display: flex;
@@ -233,17 +232,24 @@
     height: 24px;
     padding: 0;
     border: 1px solid var(--line);
-    border-radius: 6px;
+    border-radius: var(--radius-xs);
     background: transparent;
     cursor: pointer;
   }
   .sw-match-preview {
     display: grid;
     gap: 6px;
-    padding: 10px 12px;
-    border-radius: 9px;
-    border: 1px solid var(--line);
-    background: var(--panel);
+    padding-top: 10px;
+    border-top: 1px solid color-mix(in oklab, var(--line) 70%, transparent);
+  }
+  .sw-score {
+    font-size: 12px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    color: var(--muted);
+  }
+  .sw-score.approx {
+    color: var(--warn);
   }
   .active-swatch {
     border-color: #fff;

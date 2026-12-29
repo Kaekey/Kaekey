@@ -21,9 +21,11 @@
     swatches: readonly string[];
     /** Optional grid cards placed between the Wave card and the desktop Screen/Audio visualizer cards. */
     afterWave?: Snippet;
+    /** Notifies parent when any live visualizer starts or stops streaming. */
+    onLiveChange?: (running: boolean) => void;
   }
 
-  let { swatches, afterWave }: Props = $props();
+  let { swatches, afterWave, onLiveChange }: Props = $props();
 
   const centers = $derived(keyCenters(app.def!.layout));
 
@@ -37,7 +39,7 @@
   let waveSpeed = $state(0.8);        // cycles per second
   let waveBrightness = $state(100);   // percent
   let waveRainbow = $state(true);
-  let waveColor = $state("#7c5cff");
+  let waveColor = $state("#3b82f6");
 
   // Screen Color Sync (Ambilight) controls
   let screenBrightness = $state(100); // percent
@@ -63,7 +65,10 @@
 
   const controller = new LiveRgbController({
     getDriver: () => app.driver,
-    onModeChange: (m) => { liveMode = m; },
+    onModeChange: (m) => {
+      liveMode = m;
+      onLiveChange?.(m !== "none");
+    },
     onLiveColors: (colors) => { app.liveColors = colors; },
     onRelease: async (prevMode, toastLabel) => {
       const msg = toastLabel ?? (
@@ -237,8 +242,7 @@
 </script>
 
 <FeatureGate feature="rgb_live">
-  <Card title="Live angled wave (360°)"
-    desc="Stream a wave at any angle (0°–359°) directly to the keyboard's RAM while this page is open.">
+  <Card title="Live angled wave (360°)">
     {#snippet actions()}
       <div class="row gap">
         {#if waveRunning}<span class="badge ok">Live</span>{/if}
@@ -281,7 +285,7 @@
         {/each}
       </div>
     {/if}
-    <p class="note">Hold Shift while dragging the dial for 15° steps. Stopping restores your saved keyboard effect.{#if app.driver?.wireless} In 2.4 GHz mode, live frame rate is paced for wireless stability — plug in USB for ~20 FPS.{/if}</p>
+    <p class="note">Hold Shift while dragging the dial for 15° steps. Stopping restores your saved keyboard effect.{#if app.driver?.wireless} In 2.4 GHz mode, live frame rate is paced for wireless stability; plug in USB for ~20 FPS.{/if}</p>
   </Card>
 </FeatureGate>
 
@@ -290,8 +294,7 @@
 <!-- Screen sync and the audio visualizer capture natively: desktop app only. -->
 {#if desktop}
   <FeatureGate feature="rgb_live">
-    <Card title="Screen colour sync (Ambilight)"
-      desc="Mirror the colours on your screen onto your keyboard keys in real time.">
+    <Card title="Screen colour sync (Ambilight)">
       {#snippet actions()}
         <div class="row gap">
           <span class="badge exp">Experimental</span>
@@ -312,13 +315,12 @@
       </div>
       <p class="note">{!capture.screen ? "Not available on this operating system yet. "
         : capture.screenPicker ? "Your system asks which screen to share (on some desktops only the first time). "
-        : "Mirrors your main display. "}Processed locally on your computer — no video ever leaves your machine. Stopping restores your saved effect.{#if app.driver?.wireless} In 2.4 GHz mode, live frame rate is paced for wireless stability — plug in USB for ~20 FPS.{/if}</p>
+        : "Mirrors your main display. "}Processed locally on your computer; no video leaves your machine. Stopping restores your saved effect.{#if app.driver?.wireless} In 2.4 GHz mode, live frame rate is paced for wireless stability; plug in USB for ~20 FPS.{/if}</p>
     </Card>
   </FeatureGate>
 
   <FeatureGate feature="rgb_live">
-    <Card title="Audio visualizer"
-      desc="React to music or voice in real time: whatever your computer is playing, or your microphone.">
+    <Card title="Audio visualizer">
       {#snippet actions()}
         <div class="row gap wrap">
           <span class="badge exp">Experimental</span>
@@ -369,7 +371,7 @@
       {/if}
       <p class="note">{capture.system || capture.mic
         ? "System audio follows your default output device; Mic uses your default input. "
-        : "Not available on this operating system yet. "}Stopping restores your saved effect.{#if app.driver?.wireless} In 2.4 GHz mode, live frame rate is paced for wireless stability — plug in USB for ~24 FPS.{/if}</p>
+        : "Not available on this operating system yet. "}Stopping restores your saved effect.{#if app.driver?.wireless} In 2.4 GHz mode, live frame rate is paced for wireless stability (plug in USB for ~24 FPS).{/if}</p>
     </Card>
   </FeatureGate>
 {/if}

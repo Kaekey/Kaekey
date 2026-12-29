@@ -27,7 +27,7 @@
     <label class="num-wrap">
       <input type="number" class="num" {min} {max} {step} aria-label="{label} value" {disabled}
         value={v.toFixed(decimals)} onchange={fromNumberBox} />
-      <span class="unit">{unit}</span>
+      {#if unit}<span class="unit">{unit}</span>{/if}
     </label>
   </div>
   {#if ends}<div class="slider-ends"><span>{ends[0]}</span><span>{ends[1]}</span></div>{/if}

@@ -3,6 +3,7 @@
 // Framework-free with explicit .ts imports so Node tests can exercise it directly.
 
 import type { KeyDef, KeyMap, Rgb } from "./types.ts";
+import { hslToRgb } from "./util.ts";
 
 export interface KeyPoint {
   id: string;
@@ -21,14 +22,6 @@ export interface WaveOptions {
   color: Rgb;
   /** Output brightness scale in [0, 1] (default 1). */
   brightness?: number;
-}
-
-function hslToRgbLocal(hue: number, s: number, l: number): Rgb {
-  const h = ((hue % 360) + 360) % 360;
-  const k = (n: number) => (n + h / 30) % 12;
-  const a = s * Math.min(l, 1 - l);
-  const f = (n: number) => l - a * Math.max(-1, Math.min(k(n) - 3, Math.min(9 - k(n), 1)));
-  return [Math.round(f(0) * 255), Math.round(f(8) * 255), Math.round(f(4) * 255)];
 }
 
 /** Extract each key's 2D centre coordinates (in keycap units) from a keyboard layout. */
@@ -100,7 +93,7 @@ export function renderAngledWave(points: KeyPoint[], opts: WaveOptions): KeyMap<
     const norm = (projs[i] - minP) / span; // 0 at tail, 1 at head along direction vector
     if (opts.rainbow) {
       const hue = (norm - phase) * 360;
-      const [r, g, b] = hslToRgbLocal(hue, 1, 0.5);
+      const [r, g, b] = hslToRgb(hue, 1, 0.5);
       out[points[i].id] = [Math.round(r * bright), Math.round(g * bright), Math.round(b * bright)];
     } else {
       const wave = 0.5 + 0.5 * Math.cos(2 * Math.PI * (norm - phase));

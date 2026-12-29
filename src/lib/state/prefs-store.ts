@@ -1,7 +1,16 @@
 // Browser preference storage helpers with transparent `kaekey.*` / legacy `viber.*` migration.
 // Framework-free so every persistence helper can be unit-tested in Node with an injected storage.
 
-import { DEFAULT_APPEARANCE, normalizeHex, type AppearancePrefs } from "../appearance.ts";
+import {
+  DEFAULT_APPEARANCE,
+  normalizeAccentMode,
+  normalizeCornerStyle,
+  normalizeGradientAngle,
+  normalizeGradientId,
+  normalizeHex,
+  type AppearancePrefs,
+} from "../appearance.ts";
+import { normalizeSwitchView, type SwitchViewMode } from "../key-meta.ts";
 import { STANDARD_PCB_MM, clampPcbThickness, type CatalogSwitch } from "../switch-catalog-core.ts";
 
 export interface StorageBackend {
@@ -65,11 +74,18 @@ export function readAppearancePrefs(store: PrefsStore): AppearancePrefs {
     const raw = store.get("appearance");
     const parsed = raw ? JSON.parse(raw) : null;
     if (!parsed || typeof parsed !== "object") return { ...DEFAULT_APPEARANCE };
+    const legacyGrad = parsed.accentMode === undefined && parsed.gradients === true;
     return {
+      accentMode: legacyGrad ? "gradient" : normalizeAccentMode(parsed.accentMode),
       accentId: parsed.accentId ?? DEFAULT_APPEARANCE.accentId,
       customAccent: normalizeHex(parsed.customAccent, DEFAULT_APPEARANCE.customAccent),
+      gradientId: normalizeGradientId(parsed.gradientId),
+      customGradientFrom: normalizeHex(parsed.customGradientFrom, DEFAULT_APPEARANCE.customGradientFrom),
+      customGradientTo: normalizeHex(parsed.customGradientTo, DEFAULT_APPEARANCE.customGradientTo),
+      customGradientAngle: normalizeGradientAngle(parsed.customGradientAngle),
       surfaceId: parsed.surfaceId ?? DEFAULT_APPEARANCE.surfaceId,
       customBg: normalizeHex(parsed.customBg, DEFAULT_APPEARANCE.customBg),
+      corners: normalizeCornerStyle(parsed.corners),
     };
   } catch {
     return { ...DEFAULT_APPEARANCE };
@@ -80,9 +96,23 @@ export function mergeAppearancePrefs(current: AppearancePrefs, patch: Partial<Ap
   return {
     ...current,
     ...patch,
+    accentMode: normalizeAccentMode(patch.accentMode ?? current.accentMode),
     customAccent: normalizeHex(patch.customAccent ?? current.customAccent, DEFAULT_APPEARANCE.customAccent),
+    gradientId: normalizeGradientId(patch.gradientId ?? current.gradientId),
+    customGradientFrom: normalizeHex(patch.customGradientFrom ?? current.customGradientFrom, DEFAULT_APPEARANCE.customGradientFrom),
+    customGradientTo: normalizeHex(patch.customGradientTo ?? current.customGradientTo, DEFAULT_APPEARANCE.customGradientTo),
+    customGradientAngle: normalizeGradientAngle(patch.customGradientAngle ?? current.customGradientAngle),
     customBg: normalizeHex(patch.customBg ?? current.customBg, DEFAULT_APPEARANCE.customBg),
+    corners: normalizeCornerStyle(patch.corners ?? current.corners),
   };
+}
+
+export function readSwitchView(store: PrefsStore): SwitchViewMode {
+  return normalizeSwitchView(store.get("switchView"));
+}
+
+export function writeSwitchView(store: PrefsStore, mode: SwitchViewMode): void {
+  store.set("switchView", mode === "caps-off" ? null : mode);
 }
 
 export function readCustomSwitches(store: PrefsStore): CatalogSwitch[] {

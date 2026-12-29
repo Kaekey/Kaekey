@@ -7,8 +7,8 @@
   import { APPEARANCE_CSS_KEYS, computeAppearance } from "./lib/appearance";
   import { DRIVERS, watchHidPlugIn } from "./lib/drivers/registry";
   import { keyGroupsFor, matchingSettingKeys, type MatchScope } from "./lib/key-groups";
+  import { resolveSwitchDisplay, SWITCH_VIEW_OPTIONS } from "./lib/key-meta";
   import { desktop, onQuitRequested, RELEASES_URL, setCloseToTray, setTrayStatus } from "./lib/platform";
-  import { pwa } from "./lib/pwa.svelte";
   import { route } from "./lib/router.svelte";
   import { app } from "./lib/state.svelte";
   import { startTelemetryPolling } from "./lib/state/telemetry";
@@ -17,7 +17,10 @@
 
   const page = $derived(PAGES.find((p) => p.id === route.id) ?? PAGES[0]);
   const showKeyboard = $derived(app.connected && page.keyboard !== "hidden");
-  const rail = $derived(page.id === "settings" || page.id === "help" ? page.id : "keyboard");
+  const hasSwitchView = $derived(
+    app.connected && (app.driver?.switchTypes.length ?? 0) > 0,
+  );
+  const switchDisplay = $derived(resolveSwitchDisplay(app.switchView, hasSwitchView, page.id));
   const keyGroups = $derived(app.def ? keyGroupsFor(app.def) : []);
   const matchScope = $derived<MatchScope>(
     page.id === "switches" ? "switch"
@@ -139,6 +142,8 @@
     }
     if (resolved.forcedScheme) root.style.colorScheme = resolved.forcedScheme;
     else root.style.removeProperty("color-scheme");
+    if (resolved.gradients) root.dataset.gradients = "on";
+    else delete root.dataset.gradients;
 
     const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
     if (meta) meta.content = resolved.themeColor;
@@ -223,30 +228,30 @@
 <svelte:window onkeydown={shortcuts} />
 
 <div class="app" class:nav-collapsed={app.navCollapsed}>
-  <nav class="rail" aria-label="Main">
-    <div class="logo" role="img" aria-label="Kaekey"><svg viewBox="121 121 270 270" aria-hidden="true"><path d="M302.1 216.9C313.4 229.7 327.1 247.3 332.6 258.8L358.8 243.2C352.3 231.5 338 215 326.5 203ZM183.8 203.7C178.6 216.3 167.1 231 154 239.5C160.1 243.6 170.1 251.9 175.8 257.5C190.5 246.9 204.2 229.1 213.1 211.5ZM239.4 152.6V169.8H158.8V198.7H225.1C224.8 214.7 220.7 234.3 196.6 248.6C202.3 252.5 210.5 259.7 216.1 265.8C203.3 278.2 184.7 289.2 158.2 297.3C164.7 302 173.8 313.3 177.7 320.7C189.2 316.2 199.4 311.4 208.5 306.2C213.1 311.4 218.1 316.4 223.5 320.7C202 326.1 177.5 329.4 151 330.9C156.4 337.7 163.4 351.6 165.8 359.4C197.9 356.1 228.5 350.3 254.8 340C278.3 350.5 306.9 356.1 342.5 358.5C346.4 349.8 354.5 336.1 361 328.8C334.3 327.9 311.1 325.5 291.3 320.9C306.5 310.3 319.1 297 328.2 280.5L307.6 267.1L302.4 268.2H252.9L257.8 261.6V262.1C270.2 262.1 280.2 261.9 288.5 257.5C297.2 253.2 298.9 245.8 298.9 233V198.7H353.4V169.8H272V152.6ZM268.3 198.7V232.1C268.3 234.3 267.6 234.7 265.2 234.7C262.8 234.7 255 234.7 249.2 234.5C252.4 241.2 255.7 250.6 257.2 258.4L237.4 254.5C251.8 236.9 254.2 216 254.4 198.7ZM234 292.7H280.6C273.9 299 265.9 304.2 256.8 308.8C247.9 304.2 240.3 299 234 292.7Z" fill="currentColor"/></svg></div>
-    <a class="rail-btn" class:active={rail === "keyboard"} href="#/quick"><Icon name="keyboard" /><span>Keyboard</span></a>
-    <a class="rail-btn" class:active={rail === "settings"} href="#/settings"><Icon name="settings" /><span>Settings</span></a>
-    <div class="rail-spacer"></div>
-    <a class="rail-btn" class:active={rail === "help"} href="#/help"><Icon name="help" /><span>Help</span></a>
-  </nav>
-
-  <aside class="sidebar" aria-label="Keyboard configuration">
+  <aside class="sidebar" aria-label="Navigation">
     <div class="sidebar-head">
-      <span class="sidebar-title">Configuration</span>
-      <button class="icon-btn collapse" aria-label={app.navCollapsed ? "Expand sidebar" : "Collapse sidebar"}
-        onclick={() => app.toggleNav()}><Icon name="sidebar" /></button>
+      <a class="brand" href="#/quick" aria-label="Kaekey">
+        <span class="logo" aria-hidden="true"><svg viewBox="121 121 270 270"><path d="M302.1 216.9C313.4 229.7 327.1 247.3 332.6 258.8L358.8 243.2C352.3 231.5 338 215 326.5 203ZM183.8 203.7C178.6 216.3 167.1 231 154 239.5C160.1 243.6 170.1 251.9 175.8 257.5C190.5 246.9 204.2 229.1 213.1 211.5ZM239.4 152.6V169.8H158.8V198.7H225.1C224.8 214.7 220.7 234.3 196.6 248.6C202.3 252.5 210.5 259.7 216.1 265.8C203.3 278.2 184.7 289.2 158.2 297.3C164.7 302 173.8 313.3 177.7 320.7C189.2 316.2 199.4 311.4 208.5 306.2C213.1 311.4 218.1 316.4 223.5 320.7C202 326.1 177.5 329.4 151 330.9C156.4 337.7 163.4 351.6 165.8 359.4C197.9 356.1 228.5 350.3 254.8 340C278.3 350.5 306.9 356.1 342.5 358.5C346.4 349.8 354.5 336.1 361 328.8C334.3 327.9 311.1 325.5 291.3 320.9C306.5 310.3 319.1 297 328.2 280.5L307.6 267.1L302.4 268.2H252.9L257.8 261.6V262.1C270.2 262.1 280.2 261.9 288.5 257.5C297.2 253.2 298.9 245.8 298.9 233V198.7H353.4V169.8H272V152.6ZM268.3 198.7V232.1C268.3 234.3 267.6 234.7 265.2 234.7C262.8 234.7 255 234.7 249.2 234.5C252.4 241.2 255.7 250.6 257.2 258.4L237.4 254.5C251.8 236.9 254.2 216 254.4 198.7ZM234 292.7H280.6C273.9 299 265.9 304.2 256.8 308.8C247.9 304.2 240.3 299 234 292.7Z" fill="currentColor"/></svg></span>
+        <span class="brand-name">Kaekey</span>
+      </a>
+      <div class="sidebar-head-actions">
+        <a class="icon-btn mobile-only" class:active={page.id === "settings"} href="#/settings" aria-label="Settings"><Icon name="settings" /></a>
+        <a class="icon-btn mobile-only" class:active={page.id === "help"} href="#/help" aria-label="Help"><Icon name="help" /></a>
+        <button class="icon-btn collapse" aria-label="Collapse sidebar" onclick={() => app.toggleNav()}><Icon name="sidebar" /></button>
+      </div>
     </div>
+
     <button class="device-card" class:connected={app.connected} aria-haspopup="dialog"
       onclick={() => (app.deviceDialogOpen = true)}>
-      <span class="device-thumb" aria-hidden="true"><span></span><span></span><span></span></span>
+      <span class="device-state" aria-hidden="true"></span>
       <span class="device-text">
-        <small class="muted">{app.connected ? app.driverEntry?.label : "Choose a device"}</small>
         <strong>{app.def?.name ?? "No keyboard"}</strong>
+        <small class="muted">{app.connected ? app.driverEntry?.label : "Choose a device"}</small>
       </span>
       <span class="chev" aria-hidden="true"><Icon name="chevron" /></span>
     </button>
-    <div class="nav">
+
+    <nav class="nav" aria-label="Keyboard pages">
       {#each NAV_GROUPS as group}
         <div class="nav-group">
           <p class="nav-title">{group}</p>
@@ -255,30 +260,37 @@
           {/each}
         </div>
       {/each}
-    </div>
-    <div class="sidebar-foot-wrap">
+    </nav>
+
+    <div class="sidebar-util">
+      <a href="#/settings" class="nav-item" class:active={page.id === "settings"}><Icon name="settings" /><span>Settings</span></a>
+      <a href="#/help" class="nav-item" class:active={page.id === "help"}><Icon name="help" /><span>Help</span></a>
       {#if !desktop}
-        <a class="btn small sidebar-download" href={RELEASES_URL} target="_blank" rel="noopener">
-          <Icon name="download" /><span>Download desktop app</span>
+        <a class="nav-item sidebar-download" href={RELEASES_URL} target="_blank" rel="noopener">
+          <Icon name="download" /><span>Desktop app</span>
         </a>
       {/if}
-      <p class="sidebar-foot muted">Kaekey · 変えキー{pwa.offlineReady ? " · offline ready" : ""}</p>
     </div>
   </aside>
 
-  <main class="main">
+  <div class="main-shell">
     <header class="topbar">
-      {#if app.profiles}
-        <label class="profile">
-          <span class="profile-dot" aria-hidden="true"></span>
-          <select aria-label="Active profile" value={app.profiles.active}
-            onchange={(e) => app.switchProfile(+e.currentTarget.value)}>
-            {#each app.profiles.names as _, i}<option value={i}>{app.profileName(i)}</option>{/each}
-          </select>
-        </label>
-      {:else}
-        <span class="profile muted"><span class="profile-dot" aria-hidden="true"></span>{app.connected ? "Single profile" : "—"}</span>
-      {/if}
+      <div class="topbar-left">
+        {#if app.navCollapsed}
+          <button class="icon-btn" aria-label="Expand sidebar" onclick={() => app.toggleNav()}><Icon name="sidebar" /></button>
+        {/if}
+        {#if app.profiles}
+          <label class="profile">
+            <span class="profile-dot" aria-hidden="true"></span>
+            <select aria-label="Active profile" value={app.profiles.active}
+              onchange={(e) => app.switchProfile(+e.currentTarget.value)}>
+              {#each app.profiles.names as _, i}<option value={i}>{app.profileName(i)}</option>{/each}
+            </select>
+          </label>
+        {:else}
+          <span class="profile muted"><span class="profile-dot" aria-hidden="true"></span>{app.connected ? "Single profile" : "No device"}</span>
+        {/if}
+      </div>
       <div class="topbar-actions">
         {#if app.connected && app.save.state !== "idle"}
           <div class="save-pill {app.save.state}" role="status" aria-live="polite"
@@ -292,7 +304,7 @@
               <span>Writing…</span>
             {:else if app.save.state === "saved"}
               <Icon name="check" />
-              <span>Saved to keyboard</span>
+              <span>Saved</span>
             {:else}
               <Icon name="alert" />
               <span>Save failed</span>
@@ -305,10 +317,11 @@
         {/if}
         {#if app.connected && (batteryPct != null || connectionBadge)}
           <a class="status-pill {batteryTone}" href="#/settings"
-            title={[connectionInfo, batteryRaw ? `Battery ${batteryRaw}` : null].filter(Boolean).join(" · ")}>
+            title={[connectionInfo, batteryRaw ? `Battery ${batteryRaw}` : null].filter(Boolean).join(", ")}>
             {#if batteryPct != null}
               <Icon name="battery" />
-              <span>{batteryPct}%{batteryCharging ? " ⚡" : ""}</span>
+              <span>{batteryPct}%</span>
+              {#if batteryCharging}<Icon name="bolt" />{/if}
             {/if}
             {#if connectionBadge}
               <span class="status-conn">{connectionBadge}</span>
@@ -322,25 +335,53 @@
         </button>
         <button class="icon-btn" aria-label="Redo" disabled={!app.future.length} onclick={() => app.redo()}
           title={app.future.length ? `Redo: ${app.future.at(-1)!.label} (Ctrl+Shift+Z)` : "Nothing to redo"}><Icon name="redo" /></button>
-        {#if app.connected}<button class="btn ghost" onclick={() => app.disconnect()}>Disconnect</button>{/if}
+        {#if app.connected}<button class="btn small ghost" onclick={() => app.disconnect()}>Disconnect</button>{/if}
       </div>
     </header>
 
+    <main class="main">
+
     {#if showKeyboard && app.def}
       <section class="kb-area" aria-label="Keyboard">
-        <Keyboard def={app.def} overlay={page.overlay} mode={page.keyboard === "select" ? "select" : "view"} />
-        {#if page.keyboard === "select" && keyGroups.length}
-          <div class="select-bar" role="toolbar" aria-label="Quick key selection">
-            {#each keyGroups as grp (grp.id)}
-              <button type="button" class="sel-chip" class:active={isGroupActive(grp.keys)}
-                title="Select {grp.label} ({grp.keys.length} keys · Shift+click to add/remove)"
-                onclick={(e) => pickGroup(grp.keys, e.shiftKey)}>{grp.label}</button>
-            {/each}
-            <span class="select-sep" aria-hidden="true"></span>
-            <button type="button" class="sel-chip" disabled={!app.selection.size || !app.settings}
-              title={matchScopeTitle} onclick={selectSameSettings}>Same settings</button>
-            <button type="button" class="sel-chip" disabled={!app.selection.size}
-              title="Invert current selection" onclick={invertSelection}>Invert</button>
+        <Keyboard
+          def={app.def}
+          overlay={page.overlay}
+          mode={page.keyboard === "select" ? "select" : "view"}
+          {switchDisplay}
+          pageId={page.id}
+        />
+        {#if (page.keyboard === "select" && keyGroups.length) || hasSwitchView}
+          <div class="kb-controls">
+            {#if page.keyboard === "select" && keyGroups.length}
+              <div class="select-bar" role="toolbar" aria-label="Quick key selection">
+                {#each keyGroups as grp (grp.id)}
+                  <button type="button" class="sel-chip" class:active={isGroupActive(grp.keys)}
+                    title="Select {grp.label} ({grp.keys.length} keys, Shift+click to add or remove)"
+                    onclick={(e) => pickGroup(grp.keys, e.shiftKey)}>{grp.label}</button>
+                {/each}
+                <span class="select-sep" aria-hidden="true"></span>
+                <button type="button" class="sel-chip" disabled={!app.selection.size || !app.settings}
+                  title={matchScopeTitle} onclick={selectSameSettings}>Same settings</button>
+                <button type="button" class="sel-chip" disabled={!app.selection.size}
+                  title="Invert current selection" onclick={invertSelection}>Invert</button>
+              </div>
+            {/if}
+            {#if hasSwitchView}
+              <div class="kb-view-bar" role="group" aria-label="Switch graphics view">
+                <span class="kb-view-label">Switch view</span>
+                <div class="segmented kb-view-seg">
+                  {#each SWITCH_VIEW_OPTIONS as opt (opt.id)}
+                    <button
+                      type="button"
+                      class:active={app.switchView === opt.id}
+                      aria-pressed={app.switchView === opt.id}
+                      title={opt.title}
+                      onclick={() => app.setSwitchView(opt.id)}
+                    >{opt.label}</button>
+                  {/each}
+                </div>
+              </div>
+            {/if}
           </div>
         {/if}
       </section>
@@ -352,8 +393,6 @@
         <div class="row gap">
           {#if app.selection.size}
             <span class="muted small">{app.selection.size} selected</span>
-          {:else}
-            <span class="muted small">Click or drag box to select</span>
           {/if}
           <button class="btn small" onclick={() => app.selectAll()}>Select all</button>
           <button class="btn small ghost" disabled={!app.selection.size} onclick={() => app.selection.clear()}>Clear</button>
@@ -364,16 +403,14 @@
     {#if app.defsError}
       <EmptyState icon="info" title="Couldn't load keyboard definitions" text={app.defsError} />
     {:else if !app.connected && page.keyboard !== "hidden"}
-      <EmptyState icon="keyboard" title="No keyboard connected"
-        text={desktop
-          ? "Plug in your keyboard and choose it, or pick a demo device to explore."
-          : "Connect your keyboard (Chrome, Edge or another Chromium browser), or pick a demo device to explore."}>
+      <EmptyState icon="keyboard" title="No keyboard connected">
         <button class="btn primary" onclick={() => (app.deviceDialogOpen = true)}>Choose a device</button>
       </EmptyState>
     {:else}
       {#key page.id}<page.component />{/key}
     {/if}
-  </main>
+    </main>
+  </div>
 </div>
 
 <DeviceDialog />

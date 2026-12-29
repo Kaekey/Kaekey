@@ -56,7 +56,7 @@
       if (match) {
         pick(match);
       } else {
-        toast(`“${e.code}” can't be bound here — pick from the list or press another key.`, "info", 2200);
+        toast(`“${e.code}” can't be bound here. Pick from the list or press another key.`, "info", 2200);
       }
     };
     window.addEventListener("keydown", onKeyDown, { capture: true });
@@ -84,7 +84,7 @@
   {#if listening}
     <div class="kp-listen" role="status" aria-live="polite">
       <span class="kp-listen-dot" aria-hidden="true"></span>
-      <span class="kp-listen-text" title="Esc cancels — pick Escape from the list to bind it">Press any key…</span>
+      <span class="kp-listen-text" title="Esc cancels; pick Escape from the list to bind it">Press any key…</span>
       <button type="button" class="kp-listen-cancel" onclick={() => (listening = false)}>Cancel</button>
     </div>
   {:else}

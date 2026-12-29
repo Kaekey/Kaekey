@@ -8,15 +8,17 @@
   import Toggle from "../components/Toggle.svelte";
   import { isAbortError, type Driver } from "../lib/drivers/base";
   import { buildZoneTemplate, type ZoneTemplateId } from "../lib/key-groups";
+  import { isAnimatedLightingPreview, previewSpeedHz, renderLightingPreview } from "../lib/lighting-preview";
   import { saveFile } from "../lib/platform";
   import { app } from "../lib/state.svelte";
   import { toast } from "../lib/toasts.svelte";
   import type {
     EffectDirectionControl, KeyMap, LightingInfo, LightingSettings, Rgb, SideLightingInfo, SideLightingSettings,
   } from "../lib/types";
-  import { hexToRgb, hslToRgb, plural } from "../lib/util";
+  import { hexToRgb, hslToRgb, plural, rgbToHex as toHex } from "../lib/util";
+  import { keyCenters } from "../lib/wave";
 
-  const swatches = ["#ff3b5c", "#ff9f1a", "#ffe14d", "#3ddc84", "#22d3ee", "#7c5cff", "#ff5cf0", "#ffffff"];
+  const swatches = ["#ff3b5c", "#ff9f1a", "#ffe14d", "#3ddc84", "#22d3ee", "#3b82f6", "#ff5cf0", "#ffffff"];
   const ZONE_TEMPLATES: { id: ZoneTemplateId; label: string; title: string }[] = [
     { id: "wasd", label: "WASD accent", title: "Highlight WASD in your chosen colour over a soft complementary base" },
     { id: "gaming", label: "Gaming zones", title: "Highlight WASD, FPS/MOBA ability keys and arrows in two accent tones" },
@@ -26,7 +28,7 @@
     { id: "clear", label: "Clear all (off)", title: "Turn all keys black (off) so you can paint only specific zones" },
   ];
   const allKeys = $derived(app.def!.layout.flat());
-  const toHex = ([r, g, b]: Rgb) => "#" + [r, g, b].map((v) => v.toString(16).padStart(2, "0")).join("");
+  const centers = $derived(keyCenters(app.def!.layout));
 
   const DEFAULT_ANGLE_2WAY: EffectDirectionControl = {
     kind: "angle",
@@ -148,6 +150,68 @@
     if (!ok) sideInfo.settings = before;
   }
 
+  // ---- passive board lighting preview (Static, saved Custom, animated effects) ----
+  let liveStreamRunning = $state(false);
+  let savedCustomColors = $state.raw<KeyMap<Rgb>>({});
+  const hasLiveTakeover = $derived(liveStreamRunning || Object.keys(app.liveColors).length > 0);
+
+  // Read the active saved per-key custom slot from hardware whenever Custom (per-key) is shown.
+  $effect(() => {
+    void app.revision;
+    const drv = app.driver;
+    const slot = customSlot;
+    if (!drv?.has("rgb_effects") || !isCustom) return;
+    const ac = new AbortController();
+    void drv.getKeyColors(slot, ac.signal).then((colors) => {
+      if (!ac.signal.aborted && app.driver === drv) savedCustomColors = colors;
+    }).catch((e) => {
+      if (!ac.signal.aborted && !isAbortError(e)) savedCustomColors = {};
+    });
+    return () => ac.abort();
+  });
+
+  // Drive app.previewColors from the keyboard's active LightingInfo whenever no live takeover is active.
+  $effect(() => {
+    const curInfo = info;
+    const pts = centers;
+    const custom = savedCustomColors;
+    const takeover = hasLiveTakeover;
+    if (!curInfo || !pts.length) {
+      app.previewColors = {};
+      return;
+    }
+    if (takeover) return;
+
+    const snap = $state.snapshot(curInfo);
+    const reducedMotion = typeof window !== "undefined"
+      && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    if (!isAnimatedLightingPreview(snap) || reducedMotion) {
+      app.previewColors = renderLightingPreview(pts, snap, 0, custom);
+      return;
+    }
+
+    let rafId = 0;
+    let phase = 0;
+    let lastTs = performance.now();
+    let lastDraw = 0;
+    const speedHz = previewSpeedHz(snap.settings, snap.maxSpeed);
+
+    const tick = (now: number) => {
+      const dt = Math.min(0.1, Math.max(0, (now - lastTs) / 1000));
+      lastTs = now;
+      phase = (phase + dt * speedHz) % 1;
+      if (now - lastDraw >= 33) {
+        lastDraw = now;
+        app.previewColors = renderLightingPreview(pts, snap, phase, custom);
+      }
+      rafId = requestAnimationFrame(tick);
+    };
+    app.previewColors = renderLightingPreview(pts, snap, 0, custom);
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  });
+
+  $effect(() => () => { app.previewColors = {}; });
   let rgbImportInput = $state<HTMLInputElement | undefined>();
   let copyTargetSlot = $state(1);
   $effect(() => {
@@ -331,7 +395,7 @@
 <div class="page">
   <div class="grid two">
     <FeatureGate feature="rgb_effects">
-      <Card title="Lighting effect" desc="Saved on the keyboard (per profile).">
+      <Card title="Lighting effect">
         {#snippet actions()}
           {#if s}<Toggle label="Lighting on" checked={s.on} onchange={(on) => set({ on }, on ? "Lighting on" : "Lighting off")} />{/if}
         {/snippet}
@@ -411,7 +475,7 @@
     </FeatureGate>
 
     {#if info && s && app.driver?.has("rgb_effects")}
-      <Card title="Colours" desc={isCustom ? "The custom effect shows the per-key colours saved below." : "Colour slots used by the static and animated effects."}>
+      <Card title="Colours">
         <div class="slots">
           {#each s.colors as c, i}
             <label class="slot" class:active={(isStatic && s.staticColor === i) || (!isStatic && s.effectColor === i + 1)}>
@@ -422,7 +486,7 @@
         </div>
         {#if isStatic}
           <span class="label">Static colour</span>
-          <div class="segmented wrap" role="radiogroup" aria-label="Static colour">
+          <div class="segmented color-seg" role="radiogroup" aria-label="Static colour">
             {#each s.colors as _, i}
               <button class:active={s.staticColor === i} role="radio" aria-checked={s.staticColor === i}
                 onclick={() => set({ staticColor: i }, `Static colour ${i + 1}`)}>{i + 1}</button>
@@ -432,7 +496,7 @@
           </div>
         {:else if !isCustom}
           <span class="label">Effect colour</span>
-          <div class="segmented wrap" role="radiogroup" aria-label="Effect colour">
+          <div class="segmented color-seg" role="radiogroup" aria-label="Effect colour">
             <button class:active={s.effectColor === 0} role="radio" aria-checked={s.effectColor === 0}
               onclick={() => set({ effectColor: 0 }, "Rainbow colours")}>Rainbow</button>
             {#each s.colors as _, i}
@@ -448,11 +512,10 @@
       <SideLightingCard {sideInfo} {sideError} {swatches} onSetSide={setSide} onRetry={() => loadSideLighting()} />
     {/if}
 
-    <LiveVisualizerCards bind:this={visualizer} {swatches}>
+    <LiveVisualizerCards bind:this={visualizer} {swatches} onLiveChange={(on) => (liveStreamRunning = on)}>
       {#snippet afterWave()}
         <FeatureGate feature="rgb_live">
-          <Card title="Paint keys"
-            desc="Paint keys instantly. Painted colours are temporary until you save them as the keyboard's per-key colours.">
+          <Card title="Paint keys">
             <div class="row gap">
               <input type="color" aria-label="Colour" bind:value={app.ui.color} />
               <code>{app.ui.color.toUpperCase()}</code>

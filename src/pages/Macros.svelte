@@ -290,7 +290,7 @@
       events = parsed.events;
       repeat = parsed.repeat;
       dirty = true;
-      toast(`Loaded ${plural(parsed.events.length, "event")} into M${activeSlot + 1} — click Save to write to keyboard`, "ok", 2600);
+      toast(`Loaded ${plural(parsed.events.length, "event")} into M${activeSlot + 1}. Click Save to write to keyboard.`, "ok", 2600);
     } catch (err) {
       toast(`Import failed: ${(err as Error).message}`, "error");
     }
@@ -303,7 +303,7 @@
   <SelectionHint what="binding a macro" />
   <FeatureGate feature="macros">
     <div class="grid two">
-      <Card title="Onboard macro slots" desc="Stored directly in keyboard flash ({info?.count ?? macroCodec?.maxSlots ?? 0} slots, {maxBytes} bytes each).">
+      <Card title="Onboard macro slots">
         {#if info}
           <ul class="list macro-slots">
             {#each info.slots as s (s.slot)}
@@ -314,14 +314,14 @@
                     <strong>M{s.slot + 1}</strong>
                     <span class="muted small">
                       {#if s.events.length}
-                        {plural(s.events.length, "event")} · {s.bytesUsed ?? 0} / {info.maxBytes} B
+                        {plural(s.events.length, "event")}, {s.bytesUsed ?? 0} / {info.maxBytes} B
                       {:else}
                         Empty
                       {/if}
                     </span>
                   </div>
                   {#if bound.length}
-                    <span class="badge ok">{bound.map((b) => app.keyName(b.keyId)).join(", ")}</span>
+                    <span class="macro-bound">{bound.map((b) => app.keyName(b.keyId)).join(", ")}</span>
                   {/if}
                 </button>
               </li>
@@ -337,7 +337,7 @@
         {/if}
       </Card>
 
-      <Card title="Edit Macro M{activeSlot + 1}" desc="Record keystrokes live or build a sequence manually, then save and bind it to a key.">
+      <Card title="Edit Macro M{activeSlot + 1}">
         {#if info}
           <div class="row between wrap gap">
             <div class="row gap wrap">
@@ -487,3 +487,13 @@
     </div>
   </FeatureGate>
 </div>
+
+<style>
+  .macro-bound {
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--accent);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+</style>
