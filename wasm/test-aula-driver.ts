@@ -6,7 +6,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { exportBackup, importBackup, validateBackup } from "../src/lib/backup.ts";
+import { BackupValidationError, exportBackup, importBackup, validateBackup } from "../src/lib/backup.ts";
 import {
   ADV,
   AulaCore,
@@ -830,6 +830,35 @@ check("1c. open() populates model, protocol, switches", driver.info().Model === 
   failCloseMock.failNextSend = new Error("USB disconnected");
   await rejects("7c. close() surfaces rgbLiveRelease failure", () => failCloseDriver.close());
   check("7d. transport.close() still ran in finally despite release failure", failCloseMock.closed);
+}
+
+// Reject invalid late sections before applying the earlier actuation step.
+{
+  const t = new MockAulaTransport(def);
+  const d = new AulaDriver(def, t, core, FAST_TIMING);
+  await d.open();
+  const palette = Array.from({ length: 8 }, (): [number, number, number] => [255, 0, 0]);
+  const base = { format: "kaekey-backup", version: 1, keyboardId: def.id, driver: def.driver,
+    keys: { esc: { actuation: 1.4 } } };
+  for (const section of [
+    { lighting: { colors: palette } },
+    { advancedKeys: [{ type: "depth_duel", key: "a", other: "a" }] },
+    { advancedKeys: [{ type: "multi_point", key: "q", codes: [4, 5, 6, 7], depths: [1, 1.5, 2, 3] }] },
+  ]) {
+    const start = t.sent.length;
+    const bad = validateBackup({ ...base, ...section });
+    await rejects("invalid target section " + JSON.stringify(section), () => importBackup(d, bad),
+      e => e instanceof BackupValidationError && !!e.path?.startsWith(section.lighting ? "lighting.colors" : "advancedKeys[0]"));
+    check("only palette discovery allowed", t.sent.slice(start).every(r => r[2] === CMD.prgb && r[4] === 0));
+    check("invalid section leaves Escape untouched", t.getField(keyCode("esc"), FIELD.actuation) === 2000);
+  }
+  const sent = t.sent.length;
+  await rejects("direct setter rejects eight colors", () => d.setLighting({ colors: palette }));
+  await rejects("direct setter rejects non-byte channels", () => d.setLighting({ colors: [[256, 0, 0]] }));
+  check("invalid direct palettes cause no I/O", t.sent.length === sent);
+  await importBackup(d, validateBackup({ ...base, lighting: { colors: palette.slice(0, 7) } }));
+  check("seven colors fit the AULA palette", (await d.getLighting()).settings.colors.every(c => c[0] === 255));
+  await d.close();
 }
 
 // Disabled RT can have zero (unset) distances on the wire.

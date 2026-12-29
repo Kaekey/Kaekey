@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { computeAppearance, DEFAULT_APPEARANCE, isDefaultAppearance, normalizeHex } from "../src/lib/appearance.ts";
-import { cloneProfile, exportBackup, importBackup, validateBackup } from "../src/lib/backup.ts";
+import { BackupValidationError, cloneProfile, exportBackup, importBackup, validateBackup } from "../src/lib/backup.ts";
 import { EpomakerCore, KEY_LIGHT_MODE, MAG_MODE, OS_MODE, SIDE_LIGHT_MODE, SUBOP } from "../src/lib/core/epomaker-core.ts";
 import { EPOMAKER_SWITCH_TYPES, EpomakerDriver } from "../src/lib/drivers/epomaker.ts";
 import { LocalServerDriver } from "../src/lib/drivers/local-server.ts";
@@ -43,7 +43,7 @@ import {
 } from "../src/lib/switch-catalog.ts";
 import { EpomakerDongleTransport } from "../src/lib/transport/epomaker-dongle.ts";
 import type { FeatureReportTransport } from "../src/lib/transport/types.ts";
-import type { KeyboardDefinition } from "../src/lib/types.ts";
+import type { AdvancedKey, KeyboardDefinition } from "../src/lib/types.ts";
 import { keyCenters, renderAngledWave } from "../src/lib/wave.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -345,6 +345,42 @@ eq("info Battery", drv.info().Battery, "92%");
 eq("advertises deadzones, continuous_rt, macros", [
   drv.has("deadzones"), drv.has("continuous_rt"), drv.has("macros"),
 ], [true, true, true]);
+
+// Target-specific backup validation must precede actuation writes and clearing existing bindings.
+{
+  const invalid: AdvancedKey[] = [
+    { type: "socd", key: "a", other: "a", mode: 0 },
+    { type: "combo_burst", key: "q", codes: [4] },
+    { type: "combo_burst", key: "q", codes: [4, 5, 6, 7] },
+    { type: "dks", key: "q", codes: [0, 0, 0, 0], masks: [0, 0, 0, 0], depth: 1.5 },
+    { type: "dks", key: "q", codes: [4, 5, 6, 7, 8], masks: [1, 1, 1, 1, 1], depth: 1.5 },
+    { type: "dks", key: "q", codes: [4], masks: [256], depth: 1.5 },
+  ];
+  for (const item of invalid) {
+    const transport = new MockG84Transport();
+    const target = new EpomakerDriver(def, transport, core, {
+      sendDelayMs: 0, readDelayMs: 0, vendorSleepMs: 0, flashCommitMs: 0, livePacketDelayMs: 0,
+    });
+    await target.open();
+    await target.setAdvancedKey({ type: "toggle", key: "esc", code: 4, holdMs: 0 });
+    const before = [await target.getKeySettings(), await target.getAdvancedKeys()];
+    const start = transport.sent.length;
+    const bad = validateBackup({
+      format: "kaekey-backup", version: 1, keyboardId: def.id, driver: def.driver,
+      keys: { esc: { actuation: 1.9 } }, advancedKeys: [item],
+    });
+    const error = await importBackup(target, bad).catch(e => e);
+    const label = JSON.stringify(item);
+    eq("invalid binding fails in preparation " + label,
+      error instanceof BackupValidationError && error.path?.startsWith("advancedKeys[0]"), true);
+    eq("no write packets " + label, transport.sent.slice(start).filter(r => r[0] < 0x80).length, 0);
+    eq("settings and toggle preserved " + label, [await target.getKeySettings(), await target.getAdvancedKeys()], before);
+    const beforeDirect = transport.sent.length;
+    await throws("direct setter rejects " + label, () => target.setAdvancedKey(item));
+    eq("no direct I/O " + label, transport.sent.length, beforeDirect);
+    await target.close();
+  }
+}
 
 // Performance: actuation, deadzones, release travel, per-key switch type & rapid trigger
 const ks0 = await drv.getKeySettings();

@@ -1,6 +1,7 @@
 // Simulated keyboard so the UI can be built and tested without hardware.
 // Works with any keyboard definition. Nothing is saved; reloading resets it.
 
+import { validateAdvancedKey } from "./advanced-key.ts";
 import type {
   AdvancedKey, DeadzoneChange, DeviceSettings, EffectDirectionControl, KeyboardDefinition, KeyDef, KeyMap, KeySettings,
   LightingSettings, MacroEvent, MacroInfo, MacroSlot, ProfileInfo, Rgb, SideLightingInfo, SideLightingSettings, SwitchOption,
@@ -225,7 +226,13 @@ export class DemoDriver extends Driver {
       effectDirections: DEMO_DIRECTIONS };
   }
   async setLighting(change: Partial<LightingSettings>) {
-    Object.assign(this.lighting, structuredClone(change));
+    const { colors, ...settings } = structuredClone(change);
+    if (colors) {
+      if (colors.length > this.lighting.colors.length) throw new Error("too many lighting palette colors");
+      // Like a fixed-size hardware palette, a short update only edits the supplied slots.
+      this.lighting.colors.splice(0, colors.length, ...colors);
+    }
+    Object.assign(this.lighting, settings);
     if (this.lighting.effect === 5) {
       if (change.option != null) this.lastCustomSlot = Math.max(0, Math.min(4, Math.round(change.option)));
       this.lighting.option = this.lastCustomSlot;
@@ -294,6 +301,7 @@ export class DemoDriver extends Driver {
     return structuredClone([...this.advanced.values()]);
   }
   async setAdvancedKey(item: AdvancedKey) {
+    validateAdvancedKey(this, item);
     this.checkedKeys("other" in item ? [item.key, item.other] : [item.key]);
     await this.clearAdvancedKey(item.key);
     if ("other" in item) await this.clearAdvancedKey(item.other);

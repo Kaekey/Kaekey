@@ -108,6 +108,22 @@ async function snapshotDemo(d: DemoDriver): Promise<string> {
     (await snapshotDemo(rawDemo)) === before && (await rawDemo.getAdvancedKeys()).length === 1);
 }
 
+// A partial palette edit must not change the capacity reported to the next import.
+{
+  const demo = new DemoDriver(aulaDef);
+  await demo.open();
+  const backup = await exportBackup(demo);
+  const original = (await demo.getLighting()).settings.colors;
+  await demo.setLighting({ colors: [[1, 2, 3]] });
+  const edited = (await demo.getLighting()).settings.colors;
+  check("short palette edit preserves unedited slots",
+    JSON.stringify(edited) === JSON.stringify([[1, 2, 3], ...original.slice(1)]));
+  await importBackup(demo, backup);
+  check("full palette restores after short edit",
+    JSON.stringify((await demo.getLighting()).settings.colors) === JSON.stringify(original));
+  await demo.close();
+}
+
 // ---------------------------------------------------------------------------
 // 2. Valid early sections + malformed data in EACH later section -> zero writes
 // ---------------------------------------------------------------------------
@@ -133,6 +149,7 @@ async function snapshotDemo(d: DemoDriver): Promise<string> {
     { name: "advancedKeys invalid SOCD mode", expectedField: "advancedKeys[0].mode", mutate: (b) => { b.advancedKeys = [{ type: "socd", key: "a", other: "d", mode: 99 }]; } },
     { name: "keyColors bad RGB tuple", expectedField: "keyColors.esc", mutate: (b) => { b.keyColors = { esc: [255, 0] }; } },
     { name: "keyColorSlots bad RGB channel", expectedField: "keyColorSlots[0].esc[2]", mutate: (b) => { b.keyColorSlots = [{ esc: [0, 0, 300] }]; } },
+    { name: "invalid palette component", expectedField: "lighting.colors[0][1]", mutate: (b) => { b.lighting = { colors: [[1, 256, 0]] }; } },
     { name: "lighting effect out of range", expectedField: "lighting.effect", mutate: (b) => { b.lighting = { effect: 99 }; } },
     { name: "sideLighting bad brightness", expectedField: "sideLighting.brightness", mutate: (b) => { b.sideLighting = { on: true, effect: 0, brightness: 99, speed: 1, rainbow: false, color: [1, 2, 3] }; } },
     { name: "device unsupported pollingRate", expectedField: "device.pollingRate", mutate: (b) => { b.device = { pollingRate: 12345 }; } },

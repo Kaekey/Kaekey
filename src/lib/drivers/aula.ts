@@ -7,6 +7,7 @@
 // a `code`: the keyboard's own matrix keycode, which is also how per-key commands address it.
 // The work lives in aula/: context.ts (serialized I/O, key maps), magnetic.ts, lighting.ts, settings.ts.
 
+import { validateAdvancedKey } from "./advanced-key.ts";
 import { ORDER, type AulaCore } from "../core/aula-core.ts";
 import type { ReportTransport } from "../transport/types.ts";
 import type {
@@ -38,6 +39,8 @@ const AULA_META = DRIVER_FAMILIES.aula;
 export class AulaDriver extends Driver {
   static readonly id = "aula";
   static readonly label = "AULA";
+  override readonly advancedKeyTypes = AULA_META.advancedKeyTypes;
+  override readonly advancedKeyCode = AULA_META.advancedKeyCode;
   readonly layers = AULA_META.layers;
   readonly keycodeSet = AULA_META.keycodeSet;
   /** Filled from the keyboard's switch list on open (field 25 = position in that list). */
@@ -153,7 +156,11 @@ export class AulaDriver extends Driver {
   // ---- advanced keys -------------------------------------------------------
 
   getAdvancedKeys(signal?: AbortSignal): Promise<AdvancedKey[]> { return magnetic.getAdvancedKeys(this.ctx, signal); }
-  setAdvancedKey(item: AdvancedKey) { return magnetic.setAdvancedKey(this.ctx, item); }
+  override samePhysicalKey(a: string, b: string) { return this.ctx.codeOf(a) === this.ctx.codeOf(b); }
+  async setAdvancedKey(item: AdvancedKey) {
+    validateAdvancedKey(this, item);
+    await magnetic.setAdvancedKey(this.ctx, item);
+  }
   clearAdvancedKey(keyId: string) { return magnetic.clearAdvancedKey(this.ctx, keyId); }
 
   // ---- device settings -----------------------------------------------------

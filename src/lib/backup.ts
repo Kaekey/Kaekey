@@ -4,6 +4,7 @@
 // (`prepareBackupImport`), and ordered execution (`executePreparedImport`).
 // Framework-free and Node-compatible.
 
+import { validateAdvancedKey } from "./drivers/advanced-key.ts";
 import type { Driver } from "./drivers/base.ts";
 import type {
   AdvancedKey,
@@ -553,59 +554,6 @@ function checkRangeUm(mm: number, min: number, max: number, path: string, what: 
   }
 }
 
-function validateAdvancedKeyAgainstDriver(driver: Driver, item: AdvancedKey, path: string): void {
-  const constraints = driver.advancedKeyConstraints;
-  const checkCode = driver.advancedKeyCode;
-  const verifyCode = (code: number, codePath: string, allowZero = false) => {
-    if (allowZero && code === 0) return;
-    if (checkCode && !checkCode(code)) {
-      fail(codePath, `keycode 0x${code.toString(16)} is not supported by this keyboard's advanced keys`);
-    }
-  };
-
-  switch (item.type) {
-    case "mod_tap":
-      verifyCode(item.tap, `${path}.tap`);
-      verifyCode(item.hold, `${path}.hold`);
-      if (item.holdMs < 0) fail(`${path}.holdMs`, "must be non-negative");
-      break;
-    case "toggle":
-      verifyCode(item.code, `${path}.code`);
-      if (item.holdMs < 0) fail(`${path}.holdMs`, "must be non-negative");
-      break;
-    case "release":
-      verifyCode(item.code, `${path}.code`);
-      break;
-    case "dks":
-      item.codes.forEach((c, i) => verifyCode(c, `${path}.codes[${i}]`, true));
-      if (driver.travelRangePolicy === "reject") {
-        const [dksMin, dksMax] = constraints.dksDepthRange ?? [driver.definition.travel.min, driver.definition.travel.max];
-        checkRangeUm(item.depth, dksMin, dksMax, `${path}.depth`, "DKS depth");
-      }
-      break;
-    case "multi_point":
-      item.codes.forEach((c, i) => verifyCode(c, `${path}.codes[${i}]`, true));
-      if (driver.travelRangePolicy === "reject") {
-        const { min, max } = driver.definition.travel;
-        item.depths.forEach((d, i) => checkRangeUm(d, min, max, `${path}.depths[${i}]`, "multi-point depth"));
-      }
-      break;
-    case "socd": {
-      if (constraints.socdModes.length > 0 && !constraints.socdModes.includes(item.mode)) {
-        fail(`${path}.mode`, `unsupported SOCD mode ${item.mode}`);
-      }
-      break;
-    }
-    case "combo_burst":
-      item.codes.forEach((c, i) => verifyCode(c, `${path}.codes[${i}]`, true));
-      break;
-    case "depth_duel":
-    case "macro":
-    case "unknown":
-      break;
-  }
-}
-
 /**
  * Validates `rawBackup` structurally and against the connected target `driver` using read-only
  * queries only, producing an ordered list of mutations and warnings before any write occurs.
@@ -824,7 +772,7 @@ export async function prepareBackupImport(
         warnings.push(`Skipped unsupported advanced key type "${item.type}" on ${item.key}.`);
         continue;
       }
-      validateAdvancedKeyAgainstDriver(driver, item, `advancedKeys[${i}]`);
+      validateAdvancedKey(driver, item, (field, message) => fail(`advancedKeys[${i}].${field}`, message));
       filtered.push(item);
     }
 
@@ -936,6 +884,9 @@ export async function prepareBackupImport(
     if (sameDriver && backup.lighting !== undefined) {
       const l = backup.lighting;
       if (lightInfo) {
+        if (l.colors && l.colors.length > lightInfo.settings.colors.length) {
+          fail("lighting.colors", `target supports at most ${lightInfo.settings.colors.length} palette colors`);
+        }
         if (l.effect !== undefined && l.effect >= lightInfo.effects.length) {
           fail("lighting.effect", `effect ${l.effect} exceeds target effect count (${lightInfo.effects.length})`);
         }

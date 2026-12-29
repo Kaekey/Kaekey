@@ -40,7 +40,7 @@ export interface LightingStruct {
   bitmap: number; brightness: number; effect: number; speed: number; sleep: number; staticColor: number;
   effectColor: number; colors: [number, number, number][];
 }
-export const LIGHT = { on: 0x01, direction: 0x02, superResponse: 0x10, customEffect: 21 } as const;
+export const LIGHT = { paletteSize: 7, on: 0x01, direction: 0x02, superResponse: 0x10, customEffect: 21 } as const;
 
 /** Touch modes (high nibble of FIELD.mode). */
 export const TOUCH = { global: 0, perKey: 1, rapidTrigger: 2 } as const;
@@ -84,6 +84,15 @@ const u16 = (v: number) => [v & 0xff, (v >> 8) & 0xff];
 const text = (b: Uint8Array) => new TextDecoder().decode(b.subarray(0, b.indexOf(0) < 0 ? b.length : b.indexOf(0))).trim();
 
 export class CoreError extends Error {}
+
+export function validateAulaPalette(colors: LightingStruct["colors"]): void {
+  if (colors.length > LIGHT.paletteSize) throw new CoreError("too many lighting palette colors");
+  for (const rgb of colors) {
+    if (rgb.length !== 3 || rgb.some(c => !Number.isInteger(c) || c < 0 || c > 255)) {
+      throw new CoreError("expected three RGB bytes per palette color");
+    }
+  }
+}
 
 export class AulaCore {
   private readonly x: WasmExports;
@@ -252,11 +261,12 @@ export class AulaCore {
     const o = this.out(this.check(this.x.dec_lighting(), "lighting"));
     return {
       bitmap: o[0], brightness: o[1], effect: o[2], speed: o[3], sleep: o[4], staticColor: o[5], effectColor: o[6],
-      colors: Array.from({ length: 7 }, (_, i) => [o[7 + i * 3], o[8 + i * 3], o[9 + i * 3]] as [number, number, number]),
+      colors: Array.from({ length: LIGHT.paletteSize }, (_, i) => [o[7 + i * 3], o[8 + i * 3], o[9 + i * 3]] as [number, number, number]),
     };
   }
   /** New lighting payload: `current` (decodePrgb) with `s` applied; unknown flag bits kept. */
   lightingMerge(current: Uint8Array, s: LightingStruct): Uint8Array {
+    validateAulaPalette(s.colors);
     const a = new Uint8Array(LIGHTING_STRUCT + 28);
     a.set(current.subarray(0, LIGHTING_STRUCT));
     a.set([s.bitmap, s.brightness, s.effect, s.speed, s.sleep, s.staticColor, s.effectColor, ...s.colors.flat()], LIGHTING_STRUCT);

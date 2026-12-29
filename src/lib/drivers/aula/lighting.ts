@@ -1,7 +1,7 @@
 // AULA HE lighting controller: live 0x17 per-key colours (RAM only), saved 0x18 main lighting,
 // and saved 0x2A per-key colours shown by the custom effect.
 
-import { LIGHT, type LightingStruct } from "../../core/aula-core.ts";
+import { LIGHT, validateAulaPalette, type LightingStruct } from "../../core/aula-core.ts";
 import type { KeyMap, LightingInfo, LightingSettings, Rgb } from "../../types.ts";
 import { makeAbortError } from "../base.ts";
 import {
@@ -68,6 +68,7 @@ export class AulaLightingController {
   }
 
   async setLighting(change: Partial<LightingSettings>) {
+    if (change.colors) validateAulaPalette(change.colors);
     const { ctx } = this;
     const current = this.savedLighting ?? ctx.core.decodePrgb(await ctx.ask(ctx.core.prgbRead()));
     const s = { ...this.toSettings(ctx.core.decodeLighting(this.fakePrgbReply(current))), ...change };
