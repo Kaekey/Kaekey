@@ -62,9 +62,8 @@ export class SayoDeviceDriver extends Driver {
     };
   }
 
-  async close(): Promise<void> {
-    this.ctx.cancelPendingDrain();
-    await this.ctx.transport.close();
+  close() {
+    return this.ctx.session.close(this.ctx.transport);
   }
 
   info(): Record<string, string> {

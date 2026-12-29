@@ -30,7 +30,6 @@ import {
   SIDE_NEON_IDX,
   clamp,
   requireFinite,
-  sleep,
   validOptionForEffect,
 } from "./constants.ts";
 import type { EpomakerContext } from "./context.ts";
@@ -62,6 +61,13 @@ export class EpomakerLightingController {
     return this.savedLighting !== null;
   }
 
+  async releaseOnClose(signal: AbortSignal) {
+    const saved = this.savedLighting;
+    this.savedLighting = null;
+    this.liveFrame.clear();
+    if (saved) await this.ctx.transport.sendFeature(this.ctx.core.setKeyLight(saved), signal);
+  }
+
   // ---- live RGB (0x0F SYNC_COLOR) ------------------------------------------
 
   async rgbLiveSet(colors: KeyMap<Rgb>) {
@@ -78,16 +84,21 @@ export class EpomakerLightingController {
               option: this.lastOption,
             }
           : current;
-        await this.ctx.sendRaw(this.ctx.core.setKeyLight({
-          mode: KEY_LIGHT_MODE.screenColor,
-          brightness: Math.max(1, current.brightness || this.lastBrightness),
-          speed: 0,
-          rgb: [0, 0, 0],
-          dazzle: false,
-          option: 0,
-        }));
-        await sleep(this.ctx.vendorSleepMs);
         this.savedLighting = restoreTarget;
+        try {
+          await this.ctx.sendRaw(this.ctx.core.setKeyLight({
+            mode: KEY_LIGHT_MODE.screenColor,
+            brightness: Math.max(1, current.brightness || this.lastBrightness),
+            speed: 0,
+            rgb: [0, 0, 0],
+            dazzle: false,
+            option: 0,
+          }));
+          await this.ctx.session.delay(this.ctx.vendorSleepMs);
+        } catch (e) {
+          if (!this.ctx.session.signal.aborted) this.savedLighting = null;
+          throw e;
+        }
       }
       for (const [id, rgb] of Object.entries(colors)) {
         if (this.ctx.sync.has(id)) this.liveFrame.set(id, [rgb[0] & 0xff, rgb[1] & 0xff, rgb[2] & 0xff]);
@@ -109,7 +120,7 @@ export class EpomakerLightingController {
       if (!this.savedLighting) return;
       const saved = this.savedLighting;
       await this.ctx.sendRaw(this.ctx.core.setKeyLight(saved));
-      await sleep(this.ctx.vendorSleepMs);
+      await this.ctx.session.delay(this.ctx.vendorSleepMs);
       this.savedLighting = null;
       this.liveFrame.clear();
     });
@@ -276,7 +287,7 @@ export class EpomakerLightingController {
         this.savedLighting = updated;
       } else {
         await this.ctx.sendRaw(this.ctx.core.setKeyLight(updated));
-        await sleep(this.ctx.vendorSleepMs);
+        await this.ctx.session.delay(this.ctx.vendorSleepMs);
       }
 
       if (change.sleepMinutes != null) {
@@ -285,7 +296,7 @@ export class EpomakerLightingController {
           // Only keep btSleepS in sync if it previously matched rf24SleepS; preserve custom BT sleep timers.
           const btSleepS = slp.btSleepS === slp.rf24SleepS ? secs : slp.btSleepS;
           await this.ctx.sendRaw(this.ctx.core.setSleepTime({ ...slp, rf24SleepS: secs, btSleepS }));
-          await sleep(this.ctx.vendorSleepMs);
+          await this.ctx.session.delay(this.ctx.vendorSleepMs);
         }
       }
     });
@@ -376,7 +387,7 @@ export class EpomakerLightingController {
       };
 
       await this.ctx.sendRaw(this.ctx.core.setSideLight(updated));
-      await sleep(this.ctx.vendorSleepMs);
+      await this.ctx.session.delay(this.ctx.vendorSleepMs);
     });
   }
 
@@ -430,7 +441,7 @@ export class EpomakerLightingController {
       for (const pkt of this.ctx.core.setUserPicturePackets(buf, targetSlot)) {
         await this.ctx.sendRaw(pkt);
       }
-      await sleep(this.ctx.vendorSleepMs);
+      await this.ctx.session.delay(this.ctx.vendorSleepMs);
     });
   }
 }

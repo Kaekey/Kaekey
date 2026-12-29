@@ -931,12 +931,6 @@ try { await drvWireless.getProfiles(); } catch { offlineErr = true; }
 eq("dongle relay throws clear error when keyboard sleeps/offline", offlineErr, true);
 await drvWireless.close();
 
-// Close restores live lighting if still active
-await drv.rgbLiveSet({ esc: [255, 255, 255] });
-await drv.close();
-eq("close restores saved lighting", [tr.sent.at(-1)![0], tr.sent.at(-1)![1]], [0x07, KEY_LIGHT_MODE.wave]);
-eq("transport closed", tr.closed, true);
-
 // LocalServerDriver endpoint & snake_case/camelCase mapping checks
 const origFetch = globalThis.fetch;
 const requests: { method: string; path: string; body: unknown }[] = [];
@@ -1333,6 +1327,67 @@ eq("Short 3.2mm S-down custom switch emits deadzoneHint & polarityWarning", [Boo
   eq("aborted getMacros stops immediately instead of sending all 60 pages", tr.sent.length - sentBefore, 3);
   const lightingAfterAbort = await drv.getLighting();
   eq("driver queue stays healthy for getLighting immediately after aborted getMacros", lightingAfterAbort.effects.length > 0, true);
+}
+
+// Close restores live lighting if still active
+await drv.rgbLiveSet({ esc: [255, 255, 255] });
+await drv.close();
+eq("close restores saved lighting", [tr.sent.at(-1)![0], tr.sent.at(-1)![1]], [0x07, KEY_LIGHT_MODE.wave]);
+eq("transport closed", tr.closed, true);
+
+// Release failure is retryable until close, which always retires the session.
+{
+  const t = new MockG84Transport();
+  const d = new EpomakerDriver(def, t, core, { sendDelayMs: 0, readDelayMs: 0, vendorSleepMs: 0, livePacketDelayMs: 0 });
+  await d.open();
+  await d.rgbLiveSet({ a: [1, 2, 3] });
+  const send = t.sendFeature.bind(t);
+  let releases = 0, closes = 0;
+  t.sendFeature = async () => { releases++; throw new Error("restore failed"); };
+  await throws("explicit release reports failure", () => d.rgbLiveRelease());
+  t.sendFeature = send;
+  await d.rgbLiveRelease();
+  eq("explicit release can retry", t.keyLight[1], KEY_LIGHT_MODE.alwaysOn);
+  await d.rgbLiveSet({ a: [4, 5, 6] });
+  t.sendFeature = async () => { releases++; throw new Error("restore failed"); };
+  t.close = async () => { closes++; throw new Error("secondary close failure"); };
+  const outcomes = await Promise.allSettled([d.close(), d.close()]);
+  eq("concurrent close preserves first failure", outcomes.map(r => r.status === "rejected" && r.reason.message),
+    ["restore failed", "restore failed"]);
+  eq("subsequent close is harmless", await d.close().then(() => true, () => false), true);
+  eq("only one final restore and one transport close", [releases, closes], [2, 1]);
+}
+
+// An unanswered feature read must not prevent teardown from restoring the lights.
+{
+  const t = new MockG84Transport();
+  const d = new EpomakerDriver(def, t, core, { sendDelayMs: 0, readDelayMs: 0, vendorSleepMs: 0, livePacketDelayMs: 0 });
+  await d.open();
+  await d.rgbLiveSet({ a: [1, 2, 3] });
+  let reply!: (packet: Uint8Array) => void;
+  t.receiveFeature = () => new Promise(resolve => { reply = resolve; });
+  const reads = Promise.allSettled([d.getKeySettings(), d.getLighting()]);
+  await new Promise(resolve => setImmediate(resolve));
+  const before = t.sent.length;
+  await d.close();
+  eq("hung read and queued operation both aborted", (await reads).map(r => r.status === "rejected" && r.reason.name),
+    ["AbortError", "AbortError"]);
+  reply(new Uint8Array(64));
+  await new Promise(resolve => setImmediate(resolve));
+  eq("late feature result cannot resume the old session", [t.closed, t.sent.length - before, t.keyLight[1]],
+    [true, 1, KEY_LIGHT_MODE.alwaysOn]);
+  await throws("closed driver cannot start a frame", () => d.rgbLiveSet({ a: [1, 2, 3] }));
+}
+
+{
+  const t = new MockG84Transport();
+  const d = new EpomakerDriver(def, t, core, { sendDelayMs: 0, readDelayMs: 0, vendorSleepMs: 60_000 });
+  await d.open();
+  const frame = d.rgbLiveSet({ a: [1, 2, 3] }).catch(e => e.name);
+  await new Promise(resolve => setImmediate(resolve));
+  eq("takeover sent before interrupted settle delay", t.keyLight[1], KEY_LIGHT_MODE.screenColor);
+  await d.close();
+  eq("closing during takeover cancels delay and restores lighting", [await frame, t.keyLight[1]], ["AbortError", KEY_LIGHT_MODE.alwaysOn]);
 }
 
 // 2.4 GHz dongle stale-reply recovery when replyReady=1 blocks canSend=0
