@@ -832,6 +832,26 @@ check("1c. open() populates model, protocol, switches", driver.info().Model === 
   check("7d. transport.close() still ran in finally despite release failure", failCloseMock.closed);
 }
 
+// Disabled RT can have zero (unset) distances on the wire.
+{
+  const t = new MockAulaTransport(def);
+  const d = new AulaDriver(def, t, core, FAST_TIMING);
+  await d.open();
+  t.setField(keyCode("esc"), FIELD.rtPress, 0);
+  t.setField(keyCode("esc"), FIELD.rtRelease, 0);
+  const snapshot = validateBackup(JSON.parse(JSON.stringify(await exportBackup(d))));
+  await d.setRapidTrigger(["esc"], { enabled: true, press: 0.2, release: 0.4 });
+  await importBackup(d, snapshot);
+  const esc = (await d.getKeySettings()).esc;
+  check("disabled RT round-trip leaves unset distances alone", !esc.rt && esc.rtPress === 0.2 && esc.rtRelease === 0.4);
+  snapshot.keys!.esc.rt = true;
+  const sent = t.sent.length;
+  await rejects("enabled RT still rejects zero distances", () => importBackup(d, snapshot),
+    (e) => e instanceof Error && e.message.includes("keys.esc.rtPress"));
+  check("invalid RT fails before writes", t.sent.length === sent);
+  await d.close();
+}
+
 // ---- 8. Demo -> AulaDriver backup round-trip & release-point support --------
 
 {

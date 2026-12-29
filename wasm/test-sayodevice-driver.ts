@@ -411,6 +411,31 @@ check("9. driver layers/switchesGlobal consistent", driver.layers === 0 && drive
       && restored[id].rtRelease === expected[id].rtRelease));
 }
 
+// A disabled key can have one or both RT distances unset alongside enabled keys.
+{
+  const t = new MockSayoO3C();
+  const d = new SayoDeviceDriver(def, t, core);
+  await d.open();
+  Object.assign(t.keys[0], { rtMode: 0, rapidTriggerLevel: 0, rapidReleaseLevel: 0 });
+  Object.assign(t.keys[1], { rtMode: 0, rapidTriggerLevel: 0, rapidReleaseLevel: 350 });
+  const snapshot = JSON.parse(JSON.stringify(await exportBackup(d)));
+  await d.setRapidTrigger(["k1", "k2"], { enabled: true, press: 0.2, release: 0.4 });
+  await importBackup(d, snapshot);
+  const { k1, k2, k3 } = await d.getKeySettings();
+  check("disabled zero RT distances preserve existing values", !k1.rt && k1.rtPress === 0.2 && k1.rtRelease === 0.4);
+  check("disabled RT restores valid distances independently", !k2.rt && k2.rtPress === 0.2 && k2.rtRelease === 0.35 && k3.rt);
+  snapshot.format = "viber-backup";
+  delete snapshot.keys.k1.rtPress;
+  delete snapshot.keys.k1.rtRelease;
+  await importBackup(d, snapshot);
+  check("legacy disabled RT with omitted distances restores", !(await d.getKeySettings()).k1.rt);
+  snapshot.keys.k2.rt = true;
+  const writes = t.writes();
+  await throws("enabled zero RT still rejected", () => importBackup(d, snapshot));
+  check("invalid RT rejects without writes", t.writes() === writes);
+  await d.close();
+}
+
 // Check 11: dropped reply produces error naming command and queue recovers on next call
 {
   mock.dropNextReply = true;
