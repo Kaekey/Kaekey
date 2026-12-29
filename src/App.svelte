@@ -5,13 +5,13 @@
   import Keyboard from "./components/Keyboard.svelte";
   import Toasts from "./components/Toasts.svelte";
   import { APPEARANCE_CSS_KEYS, computeAppearance } from "./lib/appearance";
-  import { isAbortError } from "./lib/drivers/base";
   import { DRIVERS, watchHidPlugIn } from "./lib/drivers/registry";
   import { keyGroupsFor, matchingSettingKeys, type MatchScope } from "./lib/key-groups";
   import { desktop, onQuitRequested, RELEASES_URL, setCloseToTray, setTrayStatus } from "./lib/platform";
   import { pwa } from "./lib/pwa.svelte";
   import { route } from "./lib/router.svelte";
   import { app } from "./lib/state.svelte";
+  import { startTelemetryPolling } from "./lib/state/telemetry";
   import { toast } from "./lib/toasts.svelte";
   import { NAV_GROUPS, PAGES } from "./pages";
 
@@ -153,50 +153,18 @@
     const driver = app.driver;
     const isTester = page.id === "tester";
     if (!driver || app.connecting || !page.live || !driver.has("telemetry")) return;
-    const pollMs = isTester
-      ? (driver.wireless ? 30 : 4)
-      : (driver.wireless ? 100 : 16);
-    const ac = new AbortController();
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let consecutiveErrors = 0;
-    let lastFullScan = 0;
-    const tick = async () => {
-      if (ac.signal.aborted) return;
-      const started = performance.now();
-      const focus = isTester ? app.telemetryFocus : null;
-      // Never switch pages mid-press (prevents page-switch stalls/bleed on held keys).
-      // While idle: locked keys refresh the full board sparingly; unlocked auto-follow scans quickly.
-      const useFocus = !!focus && (
-        focus.active ||
-        (started - lastFullScan < (focus.locked ? 1500 : 100))
-      );
-      try {
-        const frame = await driver.telemetry(ac.signal, useFocus ? focus.keyId : undefined);
-        if (ac.signal.aborted) return;
-        const now = performance.now();
-        if (!useFocus) lastFullScan = now;
-        if (Object.keys(frame).length > 0) {
-          app.emitTelemetry(frame, now, useFocus);
-          app.telemetry = useFocus ? { ...app.telemetry, ...frame } : frame;
-        }
-        consecutiveErrors = 0;
-        const waitMs = Math.max(0, pollMs - (now - started));
-        timer = setTimeout(tick, waitMs);
-      } catch (e) {
-        if (ac.signal.aborted || isAbortError(e)) return;
-        consecutiveErrors += 1;
-        if (consecutiveErrors >= 3) {
-          toast(`Live data stopped: ${(e as Error).message}`, "error");
-          return;
-        }
-        timer = setTimeout(tick, 250);
-      }
-    };
-    tick();
-    return () => {
-      ac.abort();
-      if (timer !== undefined) clearTimeout(timer);
-    };
+    return startTelemetryPolling({
+      driver,
+      isTester,
+      getFocus: () => app.telemetryFocus,
+      onFrame: (frame, now, partial) => {
+        app.emitTelemetry(frame, now, partial);
+        app.telemetry = partial ? { ...app.telemetry, ...frame } : frame;
+      },
+      onStopped: (e) => {
+        toast(`Live data stopped: ${(e as Error).message}`, "error");
+      },
+    });
   });
 
   // Gentle periodic battery/charging refresh for 2.4 GHz wireless receivers (dongle-local 0xF7,
