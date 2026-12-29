@@ -36,7 +36,7 @@
     type SwitchGroupBy,
     type SwitchSortBy,
     type TravelTier,
-  } from "../lib/switch-catalog";
+  } from "../lib/switch-catalog-core";
   import { toast } from "../lib/toasts.svelte";
   import { fmt, plural } from "../lib/util";
 
@@ -98,6 +98,13 @@
 
   $effect(() => {
     try { localStorage.setItem(GROUP_STORAGE_KEY, groupBy); } catch { /* ignore */ }
+  });
+
+  // Load the 3rd-party switch database chunk on demand when the Switches page opens.
+  $effect(() => {
+    if (hasCatalog && app.catalogStatus === "idle") {
+      void app.ensureSwitchCatalog().catch(() => {});
+    }
   });
 
   // Clear preset-ID filters when switching keyboards since firmware LUT slot IDs vary per board
@@ -751,6 +758,15 @@
             </button>
           {/if}
         </div>
+
+        {#if app.catalogStatus === "loading"}
+          <p class="note muted" role="status">Loading full 3rd-party switch catalogue…</p>
+        {:else if app.catalogStatus === "error"}
+          <div class="row between wrap gap" role="alert">
+            <p class="note warn-text">Couldn't load 3rd-party switch catalogue: {app.catalogError}</p>
+            <button type="button" class="btn small" onclick={() => void app.ensureSwitchCatalog().catch(() => {})}>Retry</button>
+          </div>
+        {/if}
       {/snippet}
 
       <!-- Category pills -->

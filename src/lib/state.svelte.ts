@@ -8,9 +8,11 @@ import {
   STANDARD_PCB_MM,
   buildSwitchCatalog,
   clampPcbThickness,
+  loadThirdPartySwitches,
   matchFirmwarePreset,
+  type CatalogLoadStatus,
   type CatalogSwitch,
-} from "./switch-catalog";
+} from "./switch-catalog-core";
 import { toast } from "./toasts.svelte";
 import type { AdvancedKey, Keycode, KeyboardDefinition, KeyMap, KeySettings, ProfileInfo, Rgb } from "./types";
 import { plural } from "./util";
@@ -99,6 +101,10 @@ class AppState {
   copiedKey = $state<{ sourceLabel: string; settings: KeySettings; switchLabelId?: string } | null>(null);
   deviceInfo = $state<Record<string, string>>({});
   customSwitches = $state<CatalogSwitch[]>(AppState.readCustomSwitches());
+  thirdPartySwitches = $state.raw<readonly CatalogSwitch[]>([]);
+  catalogStatus = $state<CatalogLoadStatus>("idle");
+  catalogError = $state<string | null>(null);
+  private catalogPromise: Promise<readonly CatalogSwitch[]> | null = null;
   keySwitchLabels = $state<Record<string, string>>({});
   /** Effective PCB / sensor depth in mm for the connected keyboard (adjusts magnetic flux matching). */
   pcbThicknessMm = $state(STANDARD_PCB_MM);
@@ -158,8 +164,31 @@ class AppState {
   }
 
   private readonly catalogState = $derived.by(() =>
-    buildSwitchCatalog(this.driver?.switchTypes ?? [], this.customSwitches),
+    buildSwitchCatalog(this.driver?.switchTypes ?? [], this.customSwitches, this.thirdPartySwitches),
   );
+
+  /** Load the full 3rd-party switch database chunk on demand (cached after first load; retries after error). */
+  async ensureSwitchCatalog(): Promise<readonly CatalogSwitch[]> {
+    if (this.catalogStatus === "ready") return this.thirdPartySwitches;
+    if (this.catalogPromise) return this.catalogPromise;
+    this.catalogStatus = "loading";
+    this.catalogError = null;
+    this.catalogPromise = loadThirdPartySwitches().then(
+      (list) => {
+        this.thirdPartySwitches = list;
+        this.catalogStatus = "ready";
+        this.catalogPromise = null;
+        return list;
+      },
+      (e) => {
+        this.catalogError = e instanceof Error ? e.message : String(e);
+        this.catalogStatus = "error";
+        this.catalogPromise = null;
+        throw e;
+      },
+    );
+    return this.catalogPromise;
+  }
 
   /** Native firmware switch calibration presets for the connected keyboard (auto-resolved from `driver.switchTypes`). */
   get nativeSwitchPresets(): CatalogSwitch[] {
@@ -484,6 +513,13 @@ class AppState {
   loadSwitchLabels() {
     if (!this.def) { this.keySwitchLabels = {}; return; }
     this.keySwitchLabels = this.readSwitchLabelsFor(this.profiles?.active ?? 0);
+    // If saved per-key labels reference 3rd-party catalog switches, load the catalog lazily.
+    if (this.catalogStatus === "idle" && this.driver?.switchCatalog) {
+      const known = new Set(this.catalogState.allSwitches.map((s) => s.id));
+      if (Object.values(this.keySwitchLabels).some((id) => !known.has(id))) {
+        void this.ensureSwitchCatalog().catch(() => {});
+      }
+    }
   }
 
   private saveSwitchLabels(next: Record<string, string>, profile = this.profiles?.active ?? 0) {

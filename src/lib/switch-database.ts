@@ -3,7 +3,7 @@
 // colorways, nominal travel, magnetic flux (at 1.6 mm PCB unless specified), force, sound,
 // and polarity.
 
-import type { CatalogSwitch, MagnetPolarity, SoundProfile } from "./switch-catalog.ts";
+import type { CatalogSwitch, MagnetPolarity, SoundProfile } from "./switch-catalog-core.ts";
 
 interface SwitchSeed {
   id: string;
