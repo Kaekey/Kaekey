@@ -120,7 +120,9 @@ export class AulaDriver extends Driver {
   // ---- per-key performance & live travel -----------------------------------
 
   getKeySettings(signal?: AbortSignal): Promise<KeyMap<KeySettings>> {
-    return magnetic.getKeySettings(this.ctx, { deadzones: this.has("deadzones"), switchCount: this.switchTypes.length }, signal);
+    return this.ctx.serialize(() => magnetic.getKeySettings(this.ctx, {
+      deadzones: this.has("deadzones"), switchCount: this.switchTypes.length,
+    }, signal), signal);
   }
   setActuation(keyIds: string[], mm: number) { return magnetic.setActuation(this.ctx, keyIds, mm); }
   setRapidTrigger(keyIds: string[], change: RapidTriggerChange) { return magnetic.setRapidTrigger(this.ctx, keyIds, change); }

@@ -571,6 +571,31 @@ check("1c. open() populates model, protocol, switches", driver.info().Model === 
     `mode=0x${modeFAfter.toString(16)}`);
 }
 
+// Pause the snapshot at the first actuation batch and edit keys in different batches.
+{
+  const t = new MockAulaTransport(def);
+  const d = new AulaDriver(def, t, core, FAST_TIMING);
+  await d.open();
+  const first = d.keyIds[0], last = d.keyIds.at(-1)!;
+  const between = new Promise<PendingSend>(resolve => {
+    t.intercept = p => {
+      if (p.cmd !== CMD.key || !p.replies[0].some((v, i) => i >= 6 && (i - 6) % 4 === 0 && v === FIELD.actuation)) return false;
+      t.intercept = null;
+      resolve(p);
+      return true;
+    };
+  });
+  const read = d.getKeySettings();
+  const held = await between;
+  const write = d.setActuation([first, last], 1.75);
+  await Promise.resolve();
+  held.deliver();
+  const [snapshot] = await Promise.all([read, write]);
+  check("snapshot reads both keys before the actuation update", snapshot[first].actuation === 2 && snapshot[last].actuation === 2,
+    JSON.stringify([snapshot[first].actuation, snapshot[last].actuation]));
+  await d.close();
+}
+
 // ---- 4. Recovery after transport failure & reply timeout --------------------
 
 {

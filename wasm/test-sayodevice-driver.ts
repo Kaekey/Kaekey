@@ -589,6 +589,29 @@ check("9. driver layers/switchesGlobal consistent", driver.layers === 0 && drive
   await cDrv.close();
 }
 
+// Start reading after the first write but before the second key has been updated.
+{
+  const t = new MockSayoO3C();
+  const d = new SayoDeviceDriver(def, t, core);
+  await d.open();
+  const between = new Promise<PendingSayoSend>(resolve => {
+    t.intercept = p => {
+      if (p.cmd !== CMD.analogKey2 || p.index !== 0) return false;
+      t.intercept = null;
+      resolve(p);
+      return true;
+    };
+  });
+  const write = d.setActuation(["k2", "k1"], 1.75);
+  const held = await between;
+  const read = d.getKeySettings();
+  held.deliver();
+  const [snapshot] = await Promise.all([read, write]);
+  check("snapshot waits for both actuation writes", snapshot.k1.actuation === 1.75 && snapshot.k2.actuation === 1.75,
+    JSON.stringify([snapshot.k1.actuation, snapshot.k2.actuation]));
+  await d.close();
+}
+
 // Check 13: cancellation isolation, late-reply draining, drain timeout desync guard, close/send cleanup
 {
   const FAST_TIMING = { replyTimeoutMs: 80, drainTimeoutMs: 35 };

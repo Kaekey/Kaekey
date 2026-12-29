@@ -93,7 +93,7 @@ export async function setDeadzones(ctx: AulaContext, keyIds: string[], { top, bo
     if (topUm != null) recs.push({ key, field: FIELD.deadPress, value: topUm });
     if (bottomUm != null) recs.push({ key, field: FIELD.deadRelease, value: bottomUm });
   }
-  await ctx.writeFields(recs);
+  await ctx.serialize(() => ctx.writeFields(recs));
 }
 
 /** `switchId` is a position in `switchTypes` (the keyboard's own switch list). */
@@ -103,7 +103,7 @@ export async function setSwitchType(ctx: AulaContext, keyIds: string[], switchId
   }
   const codes = [...new Set(keyIds.map((id) => ctx.codeOf(id)))];
   if (!codes.length) return;
-  await ctx.writeFields(codes.map((key) => ({ key, field: FIELD.switchIndex, value: switchId })));
+  await ctx.serialize(() => ctx.writeFields(codes.map((key) => ({ key, field: FIELD.switchIndex, value: switchId }))));
 }
 
 // ---- live travel -------------------------------------------------------------
