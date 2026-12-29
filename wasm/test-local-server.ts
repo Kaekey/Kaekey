@@ -41,6 +41,21 @@ function withFetch(fn: (input: RequestInfo | URL, init?: RequestInit) => Promise
   });
 }
 
+{
+  const bodies: unknown[] = [];
+  await withFetch(async (_url, init) => {
+    bodies.push(JSON.parse(String(init?.body)));
+    return new Response(null, { status: 204 });
+  }, async () => {
+    const driver = new LocalServerDriver(aulaDef, "aula:0", BASE);
+    await rejects("unsupported release rejects the whole update", () =>
+      driver.setDeadzones(["esc"], { top: 0.2, release: 1.5 }));
+    check("unsupported release sends no HTTP request", bodies.length === 0);
+    await driver.setDeadzones(["esc"], { top: 0.2 });
+    check("supported deadzone fields still reach HTTP", JSON.stringify(bodies) === '[{"keys":["esc"],"top":0.2}]');
+  });
+}
+
 // ---- 1. AbortError preservation (before headers, during body, on errors) ----
 
 await withFetch(async (_url, init) => {

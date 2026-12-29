@@ -11,6 +11,7 @@ import {
 } from "./state/connection";
 import {
   HistoryController,
+  applyKeySettings,
   createRestoreKeys,
   type ApplyOptions,
   type HistoryEntry,
@@ -346,6 +347,7 @@ class AppState {
   expectReconnect() { this.reconnect.expect(); }
 
   async disconnect({ quiet = false, forget = true } = {}) {
+    this.copiedKey = null;
     this.stopWatching?.();
     this.stopWatching = null;
     if (!this.driver) return;
@@ -507,16 +509,9 @@ class AppState {
     await this.apply(
       `Pasted ${src} settings to ${plural(keys.length, "key")}`,
       async (d) => {
-        if (d.has("actuation")) await d.setActuation(keys, s.actuation);
-        if (d.has("deadzones") && (s.topDeadzone != null || s.bottomDeadzone != null || s.release != null)) {
-          await d.setDeadzones(keys, { top: s.topDeadzone, bottom: s.bottomDeadzone, release: s.release });
-        }
-        if (d.switchTypes.length > 0 && s.switchType != null) {
-          await d.setSwitchType(keys, s.switchType);
+        await applyKeySettings(d, keys, s);
+        if (hasSwitchCopy) {
           this.switchCatalog.saveSwitchLabels(this.def, this.driver, nextLabels, this.profiles?.active ?? 0);
-        }
-        if (d.has("rapid_trigger")) {
-          await d.setRapidTrigger(keys, s.rt ? { enabled: true, press: s.rtPress, release: s.rtRelease } : { enabled: false });
         }
       },
       {
