@@ -3,19 +3,6 @@
   import FeatureGate from "../components/FeatureGate.svelte";
   import KeyPicker from "../components/KeyPicker.svelte";
   import SelectionHint from "../components/SelectionHint.svelte";
-  import {
-    decodeMacroBind,
-    DOM_CODE_TO_HID,
-    encodeMacroBind,
-    EPOMAKER_MACRO_MOUSE_BUTTONS,
-    exportSingleMacro,
-    MACRO_MODES,
-    MACRO_TOTAL_BYTES,
-    macroModeLabel,
-    measureEpomakerMacroBytes,
-    textToMacroEvents,
-    validateSingleMacro,
-  } from "../lib/epomaker-macro";
   import { isAbortError } from "../lib/drivers/base";
   import { saveFile } from "../lib/platform";
   import { app } from "../lib/state.svelte";
@@ -23,7 +10,9 @@
   import type { Keycode, KeyMap, MacroEvent, MacroInfo } from "../lib/types";
   import { plural } from "../lib/util";
 
-  const macroKeyFilter = (k: Keycode) => k.code > 0 && k.code <= 0xff;
+  const macroCodec = $derived(app.driver?.macroCodec ?? null);
+  const keycodeCodec = $derived(app.driver?.keycodeCodec ?? null);
+  const macroKeyFilter = (k: Keycode) => (macroCodec ? macroCodec.isValidEventCode(k.code) : k.code > 0 && k.code <= 0xff);
 
   let info = $state<MacroInfo | null>(null);
   let loadError = $state<string | null>(null);
@@ -46,14 +35,15 @@
   // Bind-to-key controls
   let bindMode = $state(0);
   const selected = $derived([...app.selection]);
-  const bytesUsed = $derived(measureEpomakerMacroBytes(events));
-  const overLimit = $derived(bytesUsed > (info?.maxBytes ?? MACRO_TOTAL_BYTES));
+  const maxBytes = $derived(info?.maxBytes ?? macroCodec?.maxBytes ?? 0);
+  const bytesUsed = $derived(macroCodec ? macroCodec.measureBytes(events) : 0);
+  const overLimit = $derived(maxBytes > 0 && bytesUsed > maxBytes);
 
   const boundKeysBySlot = $derived.by(() => {
     const out = new Map<number, { keyId: string; mode: number }[]>();
-    if (!baseKeymap) return out;
+    if (!baseKeymap || !keycodeCodec?.decodeMacroBind) return out;
     for (const [keyId, code] of Object.entries(baseKeymap)) {
-      const m = decodeMacroBind(code);
+      const m = keycodeCodec.decodeMacroBind(code);
       if (!m) continue;
       const list = out.get(m.slot) ?? [];
       list.push({ keyId, mode: m.mode });
@@ -139,9 +129,9 @@
     }
     lastRecordTs = now;
     const next: MacroEvent[] = [...events, { code, down, delayMs: recordFixedDelay ? fixed : 20 }];
-    if (measureEpomakerMacroBytes(next) > (info?.maxBytes ?? MACRO_TOTAL_BYTES)) {
+    if (macroCodec && maxBytes > 0 && macroCodec.measureBytes(next) > maxBytes) {
       stopRecording();
-      toast("Macro reached the 256-byte onboard limit", "info");
+      toast(`Macro reached the ${maxBytes}-byte onboard limit`, "info");
       return;
     }
     events = next;
@@ -149,23 +139,22 @@
   }
 
   function onWindowKey(e: KeyboardEvent, down: boolean) {
-    if (!recording) return;
+    if (!recording || !macroCodec) return;
     if (down && e.repeat) return;
-    const hid = DOM_CODE_TO_HID[e.code];
-    if (!hid) return;
-    e.preventDefault();
-    e.stopPropagation();
-    pushRecordedEvent(hid, down);
-  }
-
-  const MOUSE_BUTTON_TO_MACRO: Record<number, number> = { 0: 0xf0, 2: 0xf1, 1: 0xf2, 3: 0xf3, 4: 0xf4 };
-  function onRecordMouse(e: MouseEvent, down: boolean) {
-    if (!recording) return;
-    const code = MOUSE_BUTTON_TO_MACRO[e.button];
+    const code = macroCodec.domCodeToEventCode(e.code);
     if (code == null) return;
     e.preventDefault();
     e.stopPropagation();
     pushRecordedEvent(code, down);
+  }
+
+  function onRecordMouse(e: MouseEvent, down: boolean) {
+    if (!recording || !macroCodec) return;
+    const btn = macroCodec.mouseButtons.find((b) => b.domButton === e.button);
+    if (!btn) return;
+    e.preventDefault();
+    e.stopPropagation();
+    pushRecordedEvent(btn.code, down);
   }
 
   function addTap(code = 0x04) {
@@ -181,17 +170,16 @@
   }
 
   function insertText() {
-    if (!textInput) return;
+    if (!textInput || !macroCodec) return;
     const d = Math.max(1, Math.min(65535, Math.round(bulkDelayMs) || 20));
-    const added = textToMacroEvents(textInput, d);
+    const added = macroCodec.textToEvents(textInput, d);
     if (!added.length) {
       toast("Only printable ASCII characters, Tab, and Enter can be converted to HID macro events", "info");
       return;
     }
     const next = [...events, ...added];
-    const limit = info?.maxBytes ?? MACRO_TOTAL_BYTES;
-    if (measureEpomakerMacroBytes(next) > limit) {
-      toast(`Adding that text would exceed the ${limit}-byte onboard macro limit`, "error");
+    if (maxBytes > 0 && macroCodec.measureBytes(next) > maxBytes) {
+      toast(`Adding that text would exceed the ${maxBytes}-byte onboard macro limit`, "error");
       return;
     }
     events = next;
@@ -262,14 +250,14 @@
   }
 
   async function bindToSelected() {
-    if (!selected.length || !baseKeymap) return;
+    if (!selected.length || !baseKeymap || !keycodeCodec?.encodeMacroBind || !macroCodec) return;
     const slot = activeSlot;
     const mode = bindMode;
-    const code = encodeMacroBind(slot, mode);
+    const code = keycodeCodec.encodeMacroBind(slot, mode);
     const changes: KeyMap<number> = Object.fromEntries(selected.map((id) => [id, code]));
     const prev: KeyMap<number> = Object.fromEntries(selected.map((id) => [id, baseKeymap![id]]));
     const ok = await app.apply(
-      `${plural(selected.length, "key")} → M${slot + 1} (${macroModeLabel(mode)})`,
+      `${plural(selected.length, "key")} → M${slot + 1} (${macroCodec.modeLabel(mode)})`,
       (d) => d.setKeymap(0, changes),
       { reload: false, undo: (d) => d.setKeymap(0, prev) },
     );
@@ -280,8 +268,8 @@
   }
 
   async function exportMacroFile() {
-    if (!events.length) return;
-    const payload = exportSingleMacro(events, repeat, `M${activeSlot + 1}`);
+    if (!events.length || !macroCodec) return;
+    const payload = macroCodec.exportMacro(events, repeat, `M${activeSlot + 1}`);
     try {
       if (await saveFile(`kaekey-macro-m${activeSlot + 1}.json`, JSON.stringify(payload, null, 2))) {
         toast(`Exported Macro M${activeSlot + 1}`, "ok", 1800);
@@ -295,10 +283,10 @@
     const input = e.currentTarget as HTMLInputElement;
     const file = input.files?.[0];
     input.value = "";
-    if (!file) return;
+    if (!file || !macroCodec) return;
     if (recording) stopRecording();
     try {
-      const parsed = validateSingleMacro(JSON.parse(await file.text()));
+      const parsed = macroCodec.validateImport(JSON.parse(await file.text()));
       events = parsed.events;
       repeat = parsed.repeat;
       dirty = true;
@@ -390,13 +378,15 @@
             </div>
           {/if}
 
-          <div class="row gap wrap">
-            <span class="muted small">Mouse click:</span>
-            {#each EPOMAKER_MACRO_MOUSE_BUTTONS as btn (btn.code)}
-              <button type="button" class="btn small ghost" title="Insert {btn.label} click"
-                onclick={() => addTap(btn.code)}>+ {btn.short}</button>
-            {/each}
-          </div>
+          {#if macroCodec && macroCodec.mouseButtons.length > 0}
+            <div class="row gap wrap">
+              <span class="muted small">Mouse click:</span>
+              {#each macroCodec.mouseButtons as btn (btn.code)}
+                <button type="button" class="btn small ghost" title="Insert {btn.label} click"
+                  onclick={() => addTap(btn.code)}>+ {btn.short}</button>
+              {/each}
+            </div>
+          {/if}
 
           <div class="row gap wrap">
             <input class="input grow" type="text" placeholder="Type text to insert as keystrokes…"
@@ -466,17 +456,17 @@
               onclick={saveSlot}>Save M{activeSlot + 1} to keyboard</button>
           </div>
 
-          {#if app.driver?.has("remap")}
+          {#if app.driver?.has("remap") && keycodeCodec?.encodeMacroBind && macroCodec}
             <hr class="sep" />
             <div class="field">
               <span>Bind M{activeSlot + 1} to selected key (Base layer)</span>
               <div class="segmented" role="radiogroup" aria-label="Macro playback mode">
-                {#each MACRO_MODES as m}
+                {#each macroCodec.modes as m}
                   <button class:active={bindMode === m.value} role="radio" aria-checked={bindMode === m.value}
                     onclick={() => (bindMode = m.value)}>{m.label}</button>
                 {/each}
               </div>
-              <p class="note">{MACRO_MODES.find((m) => m.value === bindMode)?.hint}</p>
+              <p class="note">{macroCodec.modes.find((m) => m.value === bindMode)?.hint}</p>
             </div>
             <div class="row between wrap gap">
               <span class="muted small">{selected.length ? selected.map((id) => app.keyName(id)).join(", ") : "Select a key above to bind"}</span>

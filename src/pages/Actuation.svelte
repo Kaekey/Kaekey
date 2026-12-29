@@ -9,7 +9,7 @@
   import SwitchIcon from "../components/SwitchIcon.svelte";
   import TravelDiagram from "../components/TravelDiagram.svelte";
   import { app } from "../lib/state.svelte";
-  import type { CatalogSwitch } from "../lib/switch-catalog";
+  import type { CatalogSwitch } from "../lib/switch-catalog-core";
   import type { DeadzoneChange } from "../lib/types";
   import { fmt, plural } from "../lib/util";
 

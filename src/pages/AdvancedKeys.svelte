@@ -4,7 +4,7 @@
   import HelpTip, { type HelpDiagram } from "../components/HelpTip.svelte";
   import KeyPicker from "../components/KeyPicker.svelte";
   import Slider from "../components/Slider.svelte";
-  import { isAbortError } from "../lib/drivers/base";
+  import { DEFAULT_ADVANCED_KEY_CONSTRAINTS, isAbortError } from "../lib/drivers/base";
   import { app } from "../lib/state.svelte";
   import type { AdvancedKey, AdvancedKeyType, Keycode } from "../lib/types";
 
@@ -59,7 +59,9 @@
   const t = $derived(app.def!.travel);
   const supported = $derived(app.driver?.advancedKeyTypes ?? null);
   const availableTypes = $derived(supported ? TYPES.filter((x) => supported.has(x.type)) : TYPES);
-  const isEpomaker = $derived(app.def?.driver === "epomaker");
+  const constraints = $derived(app.driver?.advancedKeyConstraints ?? DEFAULT_ADVANCED_KEY_CONSTRAINTS);
+  const dksMin = $derived(constraints.dksDepthRange?.[0] ?? t.min);
+  const dksMax = $derived(constraints.dksDepthRange?.[1] ?? t.max);
   // Only offer keycodes this keyboard can store in an advanced key.
   const keyFilter = $derived.by(() => {
     const ok = app.driver?.advancedKeyCode;
@@ -108,7 +110,7 @@
     const n = (c: number) => app.keycodeName(c);
     switch (a.type) {
       case "mod_tap": return `Tap ${n(a.tap)}, hold ${n(a.hold)} (${a.holdMs} ms)`;
-      case "toggle": return isEpomaker
+      case "toggle": return constraints.toggleMode === "tap_or_long"
         ? `Toggles ${n(a.code)} (${a.holdMs > 0 ? "long press" : "tap"})`
         : `Toggles ${n(a.code)}`;
       case "release": return `On release: ${n(a.code)}`;
@@ -149,7 +151,12 @@
         const list = codes.slice(0, 3).filter((v): v is number => !!v);
         return list.length >= 2 ? { type, key, codes: list } : null;
       }
-      case "socd": return { type, key, other, mode: isEpomaker ? 0 : socdMode };
+      case "socd": return {
+        type,
+        key,
+        other,
+        mode: constraints.socdModes.includes(socdMode) ? socdMode : (constraints.socdModes[0] ?? 0),
+      };
       case "depth_duel": return { type, key, other };
     }
   });
@@ -200,7 +207,7 @@
           <div class="field"><span>Action</span><KeyPicker filter={keyFilter} label="Action" value={code} onpick={(c) => (code = c)} /></div>
         {:else if type === "dks"}
           <div class="field"><span>Press depth</span>
-            <Slider min={isEpomaker ? 0.5 : t.min} max={isEpomaker ? 2.5 : t.max} step={t.step} value={depth} label="Press depth" onchange={(v) => (depth = v)} /></div>
+            <Slider min={dksMin} max={dksMax} step={t.step} value={depth} label="Press depth" onchange={(v) => (depth = v)} /></div>
           <div class="stage-grid" role="group" aria-label="Actions per stage">
             <span></span>{#each STAGES as [label]}<span class="head">{label}</span>{/each}
             {#each codes as c, i}
@@ -233,17 +240,17 @@
             <KeyPicker filter={keyFilter} label="Combo key 3" value={codes[2]} onpick={(v) => (codes[2] = v)} />
           </div>
         {:else if type === "socd"}
-          {#if isEpomaker}
-            <p class="note">Snap Tap: when both keys are pressed, the last pressed key wins.</p>
+          {#if constraints.socdModes.length <= 1}
+            <p class="note">Snap Tap: when both keys are pressed, {SOCD_MODES[constraints.socdModes[0] ?? 0]?.toLowerCase() ?? "the last pressed key wins"}.</p>
           {:else}
             <label class="field"><span>When both are pressed</span>
-              <select class="input" bind:value={socdMode}>{#each SOCD_MODES as m, i}<option value={i}>{m}</option>{/each}</select></label>
+              <select class="input" bind:value={socdMode}>{#each constraints.socdModes as mode}<option value={mode}>{SOCD_MODES[mode] ?? mode}</option>{/each}</select></label>
           {/if}
         {/if}
-        {#if type === "mod_tap" || (type === "toggle" && !isEpomaker)}
+        {#if type === "mod_tap" || (type === "toggle" && constraints.toggleMode === "ms")}
           <div class="field"><span>Hold time</span>
             <Slider min={10} max={1000} step={10} value={holdMs} unit="ms" label="Hold time" onchange={(v) => (holdMs = v)} /></div>
-        {:else if type === "toggle" && isEpomaker}
+        {:else if type === "toggle" && constraints.toggleMode === "tap_or_long"}
           <div class="field"><span>Toggle mode</span>
             <div class="segmented" role="radiogroup" aria-label="Toggle mode">
               <button class:active={holdMs === 0} role="radio" aria-checked={holdMs === 0} onclick={() => (holdMs = 0)}>Tap to toggle</button>

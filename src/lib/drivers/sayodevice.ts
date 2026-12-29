@@ -9,22 +9,28 @@
 import { CMD, type SayoDeviceCore } from "../core/sayodevice-core.ts";
 import type { ReportTransport } from "../transport/types.ts";
 import type { KeyboardDefinition, KeyMap, KeySettings } from "../types.ts";
-import { Driver, type Feature, type RapidTriggerChange } from "./base.ts";
-import { SayoDeviceContext } from "./sayodevice/context.ts";
+import { Driver, FeatureNotImplemented, type RapidTriggerChange } from "./base.ts";
+import { SayoDeviceContext, type SayoDeviceTiming } from "./sayodevice/context.ts";
 import * as magnetic from "./sayodevice/magnetic.ts";
+
+export type { SayoDeviceTiming } from "./sayodevice/context.ts";
 
 export class SayoDeviceDriver extends Driver {
   static readonly id = "sayodevice";
   static readonly label = "SayoDevice";
-  readonly capabilities: Set<Feature>;
 
   private readonly ctx: SayoDeviceContext;
   private facts: Record<string, string> = {};
 
-  constructor(definition: KeyboardDefinition, transport: ReportTransport, core: SayoDeviceCore) {
+  constructor(
+    definition: KeyboardDefinition,
+    transport: ReportTransport,
+    core: SayoDeviceCore,
+    timing: SayoDeviceTiming = {},
+  ) {
     super(definition);
-    this.ctx = new SayoDeviceContext(definition, transport, core);
-    this.capabilities = new Set<Feature>(["actuation", "rapid_trigger", "telemetry"]);
+    this.ctx = new SayoDeviceContext(definition, transport, core, timing);
+    this.setCapabilities(["actuation", "rapid_trigger", "telemetry"]);
   }
 
   // ---- lifecycle -----------------------------------------------------------
@@ -36,9 +42,10 @@ export class SayoDeviceDriver extends Driver {
     if (info.modelCode === 0 || !info.apiList.includes(CMD.analogKey2) || !info.apiList.includes(CMD.saveAll)) {
       throw new Error("Device is in bootloader or unsupported mode (missing AnalogKey2/SaveAll); refusing to touch it.");
     }
+    this.setCapabilities(["actuation", "rapid_trigger", "telemetry"]);
     // Gate live travel telemetry on cmd 0x15 advertisement, matching the vendor configurator.
     if (!info.apiList.includes(CMD.hallInfoUm)) {
-      this.capabilities.delete("telemetry");
+      this._capabilities.delete("telemetry");
     }
 
     const name = core.decodeDeviceName(await this.ctx.ask(core.deviceName()));
@@ -55,8 +62,8 @@ export class SayoDeviceDriver extends Driver {
     };
   }
 
-  async close(): Promise<void> {
-    await this.ctx.transport.close();
+  close() {
+    return this.ctx.session.close(this.ctx.transport);
   }
 
   info(): Record<string, string> {
@@ -66,7 +73,7 @@ export class SayoDeviceDriver extends Driver {
   // ---- per-key performance & live travel -----------------------------------
 
   getKeySettings(signal?: AbortSignal): Promise<KeyMap<KeySettings>> {
-    return magnetic.getKeySettings(this.ctx, signal);
+    return this.ctx.serialize(() => magnetic.getKeySettings(this.ctx, signal), signal);
   }
 
   setActuation(keyIds: string[], mm: number): Promise<void> {
@@ -78,6 +85,7 @@ export class SayoDeviceDriver extends Driver {
   }
 
   telemetry(signal?: AbortSignal): Promise<KeyMap<number>> {
+    if (!this.has("telemetry")) return Promise.reject(new FeatureNotImplemented("telemetry"));
     return magnetic.telemetry(this.ctx, signal);
   }
 }

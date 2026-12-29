@@ -4,6 +4,8 @@
 // implementation (e.g. a Rust build) means replacing public/wasm/aula_core.wasm;
 // nothing else changes. Framework-free and Node-compatible (used by the tests).
 
+import { loadWasmCore, type LoadedWasmCore, type WasmExports, type WasmSource } from "./wasm-loader.ts";
+
 export const ABI_VERSION = 3;
 
 export const CMD = {
@@ -38,7 +40,7 @@ export interface LightingStruct {
   bitmap: number; brightness: number; effect: number; speed: number; sleep: number; staticColor: number;
   effectColor: number; colors: [number, number, number][];
 }
-export const LIGHT = { on: 0x01, direction: 0x02, superResponse: 0x10, customEffect: 21 } as const;
+export const LIGHT = { paletteSize: 7, on: 0x01, direction: 0x02, superResponse: 0x10, customEffect: 21 } as const;
 
 /** Touch modes (high nibble of FIELD.mode). */
 export const TOUCH = { global: 0, perKey: 1, rapidTrigger: 2 } as const;
@@ -63,9 +65,6 @@ export interface SyncInfo {
   bootloader: boolean; serial: string; firmware: string; buildDate: string;
 }
 
-type Fn = (...args: number[]) => number;
-type Exports = Record<string, Fn> & { memory: WebAssembly.Memory };
-
 const REQUIRED = [
   "abi_version", "tx_ptr", "rx_ptr", "arg_ptr", "out_ptr", "buf_size",
   "enc_sync", "enc_query", "enc_defkey", "enc_key", "enc_telemetry", "enc_prgb_read", "enc_prgb_write",
@@ -86,32 +85,37 @@ const text = (b: Uint8Array) => new TextDecoder().decode(b.subarray(0, b.indexOf
 
 export class CoreError extends Error {}
 
-export class AulaCore {
-  private readonly x: Exports;
-  private readonly size: number;
-
-  private constructor(exports: Exports) {
-    this.x = exports;
-    const missing = REQUIRED.filter((n) => typeof exports[n] !== "function");
-    if (missing.length || !(exports.memory instanceof WebAssembly.Memory)) {
-      throw new CoreError(`protocol core is missing exports: ${missing.join(", ") || "memory"}`);
+export function validateAulaPalette(colors: LightingStruct["colors"]): void {
+  if (colors.length > LIGHT.paletteSize) throw new CoreError("too many lighting palette colors");
+  for (const rgb of colors) {
+    if (rgb.length !== 3 || rgb.some(c => !Number.isInteger(c) || c < 0 || c > 255)) {
+      throw new CoreError("expected three RGB bytes per palette color");
     }
-    const v = exports.abi_version();
-    if (v !== ABI_VERSION) throw new CoreError(`protocol core ABI ${v}, expected ${ABI_VERSION}`);
-    this.size = exports.buf_size();
+  }
+}
+
+export class AulaCore {
+  private readonly x: WasmExports;
+  private readonly size: number;
+  private readonly buf: (ptr: number, len: number) => Uint8Array;
+
+  private constructor(loaded: LoadedWasmCore) {
+    this.x = loaded.exports;
+    this.size = loaded.bufSize;
+    this.buf = loaded.view;
   }
 
   /** Load from a URL (browser) or from bytes (Node / tests). The core needs no imports. */
-  static async load(source: string | URL | BufferSource): Promise<AulaCore> {
-    const bytes = typeof source === "string" || source instanceof URL
-      ? await (await fetch(source)).arrayBuffer()
-      : source;
-    const { instance } = await WebAssembly.instantiate(bytes, {});
-    return new AulaCore(instance.exports as unknown as Exports);
+  static async load(source: WasmSource): Promise<AulaCore> {
+    return new AulaCore(await loadWasmCore(source, {
+      label: "protocol core",
+      abiVersion: ABI_VERSION,
+      requiredExports: REQUIRED,
+      makeError: (msg) => new CoreError(msg),
+    }));
   }
 
   // ---- buffers -----------------------------------------------------------------
-  private buf(ptr: number, len: number) { return new Uint8Array(this.x.memory.buffer, ptr, len); }
   private writeArg(bytes: ArrayLike<number>) {
     if (bytes.length > this.size) throw new CoreError("argument too large");
     this.buf(this.x.arg_ptr(), bytes.length).set(bytes);
@@ -257,11 +261,12 @@ export class AulaCore {
     const o = this.out(this.check(this.x.dec_lighting(), "lighting"));
     return {
       bitmap: o[0], brightness: o[1], effect: o[2], speed: o[3], sleep: o[4], staticColor: o[5], effectColor: o[6],
-      colors: Array.from({ length: 7 }, (_, i) => [o[7 + i * 3], o[8 + i * 3], o[9 + i * 3]] as [number, number, number]),
+      colors: Array.from({ length: LIGHT.paletteSize }, (_, i) => [o[7 + i * 3], o[8 + i * 3], o[9 + i * 3]] as [number, number, number]),
     };
   }
   /** New lighting payload: `current` (decodePrgb) with `s` applied; unknown flag bits kept. */
   lightingMerge(current: Uint8Array, s: LightingStruct): Uint8Array {
+    validateAulaPalette(s.colors);
     const a = new Uint8Array(LIGHTING_STRUCT + 28);
     a.set(current.subarray(0, LIGHTING_STRUCT));
     a.set([s.bitmap, s.brightness, s.effect, s.speed, s.sleep, s.staticColor, s.effectColor, ...s.colors.flat()], LIGHTING_STRUCT);

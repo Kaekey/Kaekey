@@ -1,10 +1,21 @@
-// Shared serialized request/reply I/O, AbortSignal handling, and key index maps for SayoDevice drivers.
+// Shared serialized request/reply I/O, AbortSignal cancellation with bounded late-reply draining,
+// and key index maps for SayoDevice v2 drivers.
 
 import type { AnalogKeyRecord, SayoDeviceCore, SayoRequest } from "../../core/sayodevice-core.ts";
 import type { ReportTransport } from "../../transport/types.ts";
 import type { KeyboardDefinition } from "../../types.ts";
 import { makeAbortError } from "../base.ts";
-import { REPLY_TIMEOUT_MS } from "./constants.ts";
+import { DriverSession } from "../session.ts";
+import { DRAIN_TIMEOUT_MS, REPLY_TIMEOUT_MS } from "./constants.ts";
+
+export interface SayoDeviceTiming {
+  replyTimeoutMs?: number;
+  drainTimeoutMs?: number;
+}
+
+function requestIdentity(req: Pick<SayoRequest, "cmd" | "index">): string {
+  return `${req.cmd}:${req.index}`;
+}
 
 export class SayoDeviceContext {
   readonly core: SayoDeviceCore;
@@ -14,12 +25,23 @@ export class SayoDeviceContext {
   readonly index = new Map<string, number>();
   readonly idByIndex = new Map<number, string>();
 
-  private queue: Promise<unknown> = Promise.resolve();
+  private readonly replyTimeoutMs: number;
+  private readonly drainTimeoutMs: number;
+  readonly session = new DriverSession();
+  // Replies carry no sequence number. Only a fresh transport session can clear this state.
+  private readonly missedReplies = new Map<string, Error>();
 
-  constructor(definition: KeyboardDefinition, transport: ReportTransport, core: SayoDeviceCore) {
+  constructor(
+    definition: KeyboardDefinition,
+    transport: ReportTransport,
+    core: SayoDeviceCore,
+    timing: SayoDeviceTiming = {},
+  ) {
     this.definition = definition;
     this.transport = transport;
     this.core = core;
+    this.replyTimeoutMs = timing.replyTimeoutMs ?? REPLY_TIMEOUT_MS;
+    this.drainTimeoutMs = timing.drainTimeoutMs ?? DRAIN_TIMEOUT_MS;
     for (const k of definition.layout.flat()) {
       if (typeof k.index !== "number" || !Number.isInteger(k.index) || k.index < 0 || k.index > 255) {
         throw new Error(`key "${k.id}" has no valid integer "index" in ${definition.id}`);
@@ -36,31 +58,125 @@ export class SayoDeviceContext {
     return idx;
   }
 
-  /** Send one request and wait for its matching Report ID 0x22 reply. Strictly one in flight. */
+  /** Serialize a multi-step operation (e.g. read-modify-write + SaveAll) end-to-end.
+   *  Never call `serialize()` recursively from inside an already-serialized callback. */
+  serialize<T>(fn: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+    return this.session.serialize(fn, signal);
+  }
+
+  /**
+   * Send one request and wait for its matching Report ID 0x22 reply. Strictly one in flight.
+   *
+   * Cancellation semantics:
+   * - Pre-aborted or queued aborts reject immediately with `AbortError` and send nothing.
+   * - In-flight aborts reject the caller promptly with `AbortError` while holding the wire queue
+   *   for up to `drainTimeoutMs` so a late matching reply is consumed instead of satisfying the
+   *   next request with the same `(cmd, index)`.
+   * - A reply timeout or expired drain blocks that command and index until reconnect.
+   */
   ask(req: SayoRequest, signal?: AbortSignal): Promise<Uint8Array> {
-    const run = () => new Promise<Uint8Array>((resolve, reject) => {
-      if (signal?.aborted) { reject(makeAbortError()); return; }
-      const finish = (v: Uint8Array | null, err?: Error) => {
-        off();
-        clearTimeout(timer);
-        if (signal) signal.removeEventListener("abort", onAbort);
-        err ? reject(err) : resolve(v!);
+    if (this.session.signal.aborted || signal?.aborted) return Promise.reject(makeAbortError());
+    const identity = requestIdentity(req);
+    const missed = this.missedReplies.get(identity);
+    if (missed) return Promise.reject(missed);
+
+    return new Promise<Uint8Array>((resolveCaller, rejectCaller) => {
+      let callerSettled = false;
+      let started = false;
+
+      const settleCaller = (v: Uint8Array | null, err?: Error) => {
+        if (callerSettled) return;
+        callerSettled = true;
+        if (signal) signal.removeEventListener("abort", onQueuedAbort);
+        err ? rejectCaller(err) : resolveCaller(v!);
       };
-      const onAbort = () => finish(null, makeAbortError());
-      if (signal) signal.addEventListener("abort", onAbort, { once: true });
-      const off = this.transport.onReport((data) => {
-        if (!this.core.matches(req, data)) return; // ignore unsolicited push frames / unrelated reports
-        finish(data);
+
+      const onQueuedAbort = () => {
+        if (started) return;
+        settleCaller(null, makeAbortError());
+      };
+      if (signal) signal.addEventListener("abort", onQueuedAbort, { once: true });
+
+      const run = () => new Promise<void>((releaseQueue) => {
+        if (callerSettled || this.session.signal.aborted || signal?.aborted) {
+          settleCaller(null, makeAbortError());
+          releaseQueue();
+          return;
+        }
+        const blocked = this.missedReplies.get(identity);
+        if (blocked) {
+          settleCaller(null, blocked);
+          releaseQueue();
+          return;
+        }
+        started = true;
+        if (signal) signal.removeEventListener("abort", onQueuedAbort);
+
+        let wireDone = false;
+        let draining = false;
+        let timer: ReturnType<typeof setTimeout> | null = null;
+
+        const clearTimer = () => {
+          if (timer !== null) {
+            clearTimeout(timer);
+            timer = null;
+          }
+        };
+
+        const finishWire = (v: Uint8Array | null, err?: Error) => {
+          if (wireDone) return;
+          wireDone = true;
+          this.session.signal.removeEventListener("abort", onClose);
+          off();
+          clearTimer();
+          if (signal) signal.removeEventListener("abort", onInFlightAbort);
+          if (!draining) settleCaller(v, err);
+          releaseQueue();
+        };
+
+        const onTimeout = () => {
+          if (wireDone) return;
+          const command = `0x${req.cmd.toString(16)} (index ${req.index})`;
+          this.missedReplies.set(identity, new Error(`SayoDevice command ${command} lost synchronization, reconnect the device`));
+          finishWire(null, new Error(`keyboard didn't answer command ${command}`));
+        };
+
+        const onClose = () => finishWire(null, makeAbortError());
+
+        const onInFlightAbort = () => {
+          if (wireDone || draining) return;
+          draining = true;
+          if (signal) signal.removeEventListener("abort", onInFlightAbort);
+          clearTimer();
+          timer = setTimeout(onTimeout, this.drainTimeoutMs);
+          settleCaller(null, makeAbortError());
+        };
+        if (signal) signal.addEventListener("abort", onInFlightAbort, { once: true });
+
+        const off = this.transport.onReport((data) => {
+          if (wireDone) return;
+          if (!this.core.matches(req, data)) return; // ignore unsolicited push frames / unrelated reports
+          if (draining) {
+            finishWire(null);
+            return;
+          }
+          finishWire(data);
+        });
+
+        timer = setTimeout(onTimeout, this.replyTimeoutMs);
+
+        this.session.signal.addEventListener("abort", onClose, { once: true });
+        try {
+          this.transport.send(req.report).catch((e) => {
+            finishWire(null, e instanceof Error ? e : new Error(String(e)));
+          });
+        } catch (e) {
+          finishWire(null, e instanceof Error ? e : new Error(String(e)));
+        }
       });
-      const timer = setTimeout(
-        () => finish(null, new Error(`keyboard didn't answer command 0x${req.cmd.toString(16)}`)),
-        REPLY_TIMEOUT_MS,
-      );
-      this.transport.send(req.report).catch((e) => finish(null, e instanceof Error ? e : new Error(String(e))));
+
+      void this.session.wire.enqueue(run).catch(e => settleCaller(null, e));
     });
-    const p = this.queue.then(run, run);
-    this.queue = p.catch(() => undefined);
-    return p;
   }
 
   async readAnalogKey(keyIndex: number, signal?: AbortSignal): Promise<AnalogKeyRecord> {

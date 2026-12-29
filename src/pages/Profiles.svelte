@@ -2,7 +2,14 @@
   import { untrack } from "svelte";
   import Card from "../components/Card.svelte";
   import FeatureGate from "../components/FeatureGate.svelte";
-  import { cloneProfile, exportBackup, importBackup, validateBackup } from "../lib/backup";
+  import {
+    BackupExecutionError,
+    BackupValidationError,
+    cloneProfile,
+    exportBackup,
+    importBackup,
+    validateBackup,
+  } from "../lib/backup";
   import { here, saveFile } from "../lib/platform";
   import { app } from "../lib/state.svelte";
   import { toast } from "../lib/toasts.svelte";
@@ -34,6 +41,14 @@
     }
   }
 
+  async function refreshAfterPartialFailure() {
+    if (!app.driver) return;
+    await Promise.all([app.loadSettings(), app.loadProfiles(), app.loadAdvanced()]);
+    app.loadSwitchLabels();
+    app.refreshInfo();
+    app.revision++;
+  }
+
   async function doCloneProfile(src = cloneSrc, dst = cloneDst) {
     if (!app.driver || !app.profiles || busy || src === dst) return;
     const srcLabel = app.profileName(src);
@@ -51,6 +66,7 @@
       );
       warnings = result.warnings;
       app.liveColors = {};
+      app.previewColors = {};
       app.past = [];
       app.future = [];
       await Promise.all([app.loadSettings(), app.loadProfiles(), app.loadAdvanced()]);
@@ -62,6 +78,14 @@
       toast(`Cloned ${srcLabel} → ${dstLabel}`, "ok", 2600);
     } catch (e) {
       cloneStatus = "";
+      if (e instanceof BackupExecutionError) {
+        warnings = [
+          e.partial
+            ? `Stopped during "${e.step}" after ${e.completedSteps.length} step(s) wrote to the keyboard. Current settings were refreshed from the device.`
+            : `Stopped during "${e.step}" before writing changes.`,
+        ];
+        if (e.partial) await refreshAfterPartialFailure();
+      }
       toast(`Clone failed: ${(e as Error).message}`, "error");
     } finally {
       busy = false;
@@ -120,13 +144,27 @@
       );
       warnings = result.warnings;
       if (result.reconnects) app.expectReconnect();
-      await Promise.all([app.loadSettings(), app.loadProfiles()]);
+      await Promise.all([app.loadSettings(), app.loadProfiles(), app.loadAdvanced()]);
+      app.loadSwitchLabels();
+      app.refreshInfo();
       app.revision++;
       status = "";
       toast("Backup restored to current profile", "ok", 2400);
     } catch (e) {
       status = "";
-      toast(`Import failed: ${(e as Error).message}`, "error");
+      if (e instanceof BackupExecutionError) {
+        warnings = [
+          e.partial
+            ? `Restore stopped during "${e.step}" after ${e.completedSteps.length} step(s) already wrote to the keyboard. Current settings were refreshed from the device.`
+            : `Restore stopped during "${e.step}" before modifying the keyboard.`,
+        ];
+        if (e.partial) await refreshAfterPartialFailure();
+        toast(`Import failed: ${e.message}`, "error");
+      } else if (e instanceof BackupValidationError) {
+        toast(`Invalid backup file: ${e.message}`, "error");
+      } else {
+        toast(`Import failed: ${(e as Error).message}`, "error");
+      }
     } finally {
       busy = false;
     }

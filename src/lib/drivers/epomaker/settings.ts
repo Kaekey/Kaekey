@@ -17,7 +17,7 @@ import type {
   MacroSlot,
   ProfileInfo,
 } from "../../types.ts";
-import { clamp, requireFinite, sleep } from "./constants.ts";
+import { clamp, requireFinite } from "./constants.ts";
 import type { EpomakerContext } from "./context.ts";
 
 // ---- profiles --------------------------------------------------------------
@@ -34,7 +34,7 @@ export async function setActiveProfile(ctx: EpomakerContext, index: number) {
   if (!Number.isInteger(index) || index < 0 || index >= PROFILES) throw new Error(`profile must be 0-${PROFILES - 1}`);
   await ctx.serialize(async () => {
     await ctx.sendRaw(ctx.core.setProfile(index));
-    await sleep(ctx.vendorSleepMs > 0 ? Math.max(200, ctx.vendorSleepMs) : 0);
+    await ctx.session.delay(ctx.vendorSleepMs > 0 ? Math.max(200, ctx.vendorSleepMs) : 0);
   });
 }
 
@@ -88,14 +88,14 @@ export async function setKeymap(ctx: EpomakerContext, layer: number, maxLayers: 
           staleAdvSlots.push({ slot: s, rt: ctx.core.modeRt(curMode) });
         }
       }
-      await sleep(ctx.vendorSleepMs);
+      await ctx.session.delay(ctx.vendorSleepMs);
       // Clear stale MT/TGL/DKS keyMode on remapped keys so firmware doesn't misinterpret the new layer-0 bytes.
       if (staleAdvSlots.length) {
         for (let i = 0; i < staleAdvSlots.length; i++) {
           const { slot: s, rt } = staleAdvSlots[i];
           await ctx.sendRaw(ctx.core.setMagneticU8(SUBOP.keyMode, s, ctx.core.withRt(MAG_MODE.normal, rt), i === staleAdvSlots.length - 1));
         }
-        await sleep(ctx.flashCommitMs);
+        await ctx.session.delay(ctx.flashCommitMs);
       }
     } else {
       const opts = ctx.core.decodeKbOptions(await ctx.queryRaw(ctx.core.getKbOptions()));
@@ -104,7 +104,7 @@ export async function setKeymap(ctx: EpomakerContext, layer: number, maxLayers: 
         const [b0, b1, b2, b3] = encodeEpomakerSlotBytes(code);
         await ctx.sendRaw(ctx.core.setFnKeyRaw(sysCode, layer - 1, s, b0, b1, b2, b3));
       }
-      await sleep(ctx.vendorSleepMs);
+      await ctx.session.delay(ctx.vendorSleepMs);
     }
   });
 }
@@ -133,7 +133,7 @@ export async function setMacro(ctx: EpomakerContext, slot: number, events: Macro
     for (const pkt of ctx.core.setMacroPackets(slot, raw)) {
       await ctx.sendRaw(pkt);
     }
-    await sleep(ctx.flashCommitMs);
+    await ctx.session.delay(ctx.flashCommitMs);
   });
 }
 
@@ -143,7 +143,7 @@ export async function clearMacro(ctx: EpomakerContext, slot: number) {
     for (const pkt of ctx.core.setMacroPackets(slot, new Uint8Array(MACRO_TOTAL_BYTES))) {
       await ctx.sendRaw(pkt);
     }
-    await sleep(ctx.flashCommitMs);
+    await ctx.session.delay(ctx.flashCommitMs);
   });
 }
 
@@ -213,15 +213,15 @@ export async function setDeviceSettings(ctx: EpomakerContext, change: DeviceSett
         wasdSwap: change.wasdSwap != null ? change.wasdSwap : cur.wasdSwap,
       };
       await ctx.sendRaw(ctx.core.setKbOptions(next));
-      await sleep(ctx.vendorSleepMs);
+      await ctx.session.delay(ctx.vendorSleepMs);
     }
     if (change.autoOs != null) {
       await ctx.sendRaw(ctx.core.setAutoOs(change.autoOs));
-      await sleep(ctx.vendorSleepMs);
+      await ctx.session.delay(ctx.vendorSleepMs);
     }
     if (change.debounce != null) {
       await ctx.sendRaw(ctx.core.setDebounce(clamp(Math.round(change.debounce), 1, 10)));
-      await sleep(ctx.vendorSleepMs);
+      await ctx.session.delay(ctx.vendorSleepMs);
     }
     if (change.sleepTimers != null) {
       const cur = ctx.core.decodeSleepTime(await ctx.queryRaw(ctx.core.getSleepTime()));
@@ -234,7 +234,7 @@ export async function setDeviceSettings(ctx: EpomakerContext, change: DeviceSett
         btDeepSleepS: toSec(t.btDeepSleepMin, cur.btDeepSleepS),
         rf24DeepSleepS: toSec(t.rf24DeepSleepMin, cur.rf24DeepSleepS),
       }));
-      await sleep(ctx.vendorSleepMs);
+      await ctx.session.delay(ctx.vendorSleepMs);
     }
     if (change.switchType != null) {
       const val = clamp(Math.round(change.switchType), 0, 5);
@@ -244,11 +244,11 @@ export async function setDeviceSettings(ctx: EpomakerContext, change: DeviceSett
         await ctx.sendRaw(ctx.core.setMagneticU8(SUBOP.switchType, slots[i], val, i === slots.length - 1));
       }
       ctx.switchStagingSynced = true;
-      await sleep(ctx.flashCommitMs > 0 ? Math.max(ctx.flashCommitMs, 350) : 0);
+      await ctx.session.delay(ctx.flashCommitMs > 0 ? Math.max(ctx.flashCommitMs, 350) : 0);
     }
     if (pollingCode != null) {
       await ctx.sendRaw(ctx.core.setPollingRate(pollingCode));
-      await sleep(ctx.vendorSleepMs);
+      await ctx.session.delay(ctx.vendorSleepMs);
       reconnects = true;
     }
   });

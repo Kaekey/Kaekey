@@ -8,8 +8,9 @@
 // also used by saved 0x0C USERPIC per-key RGB) and an optional `sync` index or index list
 // (0..125 row-major 6x21 LED grid index used by live 0x0F SYNC_COLOR frames).
 
+import { validateAdvancedKey } from "./advanced-key.ts";
 import { PROFILES, type EpomakerCore } from "../core/epomaker-core.ts";
-import type { FeatureReportTransport } from "../transport/types.ts";
+import { isWirelessFeatureTransport, type FeatureReportTransport } from "../transport/types.ts";
 import type {
   AdvancedKey,
   DeadzoneChange,
@@ -26,12 +27,13 @@ import type {
   SideLightingInfo,
   SideLightingSettings,
 } from "../types.ts";
-import { Driver, type Feature, type RapidTriggerChange } from "./base.ts";
-import { EPOMAKER_ADVANCED_KEY_TYPES, EPOMAKER_SWITCH_TYPES, requireFinite } from "./epomaker/constants.ts";
+import { Driver, FeatureNotImplemented, type Feature, type RapidTriggerChange } from "./base.ts";
+import { requireFinite } from "./epomaker/constants.ts";
 import { EpomakerContext, type EpomakerTiming } from "./epomaker/context.ts";
 import { EpomakerLightingController } from "./epomaker/lighting.ts";
 import * as magnetic from "./epomaker/magnetic.ts";
 import * as settings from "./epomaker/settings.ts";
+import { DRIVER_FAMILIES } from "./families.ts";
 
 export {
   EPOMAKER_ADVANCED_KEY_TYPES,
@@ -43,23 +45,29 @@ export {
   EPOMAKER_SLEEP_OPTIONS,
   EPOMAKER_SWITCH_TYPES,
 } from "./epomaker/constants.ts";
-export type { EpomakerTiming } from "./epomaker/context.ts";
+export type { EpomakerTiming, KeyValueStorage } from "./epomaker/context.ts";
+
+const EPOMAKER_META = DRIVER_FAMILIES.epomaker;
 
 export class EpomakerDriver extends Driver {
   static readonly id = "epomaker";
   static readonly label = "Epomaker";
-  readonly capabilities: ReadonlySet<Feature>;
-  readonly layers = 4;
+  readonly layers = EPOMAKER_META.layers;
   /** Only layer 0 (base) is stored per profile; Fn1..Fn3 are global per-OS layers. */
-  override readonly profileLayers = 1;
-  readonly keycodeSet = "epomaker";
-  readonly canRenameProfiles = false;
-  readonly advancedKeyTypes = EPOMAKER_ADVANCED_KEY_TYPES;
+  override readonly profileLayers = EPOMAKER_META.profileLayers;
+  readonly keycodeSet = EPOMAKER_META.keycodeSet;
+  override readonly keycodeCodec = EPOMAKER_META.keycodeCodec;
+  override readonly macroCodec = EPOMAKER_META.macroCodec;
+  readonly canRenameProfiles = EPOMAKER_META.canRenameProfiles;
+  readonly advancedKeyTypes = EPOMAKER_META.advancedKeyTypes;
   /** Advanced keys hold one 8-bit HID usage per action: no media, mouse, Fn, macro or modifier-combo codes. */
-  readonly advancedKeyCode = (code: number) => code > 0 && code <= 0xff;
-  override readonly switchTypes = EPOMAKER_SWITCH_TYPES;
+  readonly advancedKeyCode = EPOMAKER_META.advancedKeyCode;
+  override readonly advancedKeyConstraints = EPOMAKER_META.advancedKeyConstraints;
+  override readonly switchTypes = EPOMAKER_META.defaultSwitchTypes;
   /** RY5088 stores SUBOP 252 switch calibration in a single global flash sector shared across profiles. */
-  override readonly switchesGlobal = true;
+  override readonly switchesGlobal = EPOMAKER_META.switchesGlobal;
+  /** RY5088 setters clamp finite out-of-range travel/deadzone/switch values to firmware bounds. */
+  override readonly travelRangePolicy = "clamp" as const;
 
   private readonly ctx: EpomakerContext;
   private readonly lighting: EpomakerLightingController;
@@ -91,7 +99,7 @@ export class EpomakerDriver extends Driver {
       "os_mode",
     ];
     if (definition.driverOptions?.sideLight !== false) caps.push("rgb_side");
-    this.capabilities = new Set(caps);
+    this.setCapabilities(caps);
   }
 
   // ---- lifecycle -----------------------------------------------------------
@@ -104,14 +112,15 @@ export class EpomakerDriver extends Driver {
       try {
         rfVer = this.ctx.core.decodeRfVersion(await this.ctx.queryRaw(this.ctx.core.getRfVersion()));
       } catch {
+        this.ctx.session.signal.throwIfAborted();
         // Optional over 2.4 GHz RF.
       }
       let battery: number | null = null;
-      const hasDongleStatus = "status" in this.ctx.transport;
-      if (!hasDongleStatus) {
+      if (!isWirelessFeatureTransport(this.ctx.transport)) {
         try {
           battery = this.ctx.core.decodeBattery(await this.ctx.queryRaw(this.ctx.core.getBattery()));
         } catch {
+          this.ctx.session.signal.throwIfAborted();
           // Optional if firmware doesn't echo 0x82.
         }
       }
@@ -130,34 +139,30 @@ export class EpomakerDriver extends Driver {
     });
   }
 
-  async close() {
-    try {
-      if (this.lighting.hasLiveTakeover) await this.lighting.rgbLiveRelease();
-    } finally {
-      await this.ctx.transport.close();
-    }
+  close() {
+    return this.ctx.session.close(this.ctx.transport, signal => this.lighting.releaseOnClose(signal));
   }
 
   override get wireless(): boolean {
-    return "refreshStatus" in this.ctx.transport || /2\.4|dongle/i.test(this.ctx.connectionLabel ?? "");
+    return isWirelessFeatureTransport(this.ctx.transport) || /2\.4|dongle/i.test(this.ctx.connectionLabel ?? "");
   }
 
   override async refreshStatus(signal?: AbortSignal): Promise<void> {
-    const t = this.ctx.transport as { refreshStatus?: () => Promise<unknown> };
-    if (!t.refreshStatus) return;
+    if (!isWirelessFeatureTransport(this.ctx.transport)) return;
+    const wireless = this.ctx.transport;
     await this.ctx.serialize(async () => {
-      await t.refreshStatus!();
+      await this.ctx.session.io(stop => wireless.refreshStatus(stop));
     }, signal);
   }
 
   info() {
-    const t = this.ctx.transport as { status?: { battery: number | null; charging: boolean; online: boolean } };
-    if (!t.status) return this.facts;
+    if (!isWirelessFeatureTransport(this.ctx.transport)) return this.facts;
+    const { status } = this.ctx.transport;
     const out = { ...this.facts };
-    if (t.status.battery != null) {
-      out.Battery = t.status.charging ? `${t.status.battery}% (charging)` : `${t.status.battery}%`;
+    if (status.battery != null) {
+      out.Battery = status.charging ? `${status.battery}% (charging)` : `${status.battery}%`;
     }
-    if (!t.status.online) out.Connection = `${this.ctx.connectionLabel ?? "2.4 GHz dongle"} (sleeping)`;
+    if (!status.online) out.Connection = `${this.ctx.connectionLabel ?? "2.4 GHz dongle"} (sleeping)`;
     return out;
   }
 
@@ -178,9 +183,15 @@ export class EpomakerDriver extends Driver {
   rgbLiveRelease() { return this.lighting.rgbLiveRelease(); }
   getLighting(signal?: AbortSignal): Promise<LightingInfo> { return this.lighting.getLighting(signal); }
   setLighting(change: Partial<LightingSettings>) { return this.lighting.setLighting(change); }
-  getSideLighting(signal?: AbortSignal): Promise<SideLightingInfo> { return this.lighting.getSideLighting(signal); }
-  setSideLighting(change: Partial<SideLightingSettings>) { return this.lighting.setSideLighting(change); }
-  getKeyColors(slot?: number): Promise<KeyMap<Rgb>> { return this.lighting.getKeyColors(slot); }
+  getSideLighting(signal?: AbortSignal): Promise<SideLightingInfo> {
+    if (!this.has("rgb_side")) return Promise.reject(new FeatureNotImplemented("rgb_side"));
+    return this.lighting.getSideLighting(signal);
+  }
+  setSideLighting(change: Partial<SideLightingSettings>) {
+    if (!this.has("rgb_side")) return Promise.reject(new FeatureNotImplemented("rgb_side"));
+    return this.lighting.setSideLighting(change);
+  }
+  getKeyColors(slot?: number, signal?: AbortSignal): Promise<KeyMap<Rgb>> { return this.lighting.getKeyColors(slot, signal); }
   setKeyColors(colors: KeyMap<Rgb>, slot?: number) { return this.lighting.setKeyColors(colors, slot); }
 
   // ---- profiles, keymaps & onboard macros ----------------------------------
@@ -208,7 +219,11 @@ export class EpomakerDriver extends Driver {
 
   getAdvancedKeys(signal?: AbortSignal): Promise<AdvancedKey[]> { return magnetic.getAdvancedKeys(this.ctx, signal); }
   clearAdvancedKey(keyId: string) { return magnetic.clearAdvancedKey(this.ctx, keyId); }
-  setAdvancedKey(item: AdvancedKey) { return magnetic.setAdvancedKey(this.ctx, item); }
+  override samePhysicalKey(a: string, b: string) { return this.ctx.slotOf(a) === this.ctx.slotOf(b); }
+  async setAdvancedKey(item: AdvancedKey) {
+    validateAdvancedKey(this, item);
+    await magnetic.setAdvancedKey(this.ctx, item);
+  }
 
   // ---- device settings -----------------------------------------------------
 

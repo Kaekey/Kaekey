@@ -3,8 +3,8 @@
 // and App so switch geometry, advanced-key labels, RT/deadzone formatting, and view rules
 // have a single source of truth.
 
-import type { CatalogSwitch } from "./switch-catalog";
-import type { AdvancedKey, KeyMap, KeySettings, Rgb } from "./types";
+import type { CatalogSwitch } from "./switch-catalog-core.ts";
+import type { AdvancedKey, KeyMap, KeySettings, Rgb } from "./types.ts";
 import { fmt } from "./util.ts";
 
 /** Visual fields needed to draw a top-down switch graphic. */

@@ -17,15 +17,14 @@
 //
 // Framework-free and Node-compatible.
 
-import type { FeatureReportTransport } from "./types.ts";
+import { sleep } from "../async.ts";
+import type { FeatureReportTransport, WirelessFeatureTransport, WirelessTransportStatus } from "./types.ts";
 
 const REPORT_SIZE = 64;
 const CMD_SELECT_KB = 0xf6;
 const CMD_STATUS = 0xf7;
 const CMD_RELEASE_REPLY = 0xfc;
 const TARGET_KEYBOARD = 10;
-
-const sleep = (ms: number) => (ms > 0 ? new Promise<void>((r) => setTimeout(r, ms)) : Promise.resolve());
 
 function bit7Packet(bytes: number[]): Uint8Array {
   const pkt = new Uint8Array(REPORT_SIZE);
@@ -42,10 +41,7 @@ const PKT_RELEASE_REPLY = bit7Packet([CMD_RELEASE_REPLY]);
 
 export type DongleMode = "spi" | "relay";
 
-export interface DongleStatus {
-  online: boolean;
-  battery: number | null;
-  charging: boolean;
+export interface DongleStatus extends WirelessTransportStatus {
   replyReady: boolean;
   canSend: boolean;
 }
@@ -61,7 +57,7 @@ export interface EpomakerDongleOptions {
   stepDelayMs?: number;
 }
 
-export class EpomakerDongleTransport implements FeatureReportTransport {
+export class EpomakerDongleTransport implements WirelessFeatureTransport {
   private readonly inner: FeatureReportTransport & { open?: () => Promise<void> };
   private readonly mode: DongleMode;
   private readonly pollDelayMs: number;
@@ -88,14 +84,26 @@ export class EpomakerDongleTransport implements FeatureReportTransport {
   }
 
   /** Poll dongle-local 0xF7 status (no RF traffic to keyboard) to refresh battery & charging state. */
-  async refreshStatus(): Promise<DongleStatus> {
-    return this.pollStatus();
+  async refreshStatus(signal?: AbortSignal): Promise<DongleStatus> {
+    return this.pollStatus(signal);
   }
 
-  private async pollStatus(): Promise<DongleStatus> {
-    await this.inner.sendFeature(PKT_STATUS);
-    if (this.stepDelayMs > 0) await sleep(this.stepDelayMs);
-    const reply = await this.inner.receiveFeature();
+  // A delayed poll must not issue another USB transfer after the driver retires.
+  private send(packet: Uint8Array, signal?: AbortSignal) {
+    signal?.throwIfAborted();
+    return this.inner.sendFeature(packet, signal);
+  }
+
+  private receive(signal?: AbortSignal) {
+    signal?.throwIfAborted();
+    return this.inner.receiveFeature(signal);
+  }
+
+  private async pollStatus(signal?: AbortSignal): Promise<DongleStatus> {
+    await this.send(PKT_STATUS, signal);
+    if (this.stepDelayMs > 0) await sleep(this.stepDelayMs, signal);
+    const reply = await this.receive(signal);
+    signal?.throwIfAborted();
     const rawBat = reply[1] ?? 0xff;
     const status: DongleStatus = this.mode === "spi"
       ? {
@@ -119,14 +127,14 @@ export class EpomakerDongleTransport implements FeatureReportTransport {
 
   private static readonly ERR_OFFLINE = "2.4 GHz keyboard is asleep or out of range. Press a key to wake it and try again.";
 
-  private async waitFor(predicate: (s: DongleStatus) => boolean, what: string): Promise<DongleStatus> {
+  private async waitFor(predicate: (s: DongleStatus) => boolean, what: string, signal?: AbortSignal): Promise<DongleStatus> {
     for (let attempt = 0; attempt < this.maxPolls; attempt++) {
-      const s = await this.pollStatus();
+      const s = await this.pollStatus(signal);
       if (!s.online) {
         throw new Error(EpomakerDongleTransport.ERR_OFFLINE);
       }
       if (predicate(s)) return s;
-      if (this.pollDelayMs > 0) await sleep(this.pollDelayMs);
+      if (this.pollDelayMs > 0) await sleep(this.pollDelayMs, signal);
     }
     throw new Error(`2.4 GHz dongle timed out waiting for ${what}`);
   }
@@ -150,62 +158,62 @@ export class EpomakerDongleTransport implements FeatureReportTransport {
     await this.inner.close();
   }
 
-  private async drainStaleReply(): Promise<void> {
-    await this.inner.sendFeature(PKT_RELEASE_REPLY);
-    if (this.stepDelayMs > 0) await sleep(this.stepDelayMs);
-    await this.inner.receiveFeature().catch(() => undefined);
+  private async drainStaleReply(signal?: AbortSignal): Promise<void> {
+    await this.send(PKT_RELEASE_REPLY, signal);
+    if (this.stepDelayMs > 0) await sleep(this.stepDelayMs, signal);
+    await this.receive(signal).catch(() => undefined);
   }
 
-  async sendFeature(report: Uint8Array): Promise<void> {
+  async sendFeature(report: Uint8Array, signal?: AbortSignal): Promise<void> {
     if (this.mode === "spi") {
       // 0x3151:0x5038 forwards non-0xF0..0xFE reports directly over SPI/RF and clears the cache.
-      await this.inner.sendFeature(report);
+      await this.send(report, signal);
       return;
     }
 
     let drained = 0;
     for (let attempt = 0; attempt < this.maxPolls; attempt++) {
-      const s = await this.pollStatus();
+      const s = await this.pollStatus(signal);
       if (!s.online) {
         throw new Error(EpomakerDongleTransport.ERR_OFFLINE);
       }
       if (s.canSend) {
-        await this.inner.sendFeature(PKT_SELECT_KB);
-        if (this.stepDelayMs > 0) await sleep(this.stepDelayMs);
-        await this.inner.sendFeature(report);
+        await this.send(PKT_SELECT_KB, signal);
+        if (this.stepDelayMs > 0) await sleep(this.stepDelayMs, signal);
+        await this.send(report, signal);
         return;
       }
       // If a previous command left an unread reply in the dongle buffer, drain it so canSend unblocks.
       if (s.replyReady && drained < 2) {
         drained += 1;
-        await this.drainStaleReply();
-        if (this.pollDelayMs > 0) await sleep(this.pollDelayMs);
+        await this.drainStaleReply(signal);
+        if (this.pollDelayMs > 0) await sleep(this.pollDelayMs, signal);
         continue;
       }
-      if (this.pollDelayMs > 0) await sleep(this.pollDelayMs);
+      if (this.pollDelayMs > 0) await sleep(this.pollDelayMs, signal);
     }
     throw new Error("2.4 GHz dongle timed out waiting for dongle send readiness");
   }
 
-  async receiveFeature(): Promise<Uint8Array> {
+  async receiveFeature(signal?: AbortSignal): Promise<Uint8Array> {
     if (this.mode === "spi") {
       for (let attempt = 0; attempt < this.maxPolls; attempt++) {
-        const s = await this.pollStatus();
+        const s = await this.pollStatus(signal);
         if (s.replyReady) {
-          await this.inner.sendFeature(PKT_RELEASE_REPLY);
-          if (this.stepDelayMs > 0) await sleep(this.stepDelayMs);
-          const reply = await this.inner.receiveFeature();
+          await this.send(PKT_RELEASE_REPLY, signal);
+          if (this.stepDelayMs > 0) await sleep(this.stepDelayMs, signal);
+          const reply = await this.receive(signal);
           // If the dongle echoed 0xFC itself, the cached reply wasn't ready yet — keep polling.
           if (reply[0] !== CMD_RELEASE_REPLY) return reply;
         }
-        if (this.pollDelayMs > 0) await sleep(this.pollDelayMs);
+        if (this.pollDelayMs > 0) await sleep(this.pollDelayMs, signal);
       }
       throw new Error("2.4 GHz keyboard didn't reply. Press a key to wake it and try again.");
     }
 
-    await this.waitFor((s) => s.replyReady, "relayed keyboard reply");
-    await this.inner.sendFeature(PKT_RELEASE_REPLY);
-    if (this.stepDelayMs > 0) await sleep(this.stepDelayMs);
-    return this.inner.receiveFeature();
+    await this.waitFor((s) => s.replyReady, "relayed keyboard reply", signal);
+    await this.send(PKT_RELEASE_REPLY, signal);
+    if (this.stepDelayMs > 0) await sleep(this.stepDelayMs, signal);
+    return this.receive(signal);
   }
 }

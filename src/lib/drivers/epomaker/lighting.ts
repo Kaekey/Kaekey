@@ -16,6 +16,7 @@ import type {
   SideLightingInfo,
   SideLightingSettings,
 } from "../../types.ts";
+import { makeAbortError } from "../base.ts";
 import {
   CUSTOM_EFFECT_IDX,
   EPOMAKER_EFFECT_DIRECTIONS,
@@ -29,7 +30,6 @@ import {
   SIDE_NEON_IDX,
   clamp,
   requireFinite,
-  sleep,
   validOptionForEffect,
 } from "./constants.ts";
 import type { EpomakerContext } from "./context.ts";
@@ -61,6 +61,13 @@ export class EpomakerLightingController {
     return this.savedLighting !== null;
   }
 
+  async releaseOnClose(signal: AbortSignal) {
+    const saved = this.savedLighting;
+    this.savedLighting = null;
+    this.liveFrame.clear();
+    if (saved) await this.ctx.transport.sendFeature(this.ctx.core.setKeyLight(saved), signal);
+  }
+
   // ---- live RGB (0x0F SYNC_COLOR) ------------------------------------------
 
   async rgbLiveSet(colors: KeyMap<Rgb>) {
@@ -77,16 +84,21 @@ export class EpomakerLightingController {
               option: this.lastOption,
             }
           : current;
-        await this.ctx.sendRaw(this.ctx.core.setKeyLight({
-          mode: KEY_LIGHT_MODE.screenColor,
-          brightness: Math.max(1, current.brightness || this.lastBrightness),
-          speed: 0,
-          rgb: [0, 0, 0],
-          dazzle: false,
-          option: 0,
-        }));
-        await sleep(this.ctx.vendorSleepMs);
         this.savedLighting = restoreTarget;
+        try {
+          await this.ctx.sendRaw(this.ctx.core.setKeyLight({
+            mode: KEY_LIGHT_MODE.screenColor,
+            brightness: Math.max(1, current.brightness || this.lastBrightness),
+            speed: 0,
+            rgb: [0, 0, 0],
+            dazzle: false,
+            option: 0,
+          }));
+          await this.ctx.session.delay(this.ctx.vendorSleepMs);
+        } catch (e) {
+          if (!this.ctx.session.signal.aborted) this.savedLighting = null;
+          throw e;
+        }
       }
       for (const [id, rgb] of Object.entries(colors)) {
         if (this.ctx.sync.has(id)) this.liveFrame.set(id, [rgb[0] & 0xff, rgb[1] & 0xff, rgb[2] & 0xff]);
@@ -108,7 +120,7 @@ export class EpomakerLightingController {
       if (!this.savedLighting) return;
       const saved = this.savedLighting;
       await this.ctx.sendRaw(this.ctx.core.setKeyLight(saved));
-      await sleep(this.ctx.vendorSleepMs);
+      await this.ctx.session.delay(this.ctx.vendorSleepMs);
       this.savedLighting = null;
       this.liveFrame.clear();
     });
@@ -275,7 +287,7 @@ export class EpomakerLightingController {
         this.savedLighting = updated;
       } else {
         await this.ctx.sendRaw(this.ctx.core.setKeyLight(updated));
-        await sleep(this.ctx.vendorSleepMs);
+        await this.ctx.session.delay(this.ctx.vendorSleepMs);
       }
 
       if (change.sleepMinutes != null) {
@@ -284,7 +296,7 @@ export class EpomakerLightingController {
           // Only keep btSleepS in sync if it previously matched rf24SleepS; preserve custom BT sleep timers.
           const btSleepS = slp.btSleepS === slp.rf24SleepS ? secs : slp.btSleepS;
           await this.ctx.sendRaw(this.ctx.core.setSleepTime({ ...slp, rf24SleepS: secs, btSleepS }));
-          await sleep(this.ctx.vendorSleepMs);
+          await this.ctx.session.delay(this.ctx.vendorSleepMs);
         }
       }
     });
@@ -375,33 +387,34 @@ export class EpomakerLightingController {
       };
 
       await this.ctx.sendRaw(this.ctx.core.setSideLight(updated));
-      await sleep(this.ctx.vendorSleepMs);
+      await this.ctx.session.delay(this.ctx.vendorSleepMs);
     });
   }
 
   // ---- per-key static RGB slots (0x0C / 0x8C) ------------------------------
 
-  private async readUserPicRaw(slot = 0): Promise<Uint8Array> {
+  private async readUserPicRaw(slot = 0, signal?: AbortSignal): Promise<Uint8Array> {
     const flat = new Uint8Array(6 * 64);
     for (let p = 0; p < 6; p++) {
-      const reply = await this.ctx.queryRaw(this.ctx.core.getUserPicture(slot, p));
+      const reply = await this.ctx.queryRaw(this.ctx.core.getUserPicture(slot, p), signal);
       flat.set(reply.subarray(0, 64), p * 64);
     }
     return flat;
   }
 
-  async getKeyColors(slot?: number): Promise<KeyMap<Rgb>> {
+  async getKeyColors(slot?: number, signal?: AbortSignal): Promise<KeyMap<Rgb>> {
+    if (signal?.aborted) throw makeAbortError();
     if (slot != null) requireFinite(slot, "RGB slot");
     const targetSlot = clamp(Math.round(slot ?? this.lastUserPicSlot), 0, 4);
     return this.ctx.serialize(async () => {
-      const flat = await this.readUserPicRaw(targetSlot);
+      const flat = await this.readUserPicRaw(targetSlot, signal);
       const out: KeyMap<Rgb> = {};
       for (const [id, s] of this.ctx.slot) {
         const off = s * 3;
         out[id] = [flat[off] ?? 0, flat[off + 1] ?? 0, flat[off + 2] ?? 0];
       }
       return out;
-    });
+    }, signal);
   }
 
   async setKeyColors(colors: KeyMap<Rgb>, slot?: number) {
@@ -428,7 +441,7 @@ export class EpomakerLightingController {
       for (const pkt of this.ctx.core.setUserPicturePackets(buf, targetSlot)) {
         await this.ctx.sendRaw(pkt);
       }
-      await sleep(this.ctx.vendorSleepMs);
+      await this.ctx.session.delay(this.ctx.vendorSleepMs);
     });
   }
 }

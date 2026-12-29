@@ -8,7 +8,7 @@
   import { isRgbLit, rgbCss, type SwitchDisplayMode } from "../lib/key-meta";
   import type { OverlayFn } from "../lib/overlay";
   import { app } from "../lib/state.svelte";
-  import type { CatalogSwitch } from "../lib/switch-catalog";
+  import type { CatalogSwitch } from "../lib/switch-catalog-core";
   import type { KeyboardDefinition } from "../lib/types";
   import { inkFor } from "../lib/util";
   import KeyHoverCard from "./KeyHoverCard.svelte";

@@ -1,5 +1,5 @@
 import type { HidBackend } from "./hid-backend.ts";
-import type { FeatureReportTransport, ReportTransport } from "./types.ts";
+import { withTimeout, type FeatureReportTransport, type ReportTransport } from "./types.ts";
 
 /** ReportTransport over WebHID. The device must be one the user granted access to. */
 export class WebHidTransport implements ReportTransport {
@@ -40,16 +40,6 @@ export class WebHidTransport implements ReportTransport {
 
 const FEATURE_TIMEOUT_MS = 3000;
 
-function withTimeout<T>(promise: Promise<T>, ms: number, what: string): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error(`${what} timed out after ${ms} ms`)), ms);
-    promise.then(
-      (v) => { clearTimeout(timer); resolve(v); },
-      (e) => { clearTimeout(timer); reject(e); },
-    );
-  });
-}
-
 /** FeatureReportTransport over WebHID (sendFeatureReport / receiveFeatureReport with report id 0). */
 export class WebHidFeatureTransport implements FeatureReportTransport {
   private readonly device: HIDDevice;
@@ -62,19 +52,21 @@ export class WebHidFeatureTransport implements FeatureReportTransport {
     if (!this.device.opened) await this.device.open();
   }
 
-  async sendFeature(report: Uint8Array) {
+  async sendFeature(report: Uint8Array, signal?: AbortSignal) {
+    signal?.throwIfAborted();
     await withTimeout(
       this.device.sendFeatureReport(0, report as Uint8Array<ArrayBuffer>),
       FEATURE_TIMEOUT_MS,
-      "HID feature write",
+      "HID feature write", signal,
     );
   }
 
-  async receiveFeature(): Promise<Uint8Array> {
+  async receiveFeature(signal?: AbortSignal): Promise<Uint8Array> {
+    signal?.throwIfAborted();
     const dv = await withTimeout(
       this.device.receiveFeatureReport(0),
       FEATURE_TIMEOUT_MS,
-      "HID feature read",
+      "HID feature read", signal,
     );
     const raw = new Uint8Array(dv.buffer, dv.byteOffset, dv.byteLength).slice();
     // Strip leading 0x00 report-id byte if the platform includes it (65 -> 64 bytes).

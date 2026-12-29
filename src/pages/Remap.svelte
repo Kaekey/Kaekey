@@ -4,38 +4,30 @@
   import KeyPicker from "../components/KeyPicker.svelte";
   import SelectionHint from "../components/SelectionHint.svelte";
   import Toggle from "../components/Toggle.svelte";
-  import {
-    decodeMacroBind,
-    encodeMacroBind,
-    EPOMAKER_MODIFIERS,
-    FN_KEY_CODE,
-    MACRO_MODES,
-    MAX_MACRO_SLOTS,
-  } from "../lib/epomaker-macro";
   import { isAbortError } from "../lib/drivers/base";
   import { app } from "../lib/state.svelte";
   import type { DeviceSettings, KeyMap } from "../lib/types";
   import { plural } from "../lib/util";
 
   const layers = $derived(app.driver?.layers ?? 0);
-  const isEpomaker = $derived(app.driver?.keycodeSet === "epomaker");
+  const codec = $derived(app.driver?.keycodeCodec ?? null);
+  const macroCodec = $derived(app.driver?.macroCodec ?? null);
+  const fnKeyCode = $derived(codec?.fnKeyCode ?? null);
   const layerName = (l: number) => (l === 0 ? "Base" : `Fn${l}`);
   const selected = $derived([...app.selection]);
   const map = $derived(app.remap.map);
   const first = $derived(selected[0] && map ? map[selected[0]] : null);
-  const firstMacro = $derived(first != null && isEpomaker ? decodeMacroBind(first) : null);
-  const firstPrefixed = $derived(first != null && isEpomaker && (first & 0xff0000) !== 0);
-  const firstModMask = $derived(first != null && isEpomaker && !firstPrefixed ? ((first >> 8) & 0xff) : 0);
-  const firstBaseHid = $derived(
-    first != null && isEpomaker
-      ? (firstMacro ? null : (firstPrefixed ? first : (first & 0xff)))
-      : first,
-  );
+  const firstMacro = $derived(first != null && codec?.decodeMacroBind ? codec.decodeMacroBind(first) : null);
+  const firstPrefixed = $derived(first != null && codec ? codec.isPrefixed(first) : false);
+  const firstModMask = $derived(first != null && codec ? codec.getModifierMask(first) : 0);
+  const firstBaseHid = $derived(first != null && codec ? codec.getBaseCode(first) : first);
 
   let baseMap = $state<KeyMap<number> | null>(null);
   let mapError = $state<string | null>(null);
   const fnKeys = $derived(
-    baseMap ? Object.entries(baseMap).filter(([, code]) => code === FN_KEY_CODE).map(([id]) => id) : [],
+    baseMap && fnKeyCode != null
+      ? Object.entries(baseMap).filter(([, code]) => code === fnKeyCode).map(([id]) => id)
+      : [],
   );
 
   let macroSlot = $state(0);
@@ -57,7 +49,7 @@
       if (signal?.aborted) return;
       if (app.remap.layer === layer) app.remap.map = m;
       if (layer === 0) baseMap = m;
-      if (layer !== 0 && isEpomaker) {
+      if (layer !== 0 && drv.keycodeCodec?.fnKeyCode != null) {
         const bm = await drv.getKeymap(0, signal);
         if (!signal?.aborted) baseMap = bm;
       }
@@ -94,13 +86,13 @@
   }
 
   async function assignFnOnBase(targetId: string, move: boolean) {
-    if (!baseMap) return;
-    const changes: KeyMap<number> = { [targetId]: FN_KEY_CODE };
+    if (!baseMap || fnKeyCode == null) return;
+    const changes: KeyMap<number> = { [targetId]: fnKeyCode };
     if (move) {
       for (const oldId of fnKeys) {
         if (oldId === targetId) continue;
         const defCode = app.defaultKeycode(oldId, 0);
-        if (defCode != null && defCode !== FN_KEY_CODE) changes[oldId] = defCode;
+        if (defCode != null && defCode !== fnKeyCode) changes[oldId] = defCode;
       }
     }
     const prev = Object.fromEntries(Object.keys(changes).map((id) => [id, baseMap![id]]));
@@ -114,20 +106,20 @@
   }
 
   function pickKey(code: number) {
-    const combined = isEpomaker && code > 0 && code <= 0xff ? ((firstModMask << 8) | code) : code;
+    const combined = codec ? codec.combineWithModifiers(code, firstModMask) : code;
     assign(selected, () => combined, `${plural(selected.length, "key")} → ${app.keycodeName(combined)}`);
   }
 
   function toggleModifier(mask: number) {
-    if (!isEpomaker || !selected.length || !map || firstPrefixed) return;
-    const nextMod = firstModMask ^ mask;
-    const hid = firstBaseHid && firstBaseHid > 0 && firstBaseHid <= 0xff ? firstBaseHid : 0;
-    const combined = (nextMod << 8) | hid;
+    if (!codec || !selected.length || !map || first == null) return;
+    const combined = codec.toggleModifier(first, mask);
+    if (combined == null) return;
     assign(selected, () => combined, `${plural(selected.length, "key")} → ${app.keycodeName(combined)}`);
   }
 
   function bindMacro() {
-    const code = encodeMacroBind(macroSlot, macroMode);
+    if (!codec?.encodeMacroBind) return;
+    const code = codec.encodeMacroBind(macroSlot, macroMode);
     assign(selected, () => code, `${plural(selected.length, "key")} → ${app.keycodeName(code)}`);
   }
 
@@ -195,18 +187,18 @@
           <div class="field">
             <div class="row between">
               <span>{selected.length === 1 ? app.keyName(selected[0]) : plural(selected.length, "key")} on {layerName(app.remap.layer)}</span>
-              {#if isEpomaker && first != null && (firstModMask !== 0 || firstMacro)}
+              {#if codec && first != null && (firstModMask !== 0 || firstMacro)}
                 <code class="remap-current">{app.keycodeName(first)}</code>
               {/if}
             </div>
             <KeyPicker label="Key action" value={firstBaseHid} onpick={pickKey} />
           </div>
 
-          {#if isEpomaker}
+          {#if codec && codec.modifiers.length > 0}
             <div class="field">
               <span>Combo modifiers (e.g. Ctrl + C, Alt + F4)</span>
               <div class="row gap wrap">
-                {#each EPOMAKER_MODIFIERS as m (m.mask)}
+                {#each codec.modifiers as m (m.mask)}
                   <button type="button" class="btn small" class:primary={(firstModMask & m.mask) !== 0}
                     disabled={firstPrefixed}
                     title={firstPrefixed ? "Modifiers apply to keyboard keys only" : m.full}
@@ -214,25 +206,25 @@
                 {/each}
               </div>
             </div>
+          {/if}
 
-            {#if app.remap.layer === 0 && app.driver?.has("macros")}
-              <div class="field">
-                <span>Bind onboard macro</span>
-                <div class="row gap wrap">
-                  <select class="input" bind:value={macroSlot} aria-label="Macro slot" style="width:auto">
-                    {#each { length: MAX_MACRO_SLOTS } as _, i}
-                      <option value={i}>Macro M{i + 1}</option>
-                    {/each}
-                  </select>
-                  <select class="input" bind:value={macroMode} aria-label="Macro mode" style="width:auto">
-                    {#each MACRO_MODES as m}
-                      <option value={m.value}>{m.label}</option>
-                    {/each}
-                  </select>
-                  <button type="button" class="btn small" onclick={bindMacro}>Bind</button>
-                </div>
+          {#if app.remap.layer === 0 && app.driver?.has("macros") && codec?.encodeMacroBind && macroCodec}
+            <div class="field">
+              <span>Bind onboard macro</span>
+              <div class="row gap wrap">
+                <select class="input" bind:value={macroSlot} aria-label="Macro slot" style="width:auto">
+                  {#each { length: macroCodec.maxSlots } as _, i}
+                    <option value={i}>Macro M{i + 1}</option>
+                  {/each}
+                </select>
+                <select class="input" bind:value={macroMode} aria-label="Macro mode" style="width:auto">
+                  {#each macroCodec.modes as m}
+                    <option value={m.value}>{m.label}</option>
+                  {/each}
+                </select>
+                <button type="button" class="btn small" onclick={bindMacro}>Bind</button>
               </div>
-            {/if}
+            </div>
           {/if}
 
           <div class="row gap wrap">
@@ -273,7 +265,7 @@
         </Card>
       </FeatureGate>
 
-      {#if isEpomaker && (device?.fnIndex !== undefined || baseMap)}
+      {#if fnKeyCode != null && (device?.fnIndex !== undefined || baseMap)}
         <Card title="Fn key position & layer">
           {#if device?.fnIndex !== undefined}
             <div class="field">

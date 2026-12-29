@@ -1,14 +1,24 @@
 // Simulated keyboard so the UI can be built and tested without hardware.
 // Works with any keyboard definition. Nothing is saved; reloading resets it.
 
-import { MACRO_TOTAL_BYTES, MAX_MACRO_SLOTS, measureEpomakerMacroBytes } from "../epomaker-macro";
+import { validateAdvancedKey } from "./advanced-key.ts";
 import type {
   AdvancedKey, DeadzoneChange, DeviceSettings, EffectDirectionControl, KeyboardDefinition, KeyDef, KeyMap, KeySettings,
   LightingSettings, MacroEvent, MacroInfo, MacroSlot, ProfileInfo, Rgb, SideLightingInfo, SideLightingSettings, SwitchOption,
-} from "../types";
-import { Driver, type Feature, type RapidTriggerChange } from "./base";
-import { AULA_DEMO_SWITCH_IDS, aulaSwitchOptions } from "./aula/switches";
-import { EPOMAKER_SWITCH_TYPES } from "./epomaker";
+} from "../types.ts";
+import {
+  DEFAULT_ADVANCED_KEY_CONSTRAINTS,
+  Driver,
+  FeatureNotImplemented,
+  makeAbortError,
+  type AdvancedKeyConstraints,
+  type Feature,
+  type KeycodeCodec,
+  type MacroCodec,
+  type RapidTriggerChange,
+} from "./base.ts";
+import { DEMO_FALLBACK_MACRO_CODEC, getFamilyMeta, type DriverFamilyMeta } from "./families.ts";
+import { checkedMm } from "./shared.ts";
 
 const DEMO_DIRECTIONS: Record<number, EffectDirectionControl> = {
   1: {
@@ -32,11 +42,19 @@ const DEMO_DIRECTIONS: Record<number, EffectDirectionControl> = {
 export class DemoDriver extends Driver {
   static readonly id = "demo";
   static readonly label = "Demo";
-  readonly capabilities: ReadonlySet<Feature>;
-  readonly layers = 4;
-  readonly keycodeSet: string;
+  override readonly layers: number;
+  override readonly profileLayers: number | null;
+  override readonly keycodeSet: string | null;
+  override readonly keycodeCodec: KeycodeCodec | null;
+  override readonly macroCodec: MacroCodec;
+  override readonly canRenameProfiles: boolean;
+  override readonly advancedKeyTypes: ReadonlySet<import("../types.ts").AdvancedKeyType> | null;
+  override readonly advancedKeyCode: ((code: number) => boolean) | null;
+  override readonly advancedKeyConstraints: AdvancedKeyConstraints;
   override readonly switchTypes: readonly SwitchOption[];
   override readonly switchesGlobal: boolean;
+  override readonly releasePoint: boolean;
+  private readonly familyMeta: DriverFamilyMeta | null;
 
   private lighting: LightingSettings = {
     on: true, effect: 1, brightness: 3, speed: 2, direction: false, option: 0, sleepMinutes: 5, staticColor: 0, effectColor: 0,
@@ -60,40 +78,40 @@ export class DemoDriver extends Driver {
 
   constructor(definition: KeyboardDefinition) {
     super(definition);
-    const isEpomaker = definition.driver === "epomaker";
-    const isAula = definition.driver === "aula";
+    const meta = getFamilyMeta(definition.driver);
+    this.familyMeta = meta;
+    this.layers = meta ? meta.layers : 4;
+    this.keycodeSet = meta ? meta.keycodeSet : (definition.driver || "aula");
+    const hasRemap = this.layers > 0 && this.keycodeSet != null;
     const caps: Feature[] = ["actuation", "rapid_trigger", "continuous_rt", "deadzones", "telemetry", "rgb_live",
-      "rgb_effects", "profiles", "remap", "advanced_keys", "macros", "polling_rate", "os_mode", "low_latency"];
+      "rgb_effects", "profiles", "advanced_keys", "macros", "polling_rate", "os_mode", "low_latency"];
+    if (hasRemap) caps.push("remap");
     if (definition.driverOptions?.sideLight) caps.push("rgb_side");
-    this.capabilities = new Set(caps);
-    this.keycodeSet = definition.driver || "aula";
+    this.setCapabilities(caps);
+    this.keycodeCodec = meta?.keycodeCodec ?? null;
+    this.macroCodec = meta?.macroCodec ?? DEMO_FALLBACK_MACRO_CODEC;
+    this.profileLayers = meta?.profileLayers ?? null;
+    this.canRenameProfiles = meta?.canRenameProfiles ?? true;
+    this.advancedKeyTypes = meta?.advancedKeyTypes ?? null;
+    this.advancedKeyCode = meta?.advancedKeyCode ?? null;
+    this.advancedKeyConstraints = meta?.advancedKeyConstraints ?? DEFAULT_ADVANCED_KEY_CONSTRAINTS;
     this.switchTypes = definition.switchTypes?.length
       ? definition.switchTypes
-      : isAula
-        ? aulaSwitchOptions([...AULA_DEMO_SWITCH_IDS])
-        : EPOMAKER_SWITCH_TYPES;
-    this.switchesGlobal = isEpomaker;
-    this.device = isEpomaker
-      ? {
-          pollingRate: 1000,
-          pollingRates: [8000, 4000, 2000, 1000, 500, 250, 125],
-          osMode: "win",
-          autoOs: false,
-          fnIndex: 0,
-          debounce: 3,
-          antiGhosting: true,
-          rtStability: 1,
-          wasdSwap: false,
-          switchType: 0,
-          sleepTimers: { btSleepMin: 5, rf24SleepMin: 5, btDeepSleepMin: 30, rf24DeepSleepMin: 30 },
-        }
-      : { pollingRate: 1000, pollingRates: [8000, 4000, 2000, 1000, 500, 250, 125], osMode: "win", winLock: false };
-    const transparent = isEpomaker ? 0 : 1;
+      : (meta?.demoSwitchTypes.length ? meta.demoSwitchTypes : meta?.defaultSwitchTypes ?? []);
+    this.switchesGlobal = meta?.switchesGlobal ?? false;
+    this.releasePoint = meta?.releasePoint ?? true;
+    this.device = structuredClone(meta?.demoDeviceSettings ?? {
+      pollingRate: 1000,
+      pollingRates: [8000, 4000, 2000, 1000, 500, 250, 125],
+      osMode: "win",
+      winLock: false,
+    });
+    const transparent = meta?.transparentKeycode ?? 1;
     const actuation = Math.min(1.6, definition.travel.max / 2);
     this.settings = Object.fromEntries(
       this.keyIds.map((id) => [id, {
         actuation,
-        release: actuation,
+        ...(this.releasePoint ? { release: actuation } : {}),
         rt: false,
         rtPress: 0.4,
         rtRelease: 0.4,
@@ -104,8 +122,10 @@ export class DemoDriver extends Driver {
     );
     const own = (k: KeyDef) => (typeof k.code === "number" ? k.code : 0);
     const keys = definition.layout.flat();
-    this.keymaps = [0, 1, 2, 3].map((layer) => Object.fromEntries(keys.map((k) => [k.id, layer ? transparent : own(k)])));
-    this.macros = Array.from({ length: MAX_MACRO_SLOTS }, (_, slot) => ({
+    this.keymaps = Array.from({ length: this.layers }, (_, layer) =>
+      Object.fromEntries(keys.map((k) => [k.id, layer ? transparent : own(k)])),
+    );
+    this.macros = Array.from({ length: this.macroCodec.maxSlots }, (_, slot) => ({
       slot,
       repeat: 1,
       events: [],
@@ -115,39 +135,73 @@ export class DemoDriver extends Driver {
 
   info() { return { Mode: "Demo", Note: "Simulated keyboard. Changes are not saved." }; }
 
-  async getKeySettings() { return structuredClone(this.settings); }
+  override async close() {
+    this.colors = {};
+  }
+
+  private checkAborted(signal?: AbortSignal) {
+    if (signal?.aborted) throw makeAbortError();
+  }
+
+  private checkedKeys(keyIds: string[]): string[] {
+    for (const id of keyIds) {
+      if (!(id in this.settings)) throw new Error(`unknown key "${id}"`);
+    }
+    return [...new Set(keyIds)];
+  }
+
+  async getKeySettings(signal?: AbortSignal) {
+    this.checkAborted(signal);
+    return structuredClone(this.settings);
+  }
 
   async setActuation(keyIds: string[], mm: number) {
-    for (const id of keyIds) {
-      this.settings[id].actuation = mm;
-      this.settings[id].release = mm;
+    const { min, max } = this.definition.travel;
+    const val = checkedMm(mm, min, max, "actuation");
+    for (const id of this.checkedKeys(keyIds)) {
+      this.settings[id].actuation = val;
+      if (this.releasePoint) this.settings[id].release = val;
     }
   }
 
   async setDeadzones(keyIds: string[], { top, bottom, release }: DeadzoneChange) {
-    for (const id of keyIds) {
+    if (release != null && !this.releasePoint) {
+      throw new Error("this keyboard has no independent release point");
+    }
+    const { min, max } = this.definition.travel;
+    const topVal = top != null ? checkedMm(top, 0, 1, "top dead zone") : null;
+    const bottomVal = bottom != null ? checkedMm(bottom, 0, 1, "bottom dead zone") : null;
+    const releaseVal = release != null ? checkedMm(release, min, max, "release point") : null;
+    for (const id of this.checkedKeys(keyIds)) {
       const s = this.settings[id];
-      if (top != null) s.topDeadzone = top;
-      if (bottom != null) s.bottomDeadzone = bottom;
-      if (release != null) s.release = release;
+      if (topVal != null) s.topDeadzone = topVal;
+      if (bottomVal != null) s.bottomDeadzone = bottomVal;
+      if (releaseVal != null) s.release = releaseVal;
     }
   }
 
   async setSwitchType(keyIds: string[], switchId: number) {
-    for (const id of keyIds) this.settings[id].switchType = switchId;
+    if (!Number.isInteger(switchId) || switchId < 0 || switchId >= this.switchTypes.length) {
+      throw new Error(`switch must be 0-${Math.max(0, this.switchTypes.length - 1)}`);
+    }
+    for (const id of this.checkedKeys(keyIds)) this.settings[id].switchType = switchId;
   }
 
   async setRapidTrigger(keyIds: string[], { enabled, press, release }: RapidTriggerChange) {
-    for (const id of keyIds) {
+    const { rtMin, rtMax } = this.definition.travel;
+    const pressVal = press != null ? checkedMm(press, rtMin, rtMax, "rapid trigger press") : null;
+    const releaseVal = release != null ? checkedMm(release, rtMin, rtMax, "rapid trigger release") : null;
+    for (const id of this.checkedKeys(keyIds)) {
       const s = this.settings[id];
       s.rt = enabled;
-      if (press != null) s.rtPress = press;
-      if (release != null) s.rtRelease = release;
+      if (pressVal != null) s.rtPress = pressVal;
+      if (releaseVal != null) s.rtRelease = releaseVal;
     }
   }
 
   /** A pretend typist: a few keys pressed in sequence, each press lasting ~0.4 s. */
-  async telemetry() {
+  async telemetry(signal?: AbortSignal) {
+    this.checkAborted(signal);
     const t = (performance.now() - this.t0) / 1000;
     const max = this.definition.travel.max;
     const n = this.keyIds.length;
@@ -164,14 +218,21 @@ export class DemoDriver extends Driver {
   async rgbLiveSet(colors: KeyMap<Rgb>) { Object.assign(this.colors, colors); }
   async rgbLiveRelease() { this.colors = {}; }
 
-  async getLighting() {
+  async getLighting(signal?: AbortSignal) {
+    this.checkAborted(signal);
     return { settings: structuredClone(this.lighting), effects: ["Static", "Wave", "Breathing", "Ripple", "Rainbow", "Custom (per-key)"],
-      staticEffect: 0, customEffect: 5, customSlots: this.definition.driver === "epomaker" ? 5 : 1,
+      staticEffect: 0, customEffect: 5, customSlots: this.familyMeta?.demoCustomSlots ?? 1,
       maxBrightness: 4, maxSpeed: 4, sleepOptions: [0, 1, 2, 5, 10, 30, 60],
       effectDirections: DEMO_DIRECTIONS };
   }
   async setLighting(change: Partial<LightingSettings>) {
-    Object.assign(this.lighting, structuredClone(change));
+    const { colors, ...settings } = structuredClone(change);
+    if (colors) {
+      if (colors.length > this.lighting.colors.length) throw new Error("too many lighting palette colors");
+      // Like a fixed-size hardware palette, a short update only edits the supplied slots.
+      this.lighting.colors.splice(0, colors.length, ...colors);
+    }
+    Object.assign(this.lighting, settings);
     if (this.lighting.effect === 5) {
       if (change.option != null) this.lastCustomSlot = Math.max(0, Math.min(4, Math.round(change.option)));
       this.lighting.option = this.lastCustomSlot;
@@ -181,7 +242,8 @@ export class DemoDriver extends Driver {
       this.lighting.option = change.direction ? 1 : 0;
     }
   }
-  async getKeyColors(slot = 0) {
+  async getKeyColors(slot = 0, signal?: AbortSignal) {
+    this.checkAborted(signal);
     const idx = Math.max(0, Math.min(4, Math.round(slot)));
     const map = this.keyColorSlots[idx];
     return Object.fromEntries(this.keyIds.map((id) => [id, map[id] ?? [0, 0, 0]])) as KeyMap<Rgb>;
@@ -191,7 +253,9 @@ export class DemoDriver extends Driver {
     Object.assign(this.keyColorSlots[idx], structuredClone(colors));
   }
 
-  async getSideLighting(): Promise<SideLightingInfo> {
+  async getSideLighting(signal?: AbortSignal): Promise<SideLightingInfo> {
+    if (!this.has("rgb_side")) throw new FeatureNotImplemented("rgb_side");
+    this.checkAborted(signal);
     return {
       settings: structuredClone(this.sideLighting),
       effects: ["Static", "Breath", "Neon", "Wave", "Snake"],
@@ -203,41 +267,70 @@ export class DemoDriver extends Driver {
     };
   }
   async setSideLighting(change: Partial<SideLightingSettings>) {
+    if (!this.has("rgb_side")) throw new FeatureNotImplemented("rgb_side");
     Object.assign(this.sideLighting, structuredClone(change));
   }
 
-  async getProfiles() { return structuredClone(this.profiles); }
+  async getProfiles(signal?: AbortSignal) {
+    this.checkAborted(signal);
+    return structuredClone(this.profiles);
+  }
   async setActiveProfile(i: number) { this.profiles.active = i; }
   async renameProfile(i: number, name: string) { this.profiles.names[i] = name; }
 
-  async getKeymap(layer: number) { return { ...this.keymaps[layer] }; }
-  async setKeymap(layer: number, changes: KeyMap<number>) { Object.assign(this.keymaps[layer], changes); }
+  private checkedLayer(layer: number): number {
+    if (!this.has("remap")) throw new FeatureNotImplemented("remap");
+    if (!Number.isInteger(layer) || layer < 0 || layer >= this.layers) {
+      throw new Error(`layer ${layer} is out of range (0–${Math.max(0, this.layers - 1)})`);
+    }
+    return layer;
+  }
 
-  async getAdvancedKeys() { return structuredClone([...this.advanced.values()]); }
+  async getKeymap(layer: number, signal?: AbortSignal) {
+    this.checkAborted(signal);
+    const idx = this.checkedLayer(layer);
+    return { ...this.keymaps[idx] };
+  }
+  async setKeymap(layer: number, changes: KeyMap<number>) {
+    const idx = this.checkedLayer(layer);
+    Object.assign(this.keymaps[idx], changes);
+  }
+
+  async getAdvancedKeys(signal?: AbortSignal) {
+    this.checkAborted(signal);
+    return structuredClone([...this.advanced.values()]);
+  }
   async setAdvancedKey(item: AdvancedKey) {
+    validateAdvancedKey(this, item);
+    this.checkedKeys("other" in item ? [item.key, item.other] : [item.key]);
     await this.clearAdvancedKey(item.key);
     if ("other" in item) await this.clearAdvancedKey(item.other);
     this.advanced.set(item.key, structuredClone(item));
   }
   async clearAdvancedKey(id: string) {
+    this.checkedKeys([id]);
     for (const [k, a] of this.advanced) if (k === id || ("other" in a && a.other === id)) this.advanced.delete(k);
   }
 
-  async getMacros(): Promise<MacroInfo> {
-    return { count: MAX_MACRO_SLOTS, maxBytes: MACRO_TOTAL_BYTES, slots: structuredClone(this.macros) };
+  async getMacros(signal?: AbortSignal): Promise<MacroInfo> {
+    this.checkAborted(signal);
+    return { count: this.macroCodec.maxSlots, maxBytes: this.macroCodec.maxBytes, slots: structuredClone(this.macros) };
   }
   async setMacro(slot: number, events: MacroEvent[], repeat = 1) {
-    if (!(slot >= 0 && slot < MAX_MACRO_SLOTS)) throw new Error("macro slot out of range");
-    const bytesUsed = measureEpomakerMacroBytes(events);
-    if (bytesUsed > MACRO_TOTAL_BYTES) throw new Error(`Macro exceeds ${MACRO_TOTAL_BYTES}-byte limit`);
+    if (!(slot >= 0 && slot < this.macroCodec.maxSlots)) throw new Error("macro slot out of range");
+    const bytesUsed = this.macroCodec.measureBytes(events);
+    if (bytesUsed > this.macroCodec.maxBytes) throw new Error(`Macro exceeds ${this.macroCodec.maxBytes}-byte limit`);
     this.macros[slot] = { slot, repeat, events: structuredClone(events), bytesUsed };
   }
   async clearMacro(slot: number) {
-    if (!(slot >= 0 && slot < MAX_MACRO_SLOTS)) throw new Error("macro slot out of range");
+    if (!(slot >= 0 && slot < this.macroCodec.maxSlots)) throw new Error("macro slot out of range");
     this.macros[slot] = { slot, repeat: 1, events: [], bytesUsed: 0 };
   }
 
-  async getDeviceSettings() { return structuredClone(this.device); }
+  async getDeviceSettings(signal?: AbortSignal) {
+    this.checkAborted(signal);
+    return structuredClone(this.device);
+  }
   async setDeviceSettings(change: DeviceSettings) {
     const { sleepTimers, ...rest } = change;
     Object.assign(this.device, rest);

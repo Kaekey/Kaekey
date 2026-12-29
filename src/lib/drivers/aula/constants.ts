@@ -7,6 +7,8 @@ export const BATCH = 14;
 export const REPLY_TIMEOUT_MS = 1000;
 /** Writes are acknowledged; tolerate a missing ack. */
 export const ACK_TIMEOUT_MS = 300;
+/** Bounded wait to drain a late reply after an in-flight request is aborted. */
+export const DRAIN_TIMEOUT_MS = ACK_TIMEOUT_MS;
 /** Pause before re-checking a lighting write the keyboard dropped. */
 export const LIGHTING_RETRY_MS = 200;
 /** The keyboard reloads every setting after a profile switch. */
@@ -39,8 +41,6 @@ export const AULA_EFFECT_DIRECTIONS: Record<number, EffectDirectionControl> = Ob
   Array.from({ length: 20 }, (_, i) => [i + 1, AULA_ANGLE_2WAY]),
 );
 
-export const chunks = <T>(xs: T[], n: number) =>
-  Array.from({ length: Math.ceil(xs.length / n) }, (_, i) => xs.slice(i * n, i * n + n));
-export const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+export { checkedUm, chunks, requireFinite, sleep } from "../shared.ts";
 /** mm -> µm, the unit of every travel field. */
 export const um = (mm: number) => Math.round(mm * 1000);

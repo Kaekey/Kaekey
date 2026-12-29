@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { computeAppearance, DEFAULT_APPEARANCE, isDefaultAppearance, normalizeHex } from "../src/lib/appearance.ts";
-import { cloneProfile, exportBackup, importBackup, validateBackup } from "../src/lib/backup.ts";
+import { BackupValidationError, cloneProfile, exportBackup, importBackup, validateBackup } from "../src/lib/backup.ts";
 import { EpomakerCore, KEY_LIGHT_MODE, MAG_MODE, OS_MODE, SIDE_LIGHT_MODE, SUBOP } from "../src/lib/core/epomaker-core.ts";
 import { EPOMAKER_SWITCH_TYPES, EpomakerDriver } from "../src/lib/drivers/epomaker.ts";
 import { LocalServerDriver } from "../src/lib/drivers/local-server.ts";
@@ -64,7 +64,7 @@ import {
 } from "../src/lib/switch-catalog.ts";
 import { EpomakerDongleTransport } from "../src/lib/transport/epomaker-dongle.ts";
 import type { FeatureReportTransport } from "../src/lib/transport/types.ts";
-import type { KeyboardDefinition } from "../src/lib/types.ts";
+import type { AdvancedKey, KeyboardDefinition } from "../src/lib/types.ts";
 import { keyCenters, renderAngledWave } from "../src/lib/wave.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -344,21 +344,18 @@ async function throws(name: string, fn: () => Promise<unknown>) {
   try { await fn(); fails.push(`${name}\n    expected an error, got none`); } catch { pass++; }
 }
 
-// In-memory localStorage (Node has none without --localstorage-file); the driver keeps Combo Burst
-// markers there so they survive a reload.
+// In-memory KeyValueStorage injected into EpomakerDriver so Combo Burst markers survive reload
+// without touching browser globals (globalThis.localStorage).
 const memStore = new Map<string, string>();
-Object.defineProperty(globalThis, "localStorage", {
-  configurable: true,
-  value: {
-    getItem: (k: string) => memStore.get(k) ?? null,
-    setItem: (k: string, v: string) => void memStore.set(k, String(v)),
-    removeItem: (k: string) => void memStore.delete(k),
-  },
-});
+const memStorage = {
+  getItem: (k: string) => memStore.get(k) ?? null,
+  setItem: (k: string, v: string) => { memStore.set(k, String(v)); },
+  removeItem: (k: string) => { memStore.delete(k); },
+};
 
 const tr = new MockG84Transport();
 const drv = new EpomakerDriver(def, tr, core, {
-  sendDelayMs: 0, readDelayMs: 0, vendorSleepMs: 0, flashCommitMs: 0, livePacketDelayMs: 0,
+  sendDelayMs: 0, readDelayMs: 0, vendorSleepMs: 0, flashCommitMs: 0, livePacketDelayMs: 0, storage: memStorage,
 });
 
 await drv.open();
@@ -369,6 +366,42 @@ eq("info Battery", drv.info().Battery, "92%");
 eq("advertises deadzones, continuous_rt, macros", [
   drv.has("deadzones"), drv.has("continuous_rt"), drv.has("macros"),
 ], [true, true, true]);
+
+// Target-specific backup validation must precede actuation writes and clearing existing bindings.
+{
+  const invalid: AdvancedKey[] = [
+    { type: "socd", key: "a", other: "a", mode: 0 },
+    { type: "combo_burst", key: "q", codes: [4] },
+    { type: "combo_burst", key: "q", codes: [4, 5, 6, 7] },
+    { type: "dks", key: "q", codes: [0, 0, 0, 0], masks: [0, 0, 0, 0], depth: 1.5 },
+    { type: "dks", key: "q", codes: [4, 5, 6, 7, 8], masks: [1, 1, 1, 1, 1], depth: 1.5 },
+    { type: "dks", key: "q", codes: [4], masks: [256], depth: 1.5 },
+  ];
+  for (const item of invalid) {
+    const transport = new MockG84Transport();
+    const target = new EpomakerDriver(def, transport, core, {
+      sendDelayMs: 0, readDelayMs: 0, vendorSleepMs: 0, flashCommitMs: 0, livePacketDelayMs: 0,
+    });
+    await target.open();
+    await target.setAdvancedKey({ type: "toggle", key: "esc", code: 4, holdMs: 0 });
+    const before = [await target.getKeySettings(), await target.getAdvancedKeys()];
+    const start = transport.sent.length;
+    const bad = validateBackup({
+      format: "kaekey-backup", version: 1, keyboardId: def.id, driver: def.driver,
+      keys: { esc: { actuation: 1.9 } }, advancedKeys: [item],
+    });
+    const error = await importBackup(target, bad).catch(e => e);
+    const label = JSON.stringify(item);
+    eq("invalid binding fails in preparation " + label,
+      error instanceof BackupValidationError && error.path?.startsWith("advancedKeys[0]"), true);
+    eq("no write packets " + label, transport.sent.slice(start).filter(r => r[0] < 0x80).length, 0);
+    eq("settings and toggle preserved " + label, [await target.getKeySettings(), await target.getAdvancedKeys()], before);
+    const beforeDirect = transport.sent.length;
+    await throws("direct setter rejects " + label, () => target.setAdvancedKey(item));
+    eq("no direct I/O " + label, transport.sent.length, beforeDirect);
+    await target.close();
+  }
+}
 
 // Performance: actuation, deadzones, release travel, per-key switch type & rapid trigger
 const ks0 = await drv.getKeySettings();
@@ -692,7 +725,7 @@ eq("W restored default code on layer 0", tr.layers[0][14 * 4 + 2], 26);
 
 // ---- Review fixes (PR #1), on a separate mock so the state above is untouched ----------------
 {
-  const fast = { sendDelayMs: 0, readDelayMs: 0, vendorSleepMs: 0, flashCommitMs: 0, livePacketDelayMs: 0 };
+  const fast = { sendDelayMs: 0, readDelayMs: 0, vendorSleepMs: 0, flashCommitMs: 0, livePacketDelayMs: 0, storage: memStorage };
   const trR = new MockG84Transport();
   const drvR = new EpomakerDriver(def, trR, core, fast);
   await drvR.open();
@@ -918,12 +951,6 @@ let offlineErr = false;
 try { await drvWireless.getProfiles(); } catch { offlineErr = true; }
 eq("dongle relay throws clear error when keyboard sleeps/offline", offlineErr, true);
 await drvWireless.close();
-
-// Close restores live lighting if still active
-await drv.rgbLiveSet({ esc: [255, 255, 255] });
-await drv.close();
-eq("close restores saved lighting", [tr.sent.at(-1)![0], tr.sent.at(-1)![1]], [0x07, KEY_LIGHT_MODE.wave]);
-eq("transport closed", tr.closed, true);
 
 // LocalServerDriver endpoint & snake_case/camelCase mapping checks
 const origFetch = globalThis.fetch;
@@ -1321,6 +1348,67 @@ eq("Short 3.2mm S-down custom switch emits deadzoneHint & polarityWarning", [Boo
   eq("aborted getMacros stops immediately instead of sending all 60 pages", tr.sent.length - sentBefore, 3);
   const lightingAfterAbort = await drv.getLighting();
   eq("driver queue stays healthy for getLighting immediately after aborted getMacros", lightingAfterAbort.effects.length > 0, true);
+}
+
+// Close restores live lighting if still active
+await drv.rgbLiveSet({ esc: [255, 255, 255] });
+await drv.close();
+eq("close restores saved lighting", [tr.sent.at(-1)![0], tr.sent.at(-1)![1]], [0x07, KEY_LIGHT_MODE.wave]);
+eq("transport closed", tr.closed, true);
+
+// Release failure is retryable until close, which always retires the session.
+{
+  const t = new MockG84Transport();
+  const d = new EpomakerDriver(def, t, core, { sendDelayMs: 0, readDelayMs: 0, vendorSleepMs: 0, livePacketDelayMs: 0 });
+  await d.open();
+  await d.rgbLiveSet({ a: [1, 2, 3] });
+  const send = t.sendFeature.bind(t);
+  let releases = 0, closes = 0;
+  t.sendFeature = async () => { releases++; throw new Error("restore failed"); };
+  await throws("explicit release reports failure", () => d.rgbLiveRelease());
+  t.sendFeature = send;
+  await d.rgbLiveRelease();
+  eq("explicit release can retry", t.keyLight[1], KEY_LIGHT_MODE.alwaysOn);
+  await d.rgbLiveSet({ a: [4, 5, 6] });
+  t.sendFeature = async () => { releases++; throw new Error("restore failed"); };
+  t.close = async () => { closes++; throw new Error("secondary close failure"); };
+  const outcomes = await Promise.allSettled([d.close(), d.close()]);
+  eq("concurrent close preserves first failure", outcomes.map(r => r.status === "rejected" && r.reason.message),
+    ["restore failed", "restore failed"]);
+  eq("subsequent close is harmless", await d.close().then(() => true, () => false), true);
+  eq("only one final restore and one transport close", [releases, closes], [2, 1]);
+}
+
+// An unanswered feature read must not prevent teardown from restoring the lights.
+{
+  const t = new MockG84Transport();
+  const d = new EpomakerDriver(def, t, core, { sendDelayMs: 0, readDelayMs: 0, vendorSleepMs: 0, livePacketDelayMs: 0 });
+  await d.open();
+  await d.rgbLiveSet({ a: [1, 2, 3] });
+  let reply!: (packet: Uint8Array) => void;
+  t.receiveFeature = () => new Promise(resolve => { reply = resolve; });
+  const reads = Promise.allSettled([d.getKeySettings(), d.getLighting()]);
+  await new Promise(resolve => setImmediate(resolve));
+  const before = t.sent.length;
+  await d.close();
+  eq("hung read and queued operation both aborted", (await reads).map(r => r.status === "rejected" && r.reason.name),
+    ["AbortError", "AbortError"]);
+  reply(new Uint8Array(64));
+  await new Promise(resolve => setImmediate(resolve));
+  eq("late feature result cannot resume the old session", [t.closed, t.sent.length - before, t.keyLight[1]],
+    [true, 1, KEY_LIGHT_MODE.alwaysOn]);
+  await throws("closed driver cannot start a frame", () => d.rgbLiveSet({ a: [1, 2, 3] }));
+}
+
+{
+  const t = new MockG84Transport();
+  const d = new EpomakerDriver(def, t, core, { sendDelayMs: 0, readDelayMs: 0, vendorSleepMs: 60_000 });
+  await d.open();
+  const frame = d.rgbLiveSet({ a: [1, 2, 3] }).catch(e => e.name);
+  await new Promise(resolve => setImmediate(resolve));
+  eq("takeover sent before interrupted settle delay", t.keyLight[1], KEY_LIGHT_MODE.screenColor);
+  await d.close();
+  eq("closing during takeover cancels delay and restores lighting", [await frame, t.keyLight[1]], ["AbortError", KEY_LIGHT_MODE.alwaysOn]);
 }
 
 // 2.4 GHz dongle stale-reply recovery when replyReady=1 blocks canSend=0
@@ -1996,6 +2084,82 @@ eq("Short 3.2mm S-down custom switch emits deadzoneHint & polarityWarning", [Boo
     false, true, true,
     [0, 0, 0], [255, 0, 0], [0, 128, 0], [12, 34, 56], [0, 0, 0], true,
   ]);
+
+  // Cancellable Driver.getKeyColors(slot?, signal?) — pre-abort, queued abort, mid-page abort, and recovery
+  {
+    const trKc = new MockG84Transport();
+    const drvKc = new EpomakerDriver(def, trKc, core, {
+      sendDelayMs: 0, readDelayMs: 0, vendorSleepMs: 0, flashCommitMs: 0, livePacketDelayMs: 0,
+    });
+    const asDriver: import("../src/lib/drivers/base.ts").Driver = drvKc;
+    await asDriver.open();
+    await asDriver.setKeyColors({ w: [12, 34, 56] }, 2);
+    await asDriver.setKeyColors({ w: [78, 90, 123] }, 0);
+
+    // 1. Pre-abort sends zero packets
+    const sentBeforePre = trKc.sent.length;
+    const preAc = new AbortController();
+    preAc.abort();
+    let preErr: unknown = null;
+    try { await asDriver.getKeyColors(2, preAc.signal); } catch (e) { preErr = e; }
+    eq("getKeyColors pre-abort rejects with AbortError and sends 0 packets", [
+      (preErr as Error)?.name, trKc.sent.length - sentBeforePre,
+    ], ["AbortError", 0]);
+
+    // 2. Queued cancellation behind an in-flight serialized read sends 0 packets for the cancelled call
+    const origSendKc = trKc.sendFeature.bind(trKc);
+    let releaseFirst: (() => void) | null = null;
+    let blockedFirst = false;
+    trKc.sendFeature = async (pkt: Uint8Array) => {
+      if (!blockedFirst) {
+        blockedFirst = true;
+        await new Promise<void>((r) => { releaseFirst = r; });
+      }
+      return origSendKc(pkt);
+    };
+    const pHead = asDriver.getLighting();
+    await Promise.resolve();
+    const queuedAc = new AbortController();
+    const pQueued = asDriver.getKeyColors(2, queuedAc.signal);
+    queuedAc.abort();
+    let queuedErr: unknown = null;
+    try { await pQueued; } catch (e) { queuedErr = e; }
+    const sentBeforeRelease = trKc.sent.length;
+    releaseFirst!();
+    await pHead;
+    trKc.sendFeature = origSendKc;
+    const userPicAfterQueued = trKc.sent.slice(sentBeforeRelease).filter((p) => p[0] === 0x8c).length;
+    eq("getKeyColors queued abort rejects with AbortError and dispatches 0 0x8C page reads", [
+      (queuedErr as Error)?.name, userPicAfterQueued,
+    ], ["AbortError", 0]);
+
+    // 3. Mid-page cancellation (abort after page 2 of 6 stops before page 3)
+    const sentBeforeMid = trKc.sent.length;
+    const midAc = new AbortController();
+    let pagesSeen = 0;
+    trKc.sendFeature = async (pkt: Uint8Array) => {
+      await origSendKc(pkt);
+      if (pkt[0] === 0x8c) {
+        pagesSeen++;
+        if (pagesSeen === 2) midAc.abort();
+      }
+    };
+    let midErr: unknown = null;
+    try { await asDriver.getKeyColors(2, midAc.signal); } catch (e) { midErr = e; }
+    trKc.sendFeature = origSendKc;
+    const pagesSent = trKc.sent.slice(sentBeforeMid).filter((p) => p[0] === 0x8c).length;
+    eq("getKeyColors mid-page abort stops after 2 of 6 pages with AbortError", [
+      (midErr as Error)?.name, pagesSent,
+    ], ["AbortError", 2]);
+
+    // 4. Subsequent normal reads succeed for both explicit and omitted slots
+    const slot2 = await asDriver.getKeyColors(2);
+    const slotDefault = await asDriver.getKeyColors();
+    eq("getKeyColors recovers cleanly after mid-page abort (explicit slot 2 and default slot)", [
+      slot2.w, slotDefault.w,
+    ], [[12, 34, 56], [78, 90, 123]]);
+    await asDriver.close();
+  }
 }
 
 console.log(`epomaker driver: ${pass} passed, ${fails.length} failed`);

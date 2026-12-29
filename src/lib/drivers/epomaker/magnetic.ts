@@ -17,7 +17,6 @@ import {
   clamp,
   requireFinite,
   round2,
-  sleep,
   u16le,
 } from "./constants.ts";
 import type { EpomakerContext } from "./context.ts";
@@ -78,7 +77,7 @@ export async function setActuation(ctx: EpomakerContext, keyIds: string[], mm: n
       await ctx.sendRaw(ctx.core.setMagneticU16(SUBOP.actuation, s, raw, isLast && !follows));
       if (follows) await ctx.sendRaw(ctx.core.setMagneticU16(SUBOP.release, s, raw, isLast));
     }
-    await sleep(ctx.flashCommitMs);
+    await ctx.session.delay(ctx.flashCommitMs);
   });
 }
 
@@ -112,7 +111,7 @@ export async function setDeadzones(ctx: EpomakerContext, keyIds: string[], { top
         await ctx.sendRaw(pkt);
       }
     }
-    await sleep(ctx.flashCommitMs);
+    await ctx.session.delay(ctx.flashCommitMs);
   });
 }
 
@@ -154,7 +153,7 @@ export async function setSwitchType(ctx: EpomakerContext, keyIds: string[], swit
     ctx.switchStagingSynced = true;
     // SUBOP 252 uses a two-stage firmware timer before erasing/flashing the switch-type sector
     // and reloading the active table, so allow extra settle time when flashCommitMs is enabled.
-    await sleep(ctx.flashCommitMs > 0 ? Math.max(ctx.flashCommitMs, 350) : 0);
+    await ctx.session.delay(ctx.flashCommitMs > 0 ? Math.max(ctx.flashCommitMs, 350) : 0);
   });
 }
 
@@ -201,7 +200,7 @@ export async function setRapidTrigger(ctx: EpomakerContext, keyIds: string[], { 
         await ctx.sendRaw(ctx.core.setMagneticU16(SUBOP.release, s, effRel, isLast));
       }
     }
-    await sleep(ctx.flashCommitMs);
+    await ctx.session.delay(ctx.flashCommitMs);
   });
 }
 
@@ -335,7 +334,7 @@ async function clearAdvancedKeyRaw(ctx: EpomakerContext, keyId: string) {
       await ctx.sendRaw(ctx.core.setMagneticU8(SUBOP.keyMode, s, ctx.core.withRt(MAG_MODE.normal, rt), false));
       await ctx.sendRaw(ctx.core.setMagneticU8(SUBOP.keyMode, partner, ctx.core.withRt(MAG_MODE.normal, partnerRt), true));
       ctx.markComboBurst(profile, s, false);
-      await sleep(ctx.flashCommitMs);
+      await ctx.session.delay(ctx.flashCommitMs);
       return;
     }
   }
@@ -345,10 +344,10 @@ async function clearAdvancedKeyRaw(ctx: EpomakerContext, keyId: string) {
     for (let l = 0; l < 4; l++) {
       await ctx.sendRaw(ctx.core.setKeyMatrix(profile, s, l, l === 3, 0, 0, l === 0 ? defHid : 0, 0, 0));
     }
-    await sleep(ctx.flashCommitMs);
+    await ctx.session.delay(ctx.flashCommitMs);
     await ctx.sendRaw(ctx.core.setMagneticU8(SUBOP.keyMode, s, ctx.core.withRt(MAG_MODE.normal, rt), true));
     ctx.markComboBurst(profile, s, false);
-    await sleep(ctx.flashCommitMs);
+    await ctx.session.delay(ctx.flashCommitMs);
     return;
   }
 
@@ -361,10 +360,10 @@ async function clearAdvancedKeyRaw(ctx: EpomakerContext, keyId: string) {
     for (let l = 0; l < 4; l++) {
       await ctx.sendRaw(ctx.core.setKeyMatrix(profile, s, l, l === 3, 0, 0, l === 0 ? defHid : 0, 0, 0));
     }
-    await sleep(ctx.flashCommitMs);
+    await ctx.session.delay(ctx.flashCommitMs);
     await ctx.sendRaw(ctx.core.setMagneticU8(SUBOP.keyMode, s, ctx.core.withRt(MAG_MODE.normal, rt), true));
     ctx.markComboBurst(profile, s, false);
-    await sleep(ctx.flashCommitMs);
+    await ctx.session.delay(ctx.flashCommitMs);
   } else if (wasComboBurst) {
     ctx.markComboBurst(profile, s, false);
   }
@@ -374,50 +373,9 @@ export async function clearAdvancedKey(ctx: EpomakerContext, keyId: string) {
   await ctx.serialize(() => clearAdvancedKeyRaw(ctx, keyId));
 }
 
-/** Advanced keys store a single 8-bit HID usage per action (letters, numbers, F-keys, modifiers...).
- *  Media, mouse, Fn, macro and modifier-combo codes are wider; truncating them would bind another key. */
-function plainKey(code: number, what: string, allowEmpty = false): number {
-  if (allowEmpty && !code) return 0;
-  if (Number.isInteger(code) && code > 0 && code <= 0xff) return code;
-  if (!code) throw new Error(`${what} needs a key`);
-  throw new Error(`${what}: only plain keys work in advanced keys on this keyboard (not media, mouse, Fn, macro or modifier-combo keys)`);
-}
-
-/** Check an advanced-key request completely before anything on the keyboard is cleared. */
-function validateAdvancedKey(item: AdvancedKey) {
-  switch (item.type) {
-    case "mod_tap":
-      plainKey(item.hold, "Mod-tap hold");
-      plainKey(item.tap, "Mod-tap tap");
-      requireFinite(item.holdMs, "Mod-tap hold time");
-      return;
-    case "toggle":
-      plainKey(item.code, "Toggle");
-      requireFinite(item.holdMs, "Toggle hold time");
-      return;
-    case "dks": {
-      const codes = [0, 1, 2, 3].map((i) => plainKey(item.codes[i] ?? 0, `Dynamic keystroke action ${i + 1}`, true));
-      if (!codes.some(Boolean)) throw new Error("Dynamic keystroke needs at least one action");
-      requireFinite(item.depth, "Dynamic keystroke depth");
-      return;
-    }
-    case "socd": return;
-    case "combo_burst": {
-      const codes = item.codes.filter((c) => c !== 0);
-      if (codes.length < 2 || codes.length > 3) throw new Error("Combo burst needs 2 or 3 keys");
-      codes.forEach((c, i) => plainKey(c, `Combo burst key ${i + 1}`));
-      return;
-    }
-    default:
-      throw new Error(`advanced key type "${item.type}" is not supported on Epomaker G84 HE`);
-  }
-}
-
 export async function setAdvancedKey(ctx: EpomakerContext, item: AdvancedKey) {
   const slot = ctx.slotOf(item.key);
   const otherSlot = "other" in item ? ctx.slotOf(item.other) : null;
-  if (otherSlot != null && otherSlot === slot) throw new Error("SOCD pair requires two distinct keys");
-  validateAdvancedKey(item);
 
   await ctx.serialize(async () => {
     await clearAdvancedKeyRaw(ctx, item.key);
@@ -434,19 +392,19 @@ export async function setAdvancedKey(ctx: EpomakerContext, item: AdvancedKey) {
         const holdUnits = clamp(Math.round(clamp(item.holdMs, 10, 2550) / 10), 1, 255);
         await ctx.sendRaw(ctx.core.setKeyMatrix(profile, slot, 0, false, 0, holdHid, 0, 0, 0));
         await ctx.sendRaw(ctx.core.setKeyMatrix(profile, slot, 1, true, 0, tapHid, 0, 0, 0));
-        await sleep(ctx.flashCommitMs);
+        await ctx.session.delay(ctx.flashCommitMs);
         await ctx.sendRaw(ctx.core.setMagneticU8(SUBOP.mtHoldTime, slot, holdUnits, false));
         await ctx.sendRaw(ctx.core.setMagneticU8(SUBOP.keyMode, slot, ctx.core.withRt(MAG_MODE.mt, rt), true));
-        await sleep(ctx.flashCommitMs);
+        await ctx.session.delay(ctx.flashCommitMs);
         break;
       }
       case "toggle": {
         const hid = item.code;
         const modeVal = item.holdMs > 0 ? MAG_MODE.tglHold : MAG_MODE.tglTap;
         await ctx.sendRaw(ctx.core.setKeyMatrix(profile, slot, 0, true, 0, hid, 0, 0, 0));
-        await sleep(ctx.flashCommitMs);
+        await ctx.session.delay(ctx.flashCommitMs);
         await ctx.sendRaw(ctx.core.setMagneticU8(SUBOP.keyMode, slot, ctx.core.withRt(modeVal, rt), true));
-        await sleep(ctx.flashCommitMs);
+        await ctx.session.delay(ctx.flashCommitMs);
         break;
       }
       case "dks": {
@@ -456,11 +414,11 @@ export async function setAdvancedKey(ctx: EpomakerContext, item: AdvancedKey) {
           const hid = item.codes[l] ?? 0;
           await ctx.sendRaw(ctx.core.setKeyMatrix(profile, slot, l, l === 3, 0, hid, 0, 0, 0));
         }
-        await sleep(ctx.flashCommitMs);
+        await ctx.session.delay(ctx.flashCommitMs);
         await ctx.sendRaw(ctx.core.setMagneticU8(SUBOP.keyMode, slot, ctx.core.withRt(MAG_MODE.dks, rt), false));
         await ctx.sendRaw(ctx.core.setMagneticU16(SUBOP.dksStartTravel, slot, depthRaw, false));
         await ctx.sendRaw(ctx.core.setMagneticBytes(SUBOP.dksTriggerModes, slot, stateBytes, true));
-        await sleep(ctx.flashCommitMs);
+        await ctx.session.delay(ctx.flashCommitMs);
         break;
       }
       case "socd": {
@@ -470,14 +428,14 @@ export async function setAdvancedKey(ctx: EpomakerContext, item: AdvancedKey) {
         await ctx.sendRaw(ctx.core.setMagneticU8(SUBOP.keyMode, b, ctx.core.withRt(MAG_MODE.snap, rtB), false));
         await ctx.sendRaw(ctx.core.setMagneticU8(SUBOP.socdPartner, slot, b, false));
         await ctx.sendRaw(ctx.core.setMagneticU8(SUBOP.socdPartner, b, slot, true));
-        await sleep(ctx.flashCommitMs);
+        await ctx.session.delay(ctx.flashCommitMs);
         break;
       }
       case "combo_burst": {
         const codes = item.codes.filter((c) => c !== 0);
         await ctx.sendRaw(ctx.core.setKeyMatrix(profile, slot, 0, true, 0, codes[0], codes[1], codes[2] ?? 0, 4));
         ctx.markComboBurst(profile, slot, true);
-        await sleep(ctx.flashCommitMs);
+        await ctx.session.delay(ctx.flashCommitMs);
         break;
       }
       default:

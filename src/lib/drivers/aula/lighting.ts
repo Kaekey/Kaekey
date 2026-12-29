@@ -1,8 +1,9 @@
 // AULA HE lighting controller: live 0x17 per-key colours (RAM only), saved 0x18 main lighting,
 // and saved 0x2A per-key colours shown by the custom effect.
 
-import { LIGHT, type LightingStruct } from "../../core/aula-core.ts";
+import { LIGHT, validateAulaPalette, type LightingStruct } from "../../core/aula-core.ts";
 import type { KeyMap, LightingInfo, LightingSettings, Rgb } from "../../types.ts";
+import { makeAbortError } from "../base.ts";
 import {
   AULA_EFFECT_DIRECTIONS,
   AULA_EFFECTS,
@@ -12,9 +13,35 @@ import {
   MAX_BRIGHTNESS,
   MAX_SPEED,
   chunks,
-  sleep,
 } from "./constants.ts";
 import type { AulaContext } from "./context.ts";
+
+export function validateLightingChange(
+  change: Partial<LightingSettings>,
+  fail: (field: keyof LightingSettings, message: string) => never = (field, message) => {
+    throw new Error(`${field}: ${message}`);
+  },
+) {
+  for (const field of ["on", "direction", "superResponse"] as const) {
+    if (change[field] !== undefined && typeof change[field] !== "boolean") fail(field, "expected a boolean");
+  }
+  for (const [field, max] of [
+    ["effect", AULA_EFFECTS.length - 1], ["brightness", MAX_BRIGHTNESS], ["speed", MAX_SPEED],
+    ["option", 1], ["staticColor", LIGHT.paletteSize], ["effectColor", LIGHT.paletteSize],
+  ] as const) {
+    const value = change[field];
+    if (value !== undefined && (!Number.isInteger(value) || value < 0 || value > max)) {
+      fail(field, `expected an integer from 0 to ${max}`);
+    }
+  }
+  if (change.sleepMinutes !== undefined && !AULA_SLEEP_OPTIONS.includes(change.sleepMinutes)) {
+    fail("sleepMinutes", "unsupported sleep timer");
+  }
+  if (change.colors !== undefined) {
+    try { validateAulaPalette(change.colors); }
+    catch (e) { fail("colors", (e as Error).message); }
+  }
+}
 
 export class AulaLightingController {
   private readonly ctx: AulaContext;
@@ -25,8 +52,11 @@ export class AulaLightingController {
     this.ctx = ctx;
   }
 
-  get hasLiveTakeover(): boolean {
-    return this.savedLighting !== null;
+  /** Only the final write is safe here. Old reports can still arrive after cancellation. */
+  async releaseOnClose() {
+    const saved = this.savedLighting;
+    this.savedLighting = null;
+    if (saved) await this.ctx.transport.send(this.ctx.core.prgbWrite(saved).report);
   }
 
   // ---- live colours ------------------------------------------------------------
@@ -36,8 +66,14 @@ export class AulaLightingController {
     if (!this.savedLighting) {
       // The keyboard's effects repaint live colours; switch to custom mode until release.
       const current = ctx.core.decodePrgb(await ctx.ask(ctx.core.prgbRead()));
-      await this.writeLighting(ctx.core.prgbTakeover(current));
+      // Close can interrupt the verification read after takeover is already active.
       this.savedLighting = current;
+      try {
+        await this.writeLighting(ctx.core.prgbTakeover(current));
+      } catch (e) {
+        if (!ctx.session.signal.aborted) this.savedLighting = null;
+        throw e;
+      }
     }
     const entries = Object.entries(colors).flatMap(([id, [r, g, b]]) => {
       const p = ctx.pos.get(id);
@@ -54,9 +90,10 @@ export class AulaLightingController {
 
   // ---- saved lighting ----------------------------------------------------------
 
-  async getLighting(): Promise<LightingInfo> {
+  async getLighting(signal?: AbortSignal): Promise<LightingInfo> {
+    if (signal?.aborted) throw makeAbortError();
     const { ctx } = this;
-    const reply = await ctx.ask(ctx.core.prgbRead());
+    const reply = await ctx.ask(ctx.core.prgbRead(), signal);
     // While live colours are shown, report (and edit) the settings that come back afterwards.
     const settings = this.savedLighting
       ? this.toSettings(ctx.core.decodeLighting(this.fakePrgbReply(this.savedLighting)))
@@ -66,13 +103,13 @@ export class AulaLightingController {
   }
 
   async setLighting(change: Partial<LightingSettings>) {
+    validateLightingChange(change);
     const { ctx } = this;
     const current = this.savedLighting ?? ctx.core.decodePrgb(await ctx.ask(ctx.core.prgbRead()));
-    const s = { ...this.toSettings(ctx.core.decodeLighting(this.fakePrgbReply(current))), ...change };
-    if (s.effect < 0 || s.effect >= AULA_EFFECTS.length || s.brightness < 0 || s.brightness > MAX_BRIGHTNESS
-      || s.speed < 0 || s.speed > MAX_SPEED) {
-      throw new Error("effect, brightness or speed out of range");
-    }
+    const base = this.toSettings(ctx.core.decodeLighting(this.fakePrgbReply(current)));
+    const s = { ...base, ...change };
+    // The core packs all seven slots, including those outside a partial palette edit.
+    if (change.colors) s.colors = change.colors.concat(base.colors.slice(change.colors.length));
     const direction = change.option != null ? change.option !== 0 : s.direction;
     const payload = ctx.core.lightingMerge(current, {
       bitmap: (s.on ? LIGHT.on : 0) | (direction ? LIGHT.direction : 0) | (s.superResponse ? LIGHT.superResponse : 0),
@@ -85,11 +122,13 @@ export class AulaLightingController {
 
   // ---- saved per-key colours ---------------------------------------------------
 
-  async getKeyColors(): Promise<KeyMap<Rgb>> {
+  async getKeyColors(signal?: AbortSignal): Promise<KeyMap<Rgb>> {
+    if (signal?.aborted) throw makeAbortError();
     const { ctx } = this;
     const byCode = new Map<number, Rgb>();
     for (const batch of chunks([...ctx.code.values()], BATCH)) {
-      const reply = await ctx.ask(ctx.core.keyColors(0, batch.map((c) => [c, 0, 0, 0])));
+      if (signal?.aborted) throw makeAbortError();
+      const reply = await ctx.ask(ctx.core.keyColors(0, batch.map((c) => [c, 0, 0, 0])), signal);
       for (const [k, r, g, b] of ctx.core.decodeKeyColors(reply)) byCode.set(k, [r, g, b]);
     }
     const out: KeyMap<Rgb> = {};
@@ -113,7 +152,7 @@ export class AulaLightingController {
     for (let i = 0; i < tries; i++) {
       await ctx.exchange(ctx.core.prgbWrite(payload), { optional: true });
       if (same(ctx.core.decodePrgb(await ctx.ask(ctx.core.prgbRead())), payload)) return;
-      await sleep(LIGHTING_RETRY_MS);
+      await ctx.session.delay(LIGHTING_RETRY_MS);
     }
     throw new Error("the keyboard didn't accept the lighting settings");
   }
