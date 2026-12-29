@@ -374,50 +374,9 @@ export async function clearAdvancedKey(ctx: EpomakerContext, keyId: string) {
   await ctx.serialize(() => clearAdvancedKeyRaw(ctx, keyId));
 }
 
-/** Advanced keys store a single 8-bit HID usage per action (letters, numbers, F-keys, modifiers...).
- *  Media, mouse, Fn, macro and modifier-combo codes are wider; truncating them would bind another key. */
-function plainKey(code: number, what: string, allowEmpty = false): number {
-  if (allowEmpty && !code) return 0;
-  if (Number.isInteger(code) && code > 0 && code <= 0xff) return code;
-  if (!code) throw new Error(`${what} needs a key`);
-  throw new Error(`${what}: only plain keys work in advanced keys on this keyboard (not media, mouse, Fn, macro or modifier-combo keys)`);
-}
-
-/** Check an advanced-key request completely before anything on the keyboard is cleared. */
-function validateAdvancedKey(item: AdvancedKey) {
-  switch (item.type) {
-    case "mod_tap":
-      plainKey(item.hold, "Mod-tap hold");
-      plainKey(item.tap, "Mod-tap tap");
-      requireFinite(item.holdMs, "Mod-tap hold time");
-      return;
-    case "toggle":
-      plainKey(item.code, "Toggle");
-      requireFinite(item.holdMs, "Toggle hold time");
-      return;
-    case "dks": {
-      const codes = [0, 1, 2, 3].map((i) => plainKey(item.codes[i] ?? 0, `Dynamic keystroke action ${i + 1}`, true));
-      if (!codes.some(Boolean)) throw new Error("Dynamic keystroke needs at least one action");
-      requireFinite(item.depth, "Dynamic keystroke depth");
-      return;
-    }
-    case "socd": return;
-    case "combo_burst": {
-      const codes = item.codes.filter((c) => c !== 0);
-      if (codes.length < 2 || codes.length > 3) throw new Error("Combo burst needs 2 or 3 keys");
-      codes.forEach((c, i) => plainKey(c, `Combo burst key ${i + 1}`));
-      return;
-    }
-    default:
-      throw new Error(`advanced key type "${item.type}" is not supported on Epomaker G84 HE`);
-  }
-}
-
 export async function setAdvancedKey(ctx: EpomakerContext, item: AdvancedKey) {
   const slot = ctx.slotOf(item.key);
   const otherSlot = "other" in item ? ctx.slotOf(item.other) : null;
-  if (otherSlot != null && otherSlot === slot) throw new Error("SOCD pair requires two distinct keys");
-  validateAdvancedKey(item);
 
   await ctx.serialize(async () => {
     await clearAdvancedKeyRaw(ctx, item.key);

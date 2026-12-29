@@ -4,6 +4,7 @@
 // from this UI right away, then ported to the WebAssembly core for the WebHID path.
 // The server only answers pages on localhost.
 
+import { validateAdvancedKey } from "./advanced-key.ts";
 import type {
   AdvancedKey,
   AdvancedKeyType,
@@ -450,7 +451,10 @@ export class LocalServerDriver extends Driver {
     if (!Array.isArray(raw)) throw new Error("local server returned invalid advanced keys");
     return raw.map(advFromServer);
   }
-  async setAdvancedKey(item: AdvancedKey) { await api(this.base, "POST", "advanced-keys", { item: advToServer(item) }); }
+  async setAdvancedKey(item: AdvancedKey) {
+    validateAdvancedKey(this, item);
+    await api(this.base, "POST", "advanced-keys", { item: advToServer(item) });
+  }
   async clearAdvancedKey(keyId: string) { await api(this.base, "POST", "advanced-keys/clear", { key: keyId }); }
 
   async getDeviceSettings(signal?: AbortSignal): Promise<DeviceSettings> {

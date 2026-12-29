@@ -8,6 +8,7 @@
 // also used by saved 0x0C USERPIC per-key RGB) and an optional `sync` index or index list
 // (0..125 row-major 6x21 LED grid index used by live 0x0F SYNC_COLOR frames).
 
+import { validateAdvancedKey } from "./advanced-key.ts";
 import { PROFILES, type EpomakerCore } from "../core/epomaker-core.ts";
 import { isWirelessFeatureTransport, type FeatureReportTransport } from "../transport/types.ts";
 import type {
@@ -220,7 +221,11 @@ export class EpomakerDriver extends Driver {
 
   getAdvancedKeys(signal?: AbortSignal): Promise<AdvancedKey[]> { return magnetic.getAdvancedKeys(this.ctx, signal); }
   clearAdvancedKey(keyId: string) { return magnetic.clearAdvancedKey(this.ctx, keyId); }
-  setAdvancedKey(item: AdvancedKey) { return magnetic.setAdvancedKey(this.ctx, item); }
+  override samePhysicalKey(a: string, b: string) { return this.ctx.slotOf(a) === this.ctx.slotOf(b); }
+  async setAdvancedKey(item: AdvancedKey) {
+    validateAdvancedKey(this, item);
+    await magnetic.setAdvancedKey(this.ctx, item);
+  }
 
   // ---- device settings -----------------------------------------------------
 

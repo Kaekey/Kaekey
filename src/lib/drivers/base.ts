@@ -286,6 +286,8 @@ export abstract class Driver {
   async clearMacro(_slot: number): Promise<void> { throw new FeatureNotImplemented("macros"); }
 
   // ---- advanced keys --------------------------------------------------------
+  /** Hardware drivers can map multiple logical IDs to one physical key. */
+  samePhysicalKey(a: string, b: string): boolean { return a === b; }
   /** Subset of editable advanced-key types supported by this driver (null = all). */
   readonly advancedKeyTypes: ReadonlySet<import("../types.ts").AdvancedKeyType> | null = null;
   /** Driver-specific bounds and mode options for editing advanced keys. */

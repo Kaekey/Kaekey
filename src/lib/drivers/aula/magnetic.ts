@@ -4,7 +4,7 @@
 import { ADV, FIELD, TELEMETRY, TOUCH, type KeyRecord, type Request } from "../../core/aula-core.ts";
 import type { AdvancedKey, DeadzoneChange, KeyMap, KeySettings, SwitchOption } from "../../types.ts";
 import { makeAbortError, type RapidTriggerChange } from "../base.ts";
-import { MAX_DEADZONE_UM, UNSET, checkedUm, requireFinite, um } from "./constants.ts";
+import { MAX_DEADZONE_UM, UNSET, checkedUm, um } from "./constants.ts";
 import type { AulaContext } from "./context.ts";
 
 // ---- per-key performance ---------------------------------------------------
@@ -180,22 +180,18 @@ export async function setAdvancedKey(ctx: AulaContext, item: AdvancedKey) {
   let req: Request;
   switch (item.type) {
     case "mod_tap":
-      requireFinite(item.holdMs, "hold time");
       req = ctx.core.modTap(k, item.hold, item.tap, item.holdMs);
       break;
     case "toggle":
-      requireFinite(item.holdMs, "hold time");
       req = ctx.core.toggle(k, item.code, item.holdMs);
       break;
     case "release":
       req = ctx.core.release(k, item.code);
       break;
     case "dks":
-      requireFinite(item.depth, "DKS depth");
       req = ctx.core.dks(k, item.codes, item.masks, um(item.depth));
       break;
     case "multi_point":
-      for (const d of item.depths) requireFinite(d, "multi-point depth");
       req = ctx.core.multiPoint(k, item.codes, item.depths.map(um));
       break;
     case "socd":
