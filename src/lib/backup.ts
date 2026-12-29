@@ -848,6 +848,9 @@ export async function prepareBackupImport(
 
     const needsLightInfo = (Array.isArray(backup.keyColorSlots) && backup.keyColorSlots.length > 0)
       || (sameDriver && backup.lighting !== undefined);
+    if (sameDriver && backup.lighting) {
+      driver.validateLightingChange?.(backup.lighting, (field, message) => fail(`lighting.${field}`, message));
+    }
     let lightInfo: LightingInfo | null = null;
     if (needsLightInfo) lightInfo = await driver.getLighting();
 

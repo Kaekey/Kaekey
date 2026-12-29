@@ -17,6 +17,33 @@ import {
 } from "./constants.ts";
 import type { AulaContext } from "./context.ts";
 
+export function validateLightingChange(
+  change: Partial<LightingSettings>,
+  fail: (field: keyof LightingSettings, message: string) => never = (field, message) => {
+    throw new Error(`${field}: ${message}`);
+  },
+) {
+  for (const field of ["on", "direction", "superResponse"] as const) {
+    if (change[field] !== undefined && typeof change[field] !== "boolean") fail(field, "expected a boolean");
+  }
+  for (const [field, max] of [
+    ["effect", AULA_EFFECTS.length - 1], ["brightness", MAX_BRIGHTNESS], ["speed", MAX_SPEED],
+    ["option", 1], ["staticColor", LIGHT.paletteSize], ["effectColor", LIGHT.paletteSize],
+  ] as const) {
+    const value = change[field];
+    if (value !== undefined && (!Number.isInteger(value) || value < 0 || value > max)) {
+      fail(field, `expected an integer from 0 to ${max}`);
+    }
+  }
+  if (change.sleepMinutes !== undefined && !AULA_SLEEP_OPTIONS.includes(change.sleepMinutes)) {
+    fail("sleepMinutes", "unsupported sleep timer");
+  }
+  if (change.colors !== undefined) {
+    try { validateAulaPalette(change.colors); }
+    catch (e) { fail("colors", (e as Error).message); }
+  }
+}
+
 export class AulaLightingController {
   private readonly ctx: AulaContext;
   /** Lighting payload to put back when live colours stop (null = no live takeover). */
@@ -68,14 +95,13 @@ export class AulaLightingController {
   }
 
   async setLighting(change: Partial<LightingSettings>) {
-    if (change.colors) validateAulaPalette(change.colors);
+    validateLightingChange(change);
     const { ctx } = this;
     const current = this.savedLighting ?? ctx.core.decodePrgb(await ctx.ask(ctx.core.prgbRead()));
-    const s = { ...this.toSettings(ctx.core.decodeLighting(this.fakePrgbReply(current))), ...change };
-    if (s.effect < 0 || s.effect >= AULA_EFFECTS.length || s.brightness < 0 || s.brightness > MAX_BRIGHTNESS
-      || s.speed < 0 || s.speed > MAX_SPEED) {
-      throw new Error("effect, brightness or speed out of range");
-    }
+    const base = this.toSettings(ctx.core.decodeLighting(this.fakePrgbReply(current)));
+    const s = { ...base, ...change };
+    // The core packs all seven slots, including those outside a partial palette edit.
+    if (change.colors) s.colors = change.colors.concat(base.colors.slice(change.colors.length));
     const direction = change.option != null ? change.option !== 0 : s.direction;
     const payload = ctx.core.lightingMerge(current, {
       bitmap: (s.on ? LIGHT.on : 0) | (direction ? LIGHT.direction : 0) | (s.superResponse ? LIGHT.superResponse : 0),

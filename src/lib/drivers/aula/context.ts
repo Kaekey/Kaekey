@@ -55,8 +55,8 @@ export class AulaContext {
   }
 
   /** Serialize a multi-exchange read-modify-write operation without deadlocking exchange(). */
-  serialize<T>(fn: () => Promise<T>): Promise<T> {
-    return this.opQueue.enqueue(fn);
+  serialize<T>(fn: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+    return this.opQueue.enqueue(fn, signal);
   }
 
   /** Stop waiting for any late reply from a previously aborted in-flight exchange (e.g. on close). */

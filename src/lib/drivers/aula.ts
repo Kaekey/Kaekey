@@ -24,7 +24,7 @@ import type {
   SwitchOption,
 } from "../types.ts";
 import { AulaContext, type AulaTiming } from "./aula/context.ts";
-import { AulaLightingController } from "./aula/lighting.ts";
+import { AulaLightingController, validateLightingChange } from "./aula/lighting.ts";
 import * as magnetic from "./aula/magnetic.ts";
 import * as settings from "./aula/settings.ts";
 import { aulaSwitchOptions } from "./aula/switches.ts";
@@ -120,7 +120,9 @@ export class AulaDriver extends Driver {
   // ---- per-key performance & live travel -----------------------------------
 
   getKeySettings(signal?: AbortSignal): Promise<KeyMap<KeySettings>> {
-    return magnetic.getKeySettings(this.ctx, { deadzones: this.has("deadzones"), switchCount: this.switchTypes.length }, signal);
+    return this.ctx.serialize(() => magnetic.getKeySettings(this.ctx, {
+      deadzones: this.has("deadzones"), switchCount: this.switchTypes.length,
+    }, signal), signal);
   }
   setActuation(keyIds: string[], mm: number) { return magnetic.setActuation(this.ctx, keyIds, mm); }
   setRapidTrigger(keyIds: string[], change: RapidTriggerChange) { return magnetic.setRapidTrigger(this.ctx, keyIds, change); }
@@ -138,10 +140,13 @@ export class AulaDriver extends Driver {
 
   // ---- lighting (live, saved, per-key colours) -----------------------------
 
-  rgbLiveSet(colors: KeyMap<Rgb>) { return this.lighting.rgbLiveSet(colors); }
-  rgbLiveRelease() { return this.lighting.rgbLiveRelease(); }
-  getLighting(signal?: AbortSignal): Promise<LightingInfo> { return this.lighting.getLighting(signal); }
-  setLighting(change: Partial<LightingSettings>) { return this.lighting.setLighting(change); }
+  override readonly validateLightingChange = validateLightingChange;
+  rgbLiveSet(colors: KeyMap<Rgb>) { return this.ctx.serialize(() => this.lighting.rgbLiveSet(colors)); }
+  rgbLiveRelease() { return this.ctx.serialize(() => this.lighting.rgbLiveRelease()); }
+  getLighting(signal?: AbortSignal): Promise<LightingInfo> {
+    return this.ctx.serialize(() => this.lighting.getLighting(signal), signal);
+  }
+  setLighting(change: Partial<LightingSettings>) { return this.ctx.serialize(() => this.lighting.setLighting(change)); }
   getKeyColors(_slot = 0, signal?: AbortSignal): Promise<KeyMap<Rgb>> { return this.lighting.getKeyColors(signal); }
   setKeyColors(colors: KeyMap<Rgb>) { return this.lighting.setKeyColors(colors); }
 
@@ -165,6 +170,8 @@ export class AulaDriver extends Driver {
 
   // ---- device settings -----------------------------------------------------
 
-  getDeviceSettings(signal?: AbortSignal): Promise<DeviceSettings> { return settings.getDeviceSettings(this.ctx, signal); }
-  setDeviceSettings(change: DeviceSettings) { return settings.setDeviceSettings(this.ctx, change); }
+  getDeviceSettings(signal?: AbortSignal): Promise<DeviceSettings> {
+    return this.ctx.serialize(() => settings.getDeviceSettings(this.ctx, signal), signal);
+  }
+  setDeviceSettings(change: DeviceSettings) { return this.ctx.serialize(() => settings.setDeviceSettings(this.ctx, change)); }
 }

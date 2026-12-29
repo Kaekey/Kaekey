@@ -571,6 +571,31 @@ check("1c. open() populates model, protocol, switches", driver.info().Model === 
     `mode=0x${modeFAfter.toString(16)}`);
 }
 
+// Pause the snapshot at the first actuation batch and edit keys in different batches.
+{
+  const t = new MockAulaTransport(def);
+  const d = new AulaDriver(def, t, core, FAST_TIMING);
+  await d.open();
+  const first = d.keyIds[0], last = d.keyIds.at(-1)!;
+  const between = new Promise<PendingSend>(resolve => {
+    t.intercept = p => {
+      if (p.cmd !== CMD.key || !p.replies[0].some((v, i) => i >= 6 && (i - 6) % 4 === 0 && v === FIELD.actuation)) return false;
+      t.intercept = null;
+      resolve(p);
+      return true;
+    };
+  });
+  const read = d.getKeySettings();
+  const held = await between;
+  const write = d.setActuation([first, last], 1.75);
+  await Promise.resolve();
+  held.deliver();
+  const [snapshot] = await Promise.all([read, write]);
+  check("snapshot reads both keys before the actuation update", snapshot[first].actuation === 2 && snapshot[last].actuation === 2,
+    JSON.stringify([snapshot[first].actuation, snapshot[last].actuation]));
+  await d.close();
+}
+
 // ---- 4. Recovery after transport failure & reply timeout --------------------
 
 {
@@ -704,8 +729,8 @@ for (const late of [false, true]) {
   };
   const sentBeforeQueue = mock.sent.length;
   const first = driver.getLighting();
-  // Wait a microtask so `first` is dispatched on the wire
-  await Promise.resolve();
+  // Wait for both queues so `first` is dispatched on the wire
+  await new Promise(resolve => setImmediate(resolve));
   const queuedAc = new AbortController();
   const second = driver.getDeviceSettings(queuedAc.signal);
   queuedAc.abort();
@@ -847,7 +872,7 @@ for (const late of [false, true]) {
     };
     const lightAc = new AbortController();
     const abortedLight = driver.getLighting(lightAc.signal);
-    await Promise.resolve();
+    await new Promise(resolve => setImmediate(resolve));
     lightAc.abort();
     await rejects("6b1. in-flight getLighting aborts promptly", () => abortedLight, isAbortError);
 
@@ -886,7 +911,7 @@ for (const late of [false, true]) {
     slowMock.intercept = () => true; // never replies
     const slowAc = new AbortController();
     const slowRead = slowDriver.getLighting(slowAc.signal);
-    await Promise.resolve();
+    await new Promise(resolve => setImmediate(resolve));
     slowAc.abort();
     await rejects("6d1. slow in-flight read aborts immediately", () => slowRead, isAbortError);
     const t0 = Date.now();
@@ -898,6 +923,102 @@ for (const late of [false, true]) {
     globalThis.setTimeout = origSetTimeout;
     globalThis.clearTimeout = origClearTimeout;
   }
+}
+
+// AULA lighting and settings must validate the entire patch before touching the device.
+{
+  const t = new MockAulaTransport(def);
+  const d = new AulaDriver(def, t, core, FAST_TIMING);
+  await d.open();
+  const sent = t.sent.length;
+  for (const bad of [
+    { brightness: NaN }, { speed: 1.5 }, { effect: Infinity }, { option: 2 },
+    { staticColor: 8 }, { effectColor: -1 }, { sleepMinutes: 300 }, { on: 1 as unknown as boolean },
+  ]) {
+    await rejects("invalid lighting " + Object.keys(bad), () => d.setLighting(bad));
+  }
+  await rejects("bad OS mode", () => d.setDeviceSettings({ osMode: "other" as "win" }));
+  await rejects("bad Win lock", () => d.setDeviceSettings({ winLock: 1 as unknown as boolean }));
+  await rejects("bad rate in combined patch", () => d.setDeviceSettings({ osMode: "mac", pollingRate: 9999 }));
+  await rejects("invalid late lighting option fails before restoring actuation", () => importBackup(d, validateBackup({
+    format: "kaekey-backup", version: 1, keyboardId: def.id, driver: def.driver,
+    keys: { esc: { actuation: 1.4 } }, lighting: { option: 2 },
+  })), e => e instanceof BackupValidationError && e.path === "lighting.option");
+  check("invalid settings cause no I/O", t.sent.length === sent && t.isMac === 0 && t.winLock === 0);
+  await d.close();
+}
+
+{
+  const t = new MockAulaTransport(def);
+  const d = new AulaDriver(def, t, core, FAST_TIMING);
+  await d.open();
+  const lock = () => d.setDeviceSettings({ winLock: true });
+  await Promise.all([lock(), lock()]);
+  check("overlapping Win-lock requests toggle only once", t.winLock === 1 &&
+    t.sent.filter(r => r[2] === CMD.generic && r[4] === ORDER.winLock && r[5] === 1).length === 1);
+  const result = await d.setDeviceSettings({ osMode: "mac", winLock: false, pollingRate: 2000 });
+  check("polling change is last and signals reconnect", result?.reconnects === true && t.isMac === 1 &&
+    t.winLock === 0 && t.sent.at(-1)?.[4] === ORDER.polling);
+  await d.close();
+}
+
+for (const reverse of [false, true]) {
+  const t = new MockAulaTransport(def);
+  const d = new AulaDriver(def, t, core, FAST_TIMING);
+  await d.open();
+  const edits = [{ brightness: 1 }, { speed: 4 }];
+  if (reverse) edits.reverse();
+  const results = await Promise.allSettled(edits.map(change => d.setLighting(change)));
+  check("concurrent lighting edits both complete", results.every(r => r.status === "fulfilled"));
+  const { settings } = await d.getLighting();
+  check("both lighting edits survive", settings.brightness === 1 && settings.speed === 4);
+
+  // Pause the first takeover during read-back, then start a second live frame.
+  let writes = 0;
+  const verifying = new Promise<PendingSend>(resolve => {
+    t.intercept = p => {
+      if (p.cmd !== CMD.prgb) return false;
+      if (p.report[4] === 1) writes++;
+      else if (writes === 1) { t.intercept = null; resolve(p); return true; }
+      return false;
+    };
+  });
+  const first = d.rgbLiveSet({ a: [1, 2, 3] });
+  const held = await verifying;
+  const second = d.rgbLiveSet({ a: [4, 5, 6] });
+  const change = d.setLighting({ brightness: 2 });
+  held.deliver();
+  await Promise.all([first, second, change]);
+  check("live mode keeps takeover until release", t.lightingPayload[39] === 21);
+  await d.rgbLiveRelease();
+  check("release restores original effect plus edits made while live",
+    t.lightingPayload[39] === 1 && t.lightingPayload[38] === 2 && t.lightingPayload[40] === 4);
+  await d.close();
+}
+
+// Force three write/read-back mismatches and ensure the next queued edit can succeed.
+{
+  const t = new MockAulaTransport(def);
+  const d = new AulaDriver(def, t, core, FAST_TIMING);
+  await d.open();
+  let attempts = 0;
+  t.intercept = p => {
+    if (p.cmd === CMD.prgb && p.report[4] === 1 && attempts < 3) {
+      attempts++;
+      t.lightingPayload[38] = 3;
+    }
+    return false;
+  };
+  const failed = d.setLighting({ brightness: 1 });
+  const next = d.setLighting({ brightness: 2 });
+  await rejects("write verification exhausts its retries", () => failed, e => String(e).includes("didn't accept"));
+  await next;
+  check("next lighting operation succeeds after failed verification", attempts === 3 && t.lightingPayload[38] === 2);
+  await d.setLighting({ colors: [[1, 2, 3], [4, 5, 6]] });
+  await d.setLighting({ colors: [[7, 8, 9]] });
+  const palette = (await d.getLighting()).settings.colors;
+  check("short palette edit preserves other slots", palette[0][0] === 7 && palette[1][0] === 4);
+  await d.close();
 }
 
 // ---- 7. Live RGB takeover & close() cleanup ---------------------------------

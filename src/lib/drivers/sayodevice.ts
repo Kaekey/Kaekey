@@ -74,7 +74,7 @@ export class SayoDeviceDriver extends Driver {
   // ---- per-key performance & live travel -----------------------------------
 
   getKeySettings(signal?: AbortSignal): Promise<KeyMap<KeySettings>> {
-    return magnetic.getKeySettings(this.ctx, signal);
+    return this.ctx.serialize(() => magnetic.getKeySettings(this.ctx, signal), signal);
   }
 
   setActuation(keyIds: string[], mm: number): Promise<void> {

@@ -60,17 +60,21 @@ export async function getDeviceSettings(ctx: AulaContext, signal?: AbortSignal):
 }
 
 export async function setDeviceSettings(ctx: AulaContext, change: DeviceSettings) {
-  if (change.osMode) {
-    const order = change.osMode === "mac" ? ORDER.setMac : ORDER.setWin;
-    if ((await ctx.value(order)) !== 1) throw new Error(`the keyboard refused ${change.osMode} mode`);
+  const { osMode, winLock, pollingRate } = change;
+  if (osMode !== undefined && osMode !== "mac" && osMode !== "win") throw new Error("invalid OS mode");
+  if (winLock !== undefined && typeof winLock !== "boolean") throw new Error("invalid Win lock");
+  const code = pollingRate === undefined ? undefined : POLLING_HZ.indexOf(pollingRate as (typeof POLLING_HZ)[number]);
+  if (code !== undefined && code < 0) throw new Error(`polling rate must be one of ${POLLING_HZ.join(", ")} Hz`);
+
+  if (osMode !== undefined) {
+    const order = osMode === "mac" ? ORDER.setMac : ORDER.setWin;
+    if ((await ctx.value(order)) !== 1) throw new Error(`the keyboard refused ${osMode} mode`);
   }
-  if (change.winLock != null) {
+  if (winLock !== undefined) {
     const now = (await ctx.value(ORDER.winLock, 0xff)) === 1;
-    if (now !== change.winLock) await ctx.exchange(ctx.core.query(ORDER.winLock, 1), { optional: true }); // a toggle; no reply
+    if (now !== winLock) await ctx.exchange(ctx.core.query(ORDER.winLock, 1), { optional: true }); // a toggle; no reply
   }
-  if (change.pollingRate != null) {
-    const code = POLLING_HZ.indexOf(change.pollingRate as (typeof POLLING_HZ)[number]);
-    if (code < 0) throw new Error(`polling rate must be one of ${POLLING_HZ.join(", ")} Hz`);
+  if (code !== undefined) {
     await ctx.exchange(ctx.core.query(ORDER.polling, code), { optional: true });
     return { reconnects: true }; // the keyboard re-enumerates on USB
   }
