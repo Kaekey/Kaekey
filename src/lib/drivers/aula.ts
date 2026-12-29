@@ -22,7 +22,7 @@ import type {
   Rgb,
   SwitchOption,
 } from "../types.ts";
-import { AulaContext } from "./aula/context.ts";
+import { AulaContext, type AulaTiming } from "./aula/context.ts";
 import { AulaLightingController } from "./aula/lighting.ts";
 import * as magnetic from "./aula/magnetic.ts";
 import * as settings from "./aula/settings.ts";
@@ -47,9 +47,9 @@ export class AulaDriver extends Driver {
   private readonly lighting: AulaLightingController;
   private facts: Record<string, string> = {};
 
-  constructor(definition: KeyboardDefinition, transport: ReportTransport, core: AulaCore) {
+  constructor(definition: KeyboardDefinition, transport: ReportTransport, core: AulaCore, timing?: AulaTiming) {
     super(definition);
-    this.ctx = new AulaContext(definition, transport, core);
+    this.ctx = new AulaContext(definition, transport, core, timing);
     this.lighting = new AulaLightingController(this.ctx);
 
     const caps: Feature[] = [

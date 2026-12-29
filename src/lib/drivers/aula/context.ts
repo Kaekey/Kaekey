@@ -6,25 +6,47 @@ import type { ReportTransport } from "../../transport/types.ts";
 import type { KeyboardDefinition } from "../../types.ts";
 import { ACK_TIMEOUT_MS, BATCH, REPLY_TIMEOUT_MS, chunks } from "./constants.ts";
 
+export interface AulaTiming {
+  replyTimeoutMs?: number;
+  ackTimeoutMs?: number;
+}
+
 export class AulaContext {
+  readonly definition: KeyboardDefinition;
   readonly core: AulaCore;
   readonly transport: ReportTransport;
+  readonly replyTimeoutMs: number;
+  readonly ackTimeoutMs: number;
   /** key id -> the keyboard's own matrix keycode (how CMD 0x23 and 0x2A address keys). */
   readonly code = new Map<string, number>();
   readonly idByCode = new Map<number, string>();
   /** key id -> matrix (row, col), from the keyboard's DEFKEY table (see loadMatrix). */
   readonly pos = new Map<string, [number, number]>();
 
+  /** Serializes compound read-modify-write operations (e.g. FIELD.mode updates) around exchange(). */
+  private opQueue: Promise<unknown> = Promise.resolve();
+  /** Serializes individual HID request/reply exchanges on the wire. */
   private queue: Promise<unknown> = Promise.resolve();
 
-  constructor(definition: KeyboardDefinition, transport: ReportTransport, core: AulaCore) {
+  constructor(definition: KeyboardDefinition, transport: ReportTransport, core: AulaCore, timing: AulaTiming = {}) {
+    this.definition = definition;
     this.transport = transport;
     this.core = core;
+    this.replyTimeoutMs = timing.replyTimeoutMs ?? REPLY_TIMEOUT_MS;
+    this.ackTimeoutMs = timing.ackTimeoutMs ?? ACK_TIMEOUT_MS;
     for (const k of definition.layout.flat()) {
       if (typeof k.code !== "number") throw new Error(`key "${k.id}" has no numeric "code" in ${definition.id}`);
       this.code.set(k.id, k.code);
       this.idByCode.set(k.code, k.id);
     }
+  }
+
+  /** Serialize a multi-exchange read-modify-write operation without deadlocking exchange(). */
+  serialize<T>(fn: () => Promise<T>): Promise<T> {
+    const run = () => fn();
+    const p = this.opQueue.then(run, run);
+    this.opQueue = p.catch(() => undefined);
+    return p;
   }
 
   // ---- request / reply ---------------------------------------------------------
@@ -53,7 +75,7 @@ export class AulaContext {
       });
       const timer = setTimeout(() => optional ? finish(null)
         : finish(null, new Error(`keyboard didn't answer command 0x${req.cmd.toString(16)}`)),
-        optional ? ACK_TIMEOUT_MS : REPLY_TIMEOUT_MS);
+        optional ? this.ackTimeoutMs : this.replyTimeoutMs);
       this.transport.send(req.report).catch((e) => finish(null, e));
     });
     const p = this.queue.then(run, run);
