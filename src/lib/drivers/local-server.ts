@@ -24,7 +24,7 @@ import type {
   SleepTimers,
   SwitchOption,
 } from "../types.ts";
-import { Driver, FEATURES, FeatureNotImplemented, isAbortError, type Feature, type RapidTriggerChange } from "./base.ts";
+import { Driver, FEATURES, FeatureNotImplemented, isAbortError, makeAbortError, type Feature, type RapidTriggerChange } from "./base.ts";
 import { aulaSwitchOptions } from "./aula/switches.ts";
 import { EPOMAKER_ADVANCED_KEY_TYPES, EPOMAKER_SWITCH_TYPES } from "./epomaker.ts";
 
@@ -48,10 +48,42 @@ interface ServerState {
 }
 
 const isFeature = (f: string): f is Feature => f in FEATURES;
+const UNREACHABLE_SERVER_MSG = "the local server isn't running (start it with: npm run server)";
+
+class ServerUnreachableError extends Error {
+  constructor() {
+    super(UNREACHABLE_SERVER_MSG);
+  }
+}
 
 interface ApiOptions {
   signal?: AbortSignal;
   probe?: boolean;
+  /** True when a 2xx response must contain non-empty JSON (default: true for GET, false for POST). */
+  expectJson?: boolean;
+}
+
+async function parseErrorBody(res: Response, signal?: AbortSignal): Promise<Record<string, unknown>> {
+  let raw: string | null = null;
+  try {
+    if (typeof res.text === "function") {
+      raw = await res.text();
+    } else if (typeof res.json === "function") {
+      const parsed = await res.json();
+      return parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : {};
+    }
+  } catch (e) {
+    if (isAbortError(e)) throw e;
+    if (signal?.aborted) throw makeAbortError();
+    return {};
+  }
+  if (!raw || !raw.trim()) return {};
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
 }
 
 /** Calls the server's JSON API. `base` ends with "/" (e.g. "./api/"). */
@@ -70,17 +102,66 @@ export async function api<T>(base: string, method: "GET" | "POST", path: string,
     });
   } catch (e) {
     if (isAbortError(e)) throw e;
-    throw new Error("the local server isn't running (start it with: npm run server)");
+    if (opts.signal?.aborted) throw makeAbortError();
+    throw new ServerUnreachableError();
   }
-  const data = await res.json().catch(() => ({}));
-  if (res.status === 501 && isFeature(data.feature)) throw new FeatureNotImplemented(data.feature);
-  if (!res.ok) throw new Error(data.error ?? `local server error ${res.status}`);
-  return data as T;
+
+  if (!res.ok) {
+    const errData = await parseErrorBody(res, opts.signal);
+    if (res.status === 501 && typeof errData.feature === "string" && isFeature(errData.feature)) {
+      throw new FeatureNotImplemented(errData.feature);
+    }
+    const msg = typeof errData.error === "string" && errData.error ? errData.error : `local server error ${res.status}`;
+    throw new Error(msg);
+  }
+
+  const expectJson = opts.expectJson ?? (method === "GET");
+  if (res.status === 204) {
+    if (expectJson) throw new Error("local server returned an empty response");
+    return undefined as T;
+  }
+
+  if (typeof res.text === "function") {
+    let raw: string;
+    try {
+      raw = await res.text();
+    } catch (e) {
+      if (isAbortError(e)) throw e;
+      if (opts.signal?.aborted) throw makeAbortError();
+      throw new Error("failed to read local server response");
+    }
+    if (!raw.trim()) {
+      if (expectJson) throw new Error("local server returned an empty response");
+      return undefined as T;
+    }
+    try {
+      const parsed = JSON.parse(raw);
+      if (expectJson && parsed === null) throw new Error("local server returned an empty response");
+      return parsed as T;
+    } catch (e) {
+      if (e instanceof Error && e.message === "local server returned an empty response") throw e;
+      throw new Error("local server returned invalid JSON");
+    }
+  }
+
+  // Fallback for minimal Response mocks that only implement .json().
+  try {
+    const parsed = await res.json();
+    if (expectJson && parsed == null) throw new Error("local server returned an empty response");
+    return parsed as T;
+  } catch (e) {
+    if (isAbortError(e)) throw e;
+    if (opts.signal?.aborted) throw makeAbortError();
+    if (e instanceof Error && e.message === "local server returned an empty response") throw e;
+    throw new Error("local server returned invalid JSON");
+  }
 }
 
 /** Real keyboards the server can see (its demo entries are skipped; the UI has its own). */
-export async function serverDevices(base: string, opts: { probe?: boolean } = {}): Promise<ServerDevice[]> {
-  return (await api<ServerDevice[]>(base, "GET", "devices", undefined, opts)).filter((d) => !d.demo);
+export async function serverDevices(base: string, opts: { probe?: boolean; signal?: AbortSignal } = {}): Promise<ServerDevice[]> {
+  const list = await api<ServerDevice[]>(base, "GET", "devices", undefined, opts);
+  if (!Array.isArray(list)) throw new Error("local server returned invalid device list");
+  return list.filter((d) => !d.demo);
 }
 
 // The server speaks snake_case; the UI uses camelCase.
@@ -120,6 +201,8 @@ export class LocalServerDriver extends Driver {
   private readonly base: string;
   private readonly deviceId: string;
   private facts: Record<string, string> = {};
+  private connected = false;
+  private closing: Promise<void> | null = null;
 
   constructor(definition: KeyboardDefinition, deviceId: string, base: string) {
     super(definition);
@@ -137,7 +220,8 @@ export class LocalServerDriver extends Driver {
   }
 
   async open() {
-    const s = await api<ServerState>(this.base, "POST", "connect", { device: this.deviceId });
+    const s = await api<ServerState>(this.base, "POST", "connect", { device: this.deviceId }, { expectJson: true });
+    this.connected = true;
     this.capabilities = new Set((s.capabilities ?? []).filter(isFeature));
     if (Array.isArray(s.switch_types) && s.switch_types.length > 0) this.switchTypes = s.switch_types;
     else if (this.definition.driver === "aula" && Array.isArray(s.switch_ids)) this.switchTypes = aulaSwitchOptions(s.switch_ids);
@@ -145,7 +229,30 @@ export class LocalServerDriver extends Driver {
     this.facts = Object.fromEntries(Object.entries(s.info ?? {}).map(([k, v]) => [k.replace(/_/g, " "), String(v)]));
   }
 
-  async close() { await api(this.base, "POST", "disconnect"); }
+  /**
+   * Disconnect from the local Python server.
+   * Verified against Viber-Drivers/server/server.py: POST /api/disconnect calls driver.close(),
+   * which releases live RGB takeover if active, and unconditionally clears the server session in
+   * a finally block, so no separate POST /api/rgb/release is required here.
+   * Repeated close() calls are idempotent; unreachable-server network errors are tolerated since
+   * the server session is already gone, while server-reported cleanup errors (HTTP 4xx/5xx) surface.
+   */
+  async close() {
+    if (this.closing) return this.closing;
+    if (!this.connected) return;
+    this.closing = (async () => {
+      try {
+        await api(this.base, "POST", "disconnect");
+      } catch (e) {
+        if (e instanceof ServerUnreachableError) return;
+        throw e;
+      } finally {
+        this.connected = false;
+        this.closing = null;
+      }
+    })();
+    return this.closing;
+  }
 
   override get wireless(): boolean {
     return /2\.4|dongle/i.test(this.facts.connection ?? "");
@@ -172,6 +279,9 @@ export class LocalServerDriver extends Driver {
       switch_type?: number;
     };
     const raw = await api<KeyMap<Raw>>(this.base, "GET", "keys", undefined, { signal });
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+      throw new Error("local server returned invalid key settings");
+    }
     return Object.fromEntries(Object.entries(raw).map(([id, s]) => {
       const entry: KeySettings = {
         actuation: s.actuation, rt: s.rt, rtPress: s.rt_press, rtRelease: s.rt_release,
@@ -295,7 +405,9 @@ export class LocalServerDriver extends Driver {
   }
 
   async getAdvancedKeys(signal?: AbortSignal): Promise<AdvancedKey[]> {
-    return (await api<Record<string, unknown>[]>(this.base, "GET", "advanced-keys", undefined, { signal })).map(advFromServer);
+    const raw = await api<Record<string, unknown>[]>(this.base, "GET", "advanced-keys", undefined, { signal });
+    if (!Array.isArray(raw)) throw new Error("local server returned invalid advanced keys");
+    return raw.map(advFromServer);
   }
   async setAdvancedKey(item: AdvancedKey) { await api(this.base, "POST", "advanced-keys", { item: advToServer(item) }); }
   async clearAdvancedKey(keyId: string) { await api(this.base, "POST", "advanced-keys/clear", { key: keyId }); }
