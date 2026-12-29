@@ -16,6 +16,7 @@ import type {
   SideLightingInfo,
   SideLightingSettings,
 } from "../../types.ts";
+import { makeAbortError } from "../base.ts";
 import {
   CUSTOM_EFFECT_IDX,
   EPOMAKER_EFFECT_DIRECTIONS,
@@ -381,27 +382,28 @@ export class EpomakerLightingController {
 
   // ---- per-key static RGB slots (0x0C / 0x8C) ------------------------------
 
-  private async readUserPicRaw(slot = 0): Promise<Uint8Array> {
+  private async readUserPicRaw(slot = 0, signal?: AbortSignal): Promise<Uint8Array> {
     const flat = new Uint8Array(6 * 64);
     for (let p = 0; p < 6; p++) {
-      const reply = await this.ctx.queryRaw(this.ctx.core.getUserPicture(slot, p));
+      const reply = await this.ctx.queryRaw(this.ctx.core.getUserPicture(slot, p), signal);
       flat.set(reply.subarray(0, 64), p * 64);
     }
     return flat;
   }
 
-  async getKeyColors(slot?: number): Promise<KeyMap<Rgb>> {
+  async getKeyColors(slot?: number, signal?: AbortSignal): Promise<KeyMap<Rgb>> {
+    if (signal?.aborted) throw makeAbortError();
     if (slot != null) requireFinite(slot, "RGB slot");
     const targetSlot = clamp(Math.round(slot ?? this.lastUserPicSlot), 0, 4);
     return this.ctx.serialize(async () => {
-      const flat = await this.readUserPicRaw(targetSlot);
+      const flat = await this.readUserPicRaw(targetSlot, signal);
       const out: KeyMap<Rgb> = {};
       for (const [id, s] of this.ctx.slot) {
         const off = s * 3;
         out[id] = [flat[off] ?? 0, flat[off + 1] ?? 0, flat[off + 2] ?? 0];
       }
       return out;
-    });
+    }, signal);
   }
 
   async setKeyColors(colors: KeyMap<Rgb>, slot?: number) {

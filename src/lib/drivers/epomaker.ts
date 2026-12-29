@@ -192,7 +192,7 @@ export class EpomakerDriver extends Driver {
     if (!this.has("rgb_side")) return Promise.reject(new FeatureNotImplemented("rgb_side"));
     return this.lighting.setSideLighting(change);
   }
-  getKeyColors(slot?: number): Promise<KeyMap<Rgb>> { return this.lighting.getKeyColors(slot); }
+  getKeyColors(slot?: number, signal?: AbortSignal): Promise<KeyMap<Rgb>> { return this.lighting.getKeyColors(slot, signal); }
   setKeyColors(colors: KeyMap<Rgb>, slot?: number) { return this.lighting.setKeyColors(colors, slot); }
 
   // ---- profiles, keymaps & onboard macros ----------------------------------

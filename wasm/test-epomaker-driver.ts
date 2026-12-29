@@ -1844,6 +1844,82 @@ eq("Short 3.2mm S-down custom switch emits deadzoneHint & polarityWarning", [Boo
   eq("normalizeHex validates 6-digit hex and falls back cleanly", [
     normalizeHex("#AAbbCC", "#000000"), normalizeHex("not-a-color", "#123456"),
   ], ["#aabbcc", "#123456"]);
+
+  // Cancellable Driver.getKeyColors(slot?, signal?) — pre-abort, queued abort, mid-page abort, and recovery
+  {
+    const trKc = new MockG84Transport();
+    const drvKc = new EpomakerDriver(def, trKc, core, {
+      sendDelayMs: 0, readDelayMs: 0, vendorSleepMs: 0, flashCommitMs: 0, livePacketDelayMs: 0,
+    });
+    const asDriver: import("../src/lib/drivers/base.ts").Driver = drvKc;
+    await asDriver.open();
+    await asDriver.setKeyColors({ w: [12, 34, 56] }, 2);
+    await asDriver.setKeyColors({ w: [78, 90, 123] }, 0);
+
+    // 1. Pre-abort sends zero packets
+    const sentBeforePre = trKc.sent.length;
+    const preAc = new AbortController();
+    preAc.abort();
+    let preErr: unknown = null;
+    try { await asDriver.getKeyColors(2, preAc.signal); } catch (e) { preErr = e; }
+    eq("getKeyColors pre-abort rejects with AbortError and sends 0 packets", [
+      (preErr as Error)?.name, trKc.sent.length - sentBeforePre,
+    ], ["AbortError", 0]);
+
+    // 2. Queued cancellation behind an in-flight serialized read sends 0 packets for the cancelled call
+    const origSendKc = trKc.sendFeature.bind(trKc);
+    let releaseFirst: (() => void) | null = null;
+    let blockedFirst = false;
+    trKc.sendFeature = async (pkt: Uint8Array) => {
+      if (!blockedFirst) {
+        blockedFirst = true;
+        await new Promise<void>((r) => { releaseFirst = r; });
+      }
+      return origSendKc(pkt);
+    };
+    const pHead = asDriver.getLighting();
+    await Promise.resolve();
+    const queuedAc = new AbortController();
+    const pQueued = asDriver.getKeyColors(2, queuedAc.signal);
+    queuedAc.abort();
+    let queuedErr: unknown = null;
+    try { await pQueued; } catch (e) { queuedErr = e; }
+    const sentBeforeRelease = trKc.sent.length;
+    releaseFirst!();
+    await pHead;
+    trKc.sendFeature = origSendKc;
+    const userPicAfterQueued = trKc.sent.slice(sentBeforeRelease).filter((p) => p[0] === 0x8c).length;
+    eq("getKeyColors queued abort rejects with AbortError and dispatches 0 0x8C page reads", [
+      (queuedErr as Error)?.name, userPicAfterQueued,
+    ], ["AbortError", 0]);
+
+    // 3. Mid-page cancellation (abort after page 2 of 6 stops before page 3)
+    const sentBeforeMid = trKc.sent.length;
+    const midAc = new AbortController();
+    let pagesSeen = 0;
+    trKc.sendFeature = async (pkt: Uint8Array) => {
+      await origSendKc(pkt);
+      if (pkt[0] === 0x8c) {
+        pagesSeen++;
+        if (pagesSeen === 2) midAc.abort();
+      }
+    };
+    let midErr: unknown = null;
+    try { await asDriver.getKeyColors(2, midAc.signal); } catch (e) { midErr = e; }
+    trKc.sendFeature = origSendKc;
+    const pagesSent = trKc.sent.slice(sentBeforeMid).filter((p) => p[0] === 0x8c).length;
+    eq("getKeyColors mid-page abort stops after 2 of 6 pages with AbortError", [
+      (midErr as Error)?.name, pagesSent,
+    ], ["AbortError", 2]);
+
+    // 4. Subsequent normal reads succeed for both explicit and omitted slots
+    const slot2 = await asDriver.getKeyColors(2);
+    const slotDefault = await asDriver.getKeyColors();
+    eq("getKeyColors recovers cleanly after mid-page abort (explicit slot 2 and default slot)", [
+      slot2.w, slotDefault.w,
+    ], [[12, 34, 56], [78, 90, 123]]);
+    await asDriver.close();
+  }
 }
 
 console.log(`epomaker driver: ${pass} passed, ${fails.length} failed`);

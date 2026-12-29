@@ -243,7 +243,8 @@ export class DemoDriver extends Driver {
       this.lighting.option = change.direction ? 1 : 0;
     }
   }
-  async getKeyColors(slot = 0) {
+  async getKeyColors(slot = 0, signal?: AbortSignal) {
+    this.checkAborted(signal);
     const idx = Math.max(0, Math.min(4, Math.round(slot)));
     const map = this.keyColorSlots[idx];
     return Object.fromEntries(this.keyIds.map((id) => [id, map[id] ?? [0, 0, 0]])) as KeyMap<Rgb>;

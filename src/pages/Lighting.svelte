@@ -97,13 +97,24 @@
     }
   }
 
+  let colorReadAc: AbortController | null = null;
+  function nextColorReadSignal(): AbortSignal {
+    colorReadAc?.abort();
+    colorReadAc = new AbortController();
+    return colorReadAc.signal;
+  }
+
   $effect(() => {
     void app.revision; // reload after undo / profile switch
     void app.driver;
     const ac = new AbortController();
     void loadLighting(ac.signal);
     void loadSideLighting(ac.signal);
-    return () => ac.abort();
+    return () => {
+      ac.abort();
+      colorReadAc?.abort();
+      colorReadAc = null;
+    };
   });
 
   async function set(change: Partial<LightingSettings>, label: string) {
@@ -230,23 +241,28 @@
   }
 
   async function exportRgbSlot() {
-    if (!app.driver) return;
+    const drv = app.driver;
+    if (!drv) return;
+    const slot = customSlot;
+    const signal = nextColorReadSignal();
     try {
       const colors = Object.keys(app.liveColors).length
         ? $state.snapshot(app.liveColors)
-        : (app.driver.has("rgb_effects") ? await app.driver.getKeyColors(customSlot) : {});
+        : (drv.has("rgb_effects") ? await drv.getKeyColors(slot, signal) : {});
+      if (signal.aborted || app.driver !== drv) return;
       const payload = {
         format: "kaekey-rgb",
         version: 1,
         keyboardId: app.def?.id,
-        slot: customSlot,
+        slot,
         exportedAt: new Date().toISOString(),
         colors,
       };
-      if (await saveFile(`kaekey-rgb-slot-${customSlot + 1}.json`, JSON.stringify(payload, null, 2))) {
-        toast(`Exported per-key RGB (Slot ${customSlot + 1})`, "ok", 1800);
+      if (await saveFile(`kaekey-rgb-slot-${slot + 1}.json`, JSON.stringify(payload, null, 2))) {
+        toast(`Exported per-key RGB (Slot ${slot + 1})`, "ok", 1800);
       }
     } catch (e) {
+      if (signal.aborted || isAbortError(e)) return;
       toast(`Export failed: ${(e as Error).message}`, "error");
     }
   }
@@ -280,9 +296,21 @@
 
   async function showSaved() {
     if (visualizer?.isLiveRunning()) await visualizer.stopLive(false);
+    const drv = app.driver;
+    if (!drv) return;
     const slot = customSlot;
+    const signal = nextColorReadSignal();
+    let saved: KeyMap<Rgb>;
+    try {
+      saved = await drv.getKeyColors(slot, signal);
+    } catch (e) {
+      if (signal.aborted || isAbortError(e)) return;
+      toast(`Failed: ${(e as Error).message}`, "error");
+      return;
+    }
+    if (signal.aborted || app.driver !== drv) return;
     await app.apply(null, async (d) => {
-      const saved = await d.getKeyColors(slot);
+      if (d !== drv) return;
       await d.rgbLiveSet(saved);
       app.liveColors = saved;
     }, { reload: false });

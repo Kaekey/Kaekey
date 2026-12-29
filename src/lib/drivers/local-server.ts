@@ -379,8 +379,8 @@ export class LocalServerDriver extends Driver {
     return info;
   }
   async setLighting(change: Partial<LightingSettings>) { await api(this.base, "POST", "lighting", mapKeys(change, snake)); }
-  async getKeyColors(slot = 0): Promise<KeyMap<Rgb>> {
-    return api(this.base, "GET", slot > 0 ? `key-colors?slot=${slot}` : "key-colors");
+  async getKeyColors(slot = 0, signal?: AbortSignal): Promise<KeyMap<Rgb>> {
+    return api(this.base, "GET", slot > 0 ? `key-colors?slot=${slot}` : "key-colors", undefined, { signal });
   }
   async setKeyColors(colors: KeyMap<Rgb>, slot = 0) {
     await api(this.base, "POST", "key-colors", slot > 0 ? { slot, colors } : colors);
