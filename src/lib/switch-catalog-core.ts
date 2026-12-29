@@ -353,7 +353,7 @@ export const NATIVE_SWITCH_PRESETS: readonly CatalogSwitch[] = [
   },
 ];
 
-import { lazyAsync } from "./core/wasm-loader.ts";
+import { lazyAsync } from "./async.ts";
 
 export type CatalogLoadStatus = "idle" | "loading" | "ready" | "error";
 

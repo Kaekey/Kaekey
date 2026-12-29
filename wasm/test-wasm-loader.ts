@@ -9,7 +9,8 @@ import { fileURLToPath } from "node:url";
 import { AulaCore, CoreError } from "../src/lib/core/aula-core.ts";
 import { EpomakerCore, EpomakerCoreError } from "../src/lib/core/epomaker-core.ts";
 import { SayoCoreError, SayoDeviceCore } from "../src/lib/core/sayodevice-core.ts";
-import { lazyAsync, loadWasmCore } from "../src/lib/core/wasm-loader.ts";
+import { lazyAsync } from "../src/lib/async.ts";
+import { loadWasmCore } from "../src/lib/core/wasm-loader.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const aulaWasm = readFileSync(join(here, "../public/wasm/aula_core.wasm"));

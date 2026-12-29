@@ -7,7 +7,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ADV, AulaCore, CMD as AULA_CMD, FIELD, ORDER, PROFILES as AULA_PROFILES, TOUCH } from "../src/lib/core/aula-core.ts";
 import { EpomakerCore, KEY_LIGHT_MODE, OS_MODE, SIDE_LIGHT_MODE, SUBOP } from "../src/lib/core/epomaker-core.ts";
-import { SAYO_REPORT_ID, SAYO_REPORT_SIZE, SayoDeviceCore } from "../src/lib/core/sayodevice-core.ts";
+import { SayoDeviceCore } from "../src/lib/core/sayodevice-core.ts";
 import { AulaDriver } from "../src/lib/drivers/aula.ts";
 import { Driver, FEATURES, FeatureNotImplemented, isAbortError, type Feature } from "../src/lib/drivers/base.ts";
 import { DemoDriver } from "../src/lib/drivers/demo.ts";
@@ -16,6 +16,7 @@ import { LocalServerDriver } from "../src/lib/drivers/local-server.ts";
 import { SayoDeviceDriver } from "../src/lib/drivers/sayodevice.ts";
 import type { FeatureReportTransport, ReportTransport } from "../src/lib/transport/types.ts";
 import type { KeyboardDefinition } from "../src/lib/types.ts";
+import { aulaReply, sayoReply } from "./test-frame-helpers.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const aulaDef: KeyboardDefinition = JSON.parse(readFileSync(join(here, "../public/keyboards/aula-win68-he-max.json"), "utf8"));
@@ -242,17 +243,6 @@ export async function runDriverConformanceSuite(fixture: ConformanceFixture): Pr
 
 // ---- Fixture 1: AULA --------------------------------------------------------
 
-function aulaReply(cmd: number, payload: number[] | Uint8Array): Uint8Array {
-  const out = new Uint8Array(64);
-  const len = payload.length;
-  out[0] = 0x5c;
-  out[1] = len;
-  out[2] = (cmd | 0x80) & 0xff;
-  for (let i = 0; i < len; i++) out[4 + i] = payload[i];
-  out[3] = (0x35 + 0x5c + len + out[2] + (len > 0 ? out[3 + len] : 0)) & 0xff;
-  return out;
-}
-
 const aulaFixture: ConformanceFixture = {
   name: "AulaDriver",
   finiteRangePolicy: "reject",
@@ -451,24 +441,6 @@ const epomakerFixture: ConformanceFixture = {
 };
 
 // ---- Fixture 3: SayoDevice --------------------------------------------------
-
-function sayoChecksum(reportId: number, payload: Uint8Array): number {
-  let sum = (reportId & 0xff) | ((payload[0] & 0xff) << 8);
-  for (let i = 3; i < payload.length; i += 2) {
-    sum = (sum + (payload[i] | ((i + 1 < payload.length ? payload[i + 1] : 0) << 8))) & 0xffff;
-  }
-  return sum;
-}
-
-function sayoReply(cmd: number, index: number, payload: number[], status = 0): Uint8Array {
-  const out = new Uint8Array(SAYO_REPORT_SIZE);
-  const subLen = 4 + payload.length;
-  out[0] = 0x12; out[3] = subLen & 0xff; out[4] = ((subLen >> 8) & 0x03) | ((status & 0x3f) << 2); out[5] = cmd; out[6] = index;
-  for (let i = 0; i < payload.length; i++) out[7 + i] = payload[i];
-  const cs = sayoChecksum(SAYO_REPORT_ID, out);
-  out[1] = cs & 0xff; out[2] = cs >> 8;
-  return out;
-}
 
 const sayoFixture: ConformanceFixture = {
   name: "SayoDeviceDriver",
