@@ -110,14 +110,7 @@ export const MAX_DEADZONE_MM = 1.0;
 export const MIN_DKS_MM = 0.5;
 export const MAX_DKS_MM = 2.5;
 
-export const sleep = (ms: number) => (ms > 0 ? new Promise<void>((r) => setTimeout(r, ms)) : Promise.resolve());
-export const round2 = (v: number) => Math.round(v * 100) / 100;
-export const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
-export function requireFinite(v: number, what: string): number {
-  if (typeof v !== "number" || !Number.isFinite(v)) throw new Error(`${what} must be a finite number`);
-  return v;
-}
-export const u16le = (buf: Uint8Array, off: number) => (off + 1 < buf.length ? buf[off] | (buf[off + 1] << 8) : 0);
+export { clamp, requireFinite, round2, sleep, u16le } from "../shared.ts";
 
 export function validOptionForEffect(effectIdx: number, opt: number): number {
   const ctrl = EPOMAKER_EFFECT_DIRECTIONS[effectIdx];

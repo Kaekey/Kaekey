@@ -5,6 +5,7 @@ import { FIELD } from "../../core/aula-core.ts";
 import type { ReportTransport } from "../../transport/types.ts";
 import type { KeyboardDefinition } from "../../types.ts";
 import { makeAbortError } from "../base.ts";
+import { SerialQueue } from "../shared.ts";
 import { ACK_TIMEOUT_MS, BATCH, DRAIN_TIMEOUT_MS, REPLY_TIMEOUT_MS, chunks } from "./constants.ts";
 
 export interface AulaTiming {
@@ -32,9 +33,9 @@ export class AulaContext {
   readonly pos = new Map<string, [number, number]>();
 
   /** Serializes compound read-modify-write operations (e.g. FIELD.mode updates) around exchange(). */
-  private opQueue: Promise<unknown> = Promise.resolve();
+  private readonly opQueue = new SerialQueue();
   /** Serializes individual HID request/reply exchanges on the wire. */
-  private queue: Promise<unknown> = Promise.resolve();
+  private readonly wireQueue = new SerialQueue();
   private activeDrainCancel: (() => void) | null = null;
 
   constructor(definition: KeyboardDefinition, transport: ReportTransport, core: AulaCore, timing: AulaTiming = {}) {
@@ -53,10 +54,7 @@ export class AulaContext {
 
   /** Serialize a multi-exchange read-modify-write operation without deadlocking exchange(). */
   serialize<T>(fn: () => Promise<T>): Promise<T> {
-    const run = () => fn();
-    const p = this.opQueue.then(run, run);
-    this.opQueue = p.catch(() => undefined);
-    return p;
+    return this.opQueue.enqueue(fn);
   }
 
   /** Stop waiting for any late reply from a previously aborted in-flight exchange (e.g. on close). */
@@ -170,8 +168,7 @@ export class AulaContext {
         }
       });
 
-      const next = this.queue.then(run, run);
-      this.queue = next.catch(() => undefined);
+      void this.wireQueue.enqueue(run);
     });
   }
 

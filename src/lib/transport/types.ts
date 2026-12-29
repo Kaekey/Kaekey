@@ -38,3 +38,14 @@ export function isWirelessFeatureTransport(
     && candidate.status != null
     && typeof candidate.status === "object";
 }
+
+/** Race `promise` against a deadline, clearing the timer on settle so no timer leaks. */
+export function withTimeout<T>(promise: Promise<T>, ms: number, what: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`${what} timed out after ${ms} ms`)), ms);
+    promise.then(
+      (v) => { clearTimeout(timer); resolve(v); },
+      (e) => { clearTimeout(timer); reject(e); },
+    );
+  });
+}

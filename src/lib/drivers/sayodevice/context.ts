@@ -4,6 +4,7 @@ import type { AnalogKeyRecord, SayoDeviceCore, SayoRequest } from "../../core/sa
 import type { ReportTransport } from "../../transport/types.ts";
 import type { KeyboardDefinition } from "../../types.ts";
 import { makeAbortError } from "../base.ts";
+import { SerialQueue } from "../shared.ts";
 import { REPLY_TIMEOUT_MS } from "./constants.ts";
 
 export class SayoDeviceContext {
@@ -14,7 +15,7 @@ export class SayoDeviceContext {
   readonly index = new Map<string, number>();
   readonly idByIndex = new Map<number, string>();
 
-  private queue: Promise<unknown> = Promise.resolve();
+  private readonly queue = new SerialQueue();
 
   constructor(definition: KeyboardDefinition, transport: ReportTransport, core: SayoDeviceCore) {
     this.definition = definition;
@@ -38,7 +39,7 @@ export class SayoDeviceContext {
 
   /** Send one request and wait for its matching Report ID 0x22 reply. Strictly one in flight. */
   ask(req: SayoRequest, signal?: AbortSignal): Promise<Uint8Array> {
-    const run = () => new Promise<Uint8Array>((resolve, reject) => {
+    return this.queue.enqueue(() => new Promise<Uint8Array>((resolve, reject) => {
       if (signal?.aborted) { reject(makeAbortError()); return; }
       const finish = (v: Uint8Array | null, err?: Error) => {
         off();
@@ -57,10 +58,7 @@ export class SayoDeviceContext {
         REPLY_TIMEOUT_MS,
       );
       this.transport.send(req.report).catch((e) => finish(null, e instanceof Error ? e : new Error(String(e))));
-    });
-    const p = this.queue.then(run, run);
-    this.queue = p.catch(() => undefined);
-    return p;
+    }), signal);
   }
 
   async readAnalogKey(keyIndex: number, signal?: AbortSignal): Promise<AnalogKeyRecord> {

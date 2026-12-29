@@ -41,24 +41,6 @@ export const AULA_EFFECT_DIRECTIONS: Record<number, EffectDirectionControl> = Ob
   Array.from({ length: 20 }, (_, i) => [i + 1, AULA_ANGLE_2WAY]),
 );
 
-export const chunks = <T>(xs: T[], n: number) =>
-  Array.from({ length: Math.ceil(xs.length / n) }, (_, i) => xs.slice(i * n, i * n + n));
-export const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+export { checkedUm, chunks, requireFinite, sleep } from "../shared.ts";
 /** mm -> µm, the unit of every travel field. */
 export const um = (mm: number) => Math.round(mm * 1000);
-
-export function requireFinite(v: number, what: string): void {
-  if (!Number.isFinite(v)) throw new Error(`${what} must be a finite number`);
-}
-
-/** Validate a millimetre value against [min, max] (rejecting non-finite and out-of-range values) and convert to µm. */
-export function checkedUm(mm: number, min: number, max: number, what: string): number {
-  requireFinite(mm, what);
-  const minUm = um(min);
-  const maxUm = um(max);
-  const v = um(mm);
-  if (v < minUm || v > maxUm) {
-    throw new Error(`${what} ${mm} mm is out of range (${min}–${max} mm)`);
-  }
-  return v;
-}

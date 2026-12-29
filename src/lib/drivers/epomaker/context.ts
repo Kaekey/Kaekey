@@ -4,6 +4,7 @@ import { EpomakerCore, TOTAL_MATRIX_SLOTS } from "../../core/epomaker-core.ts";
 import type { FeatureReportTransport } from "../../transport/types.ts";
 import type { KeyboardDefinition } from "../../types.ts";
 import { makeAbortError } from "../base.ts";
+import { SerialQueue } from "../shared.ts";
 import { sleep } from "./constants.ts";
 
 function isExactPacketEcho(reply: Uint8Array, req: Uint8Array): boolean {
@@ -64,7 +65,7 @@ export class EpomakerContext {
   readonly livePacketDelayMs: number;
   readonly connectionLabel?: string;
 
-  private queue: Promise<unknown> = Promise.resolve();
+  private readonly queue = new SerialQueue();
   private readonly storage: KeyValueStorage | null;
   private readonly comboKey: string;
   /** Key used before the rename to Kaekey; read once and migrated. */
@@ -133,14 +134,7 @@ export class EpomakerContext {
   }
 
   serialize<T>(fn: () => Promise<T>, signal?: AbortSignal): Promise<T> {
-    if (signal?.aborted) return Promise.reject(makeAbortError());
-    const run = () => {
-      this.checkAborted(signal);
-      return fn();
-    };
-    const p = this.queue.then(run, run);
-    this.queue = p.catch(() => undefined);
-    return p;
+    return this.queue.enqueue(fn, signal);
   }
 
   async sendRaw(packet: Uint8Array, delayMs = this.sendDelayMs) {
