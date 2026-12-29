@@ -4,7 +4,7 @@
 //   node wasm/test-shared-helpers.ts
 
 import { isAbortError } from "../src/lib/drivers/base.ts";
-import { SerialQueue, checkedUm, chunks, clamp, requireFinite, round2, round3, u16le } from "../src/lib/drivers/shared.ts";
+import { SerialQueue, checkedMm, checkedUm, chunks, clamp, requireFinite, round2, round3, u16le } from "../src/lib/drivers/shared.ts";
 import { withTimeout } from "../src/lib/transport/types.ts";
 
 let pass = 0;
@@ -130,12 +130,21 @@ check("3b. clamp bounds values", clamp(-1, 0, 5) === 0 && clamp(9, 0, 5) === 5 &
 check("3c. round2 / round3 / u16le",
   round2(1.236) === 1.24 && round3(1.2346) === 1.235 && u16le(new Uint8Array([0x34, 0x12]), 0) === 0x1234 && u16le(new Uint8Array([1]), 0) === 0);
 check("3d. checkedUm converts valid mm and rejects out-of-range / NaN", checkedUm(0.1, 0.1, 3.4, "actuation") === 100);
+check("3d2. checkedMm returns original mm value and preserves µm boundary rounding",
+  checkedMm(0.1, 0.1, 3.4, "actuation") === 0.1
+  && checkedMm(3.4, 0.1, 3.4, "actuation") === 3.4
+  && checkedMm(0.0996, 0.1, 3.4, "actuation") === 0.0996 // rounds to 100 µm == min
+  && checkedMm(3.4004, 0.1, 3.4, "actuation") === 3.4004 // rounds to 3400 µm == max
+  && checkedMm(0, 0, 1, "top dead zone") === 0);
 let threwBad = 0;
-for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, 0.05, 3.5]) {
+for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, 0.05, 0.0994, 3.4006, 3.5]) {
   try { checkedUm(bad, 0.1, 3.4, "actuation"); } catch { threwBad++; }
+  try { checkedMm(bad, 0.1, 3.4, "actuation"); } catch { threwBad++; }
 }
 try { requireFinite(Number.NaN, "x"); } catch { threwBad++; }
-check("3e. checkedUm and requireFinite reject all invalid inputs", threwBad === 5, `threw=${threwBad}`);
+try { requireFinite(Number.NEGATIVE_INFINITY, "x"); } catch { threwBad++; }
+check("3e. checkedUm, checkedMm, and requireFinite reject all boundary/non-finite invalid inputs",
+  threwBad === 16, `threw=${threwBad}`);
 
 console.log(`shared helpers: ${pass} passed, ${fails.length} failed`);
 if (fails.length) {

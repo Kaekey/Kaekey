@@ -17,6 +17,7 @@ import {
   type RapidTriggerChange,
 } from "./base.ts";
 import { DEMO_FALLBACK_MACRO_CODEC, getFamilyMeta, type DriverFamilyMeta } from "./families.ts";
+import { checkedMm } from "./shared.ts";
 
 const DEMO_DIRECTIONS: Record<number, EffectDirectionControl> = {
   1: {
@@ -143,15 +144,6 @@ export class DemoDriver extends Driver {
     return [...new Set(keyIds)];
   }
 
-  private checkedMm(mm: number, min: number, max: number, what: string): number {
-    if (!Number.isFinite(mm)) throw new Error(`${what} must be a finite number`);
-    const v = Math.round(mm * 1000);
-    if (v < Math.round(min * 1000) || v > Math.round(max * 1000)) {
-      throw new Error(`${what} ${mm} mm is out of range (${min}–${max} mm)`);
-    }
-    return mm;
-  }
-
   async getKeySettings(signal?: AbortSignal) {
     this.checkAborted(signal);
     return structuredClone(this.settings);
@@ -159,7 +151,7 @@ export class DemoDriver extends Driver {
 
   async setActuation(keyIds: string[], mm: number) {
     const { min, max } = this.definition.travel;
-    const val = this.checkedMm(mm, min, max, "actuation");
+    const val = checkedMm(mm, min, max, "actuation");
     for (const id of this.checkedKeys(keyIds)) {
       this.settings[id].actuation = val;
       this.settings[id].release = val;
@@ -168,9 +160,9 @@ export class DemoDriver extends Driver {
 
   async setDeadzones(keyIds: string[], { top, bottom, release }: DeadzoneChange) {
     const { min, max } = this.definition.travel;
-    const topVal = top != null ? this.checkedMm(top, 0, 1, "top dead zone") : null;
-    const bottomVal = bottom != null ? this.checkedMm(bottom, 0, 1, "bottom dead zone") : null;
-    const releaseVal = release != null ? this.checkedMm(release, min, max, "release point") : null;
+    const topVal = top != null ? checkedMm(top, 0, 1, "top dead zone") : null;
+    const bottomVal = bottom != null ? checkedMm(bottom, 0, 1, "bottom dead zone") : null;
+    const releaseVal = release != null ? checkedMm(release, min, max, "release point") : null;
     for (const id of this.checkedKeys(keyIds)) {
       const s = this.settings[id];
       if (topVal != null) s.topDeadzone = topVal;
@@ -188,8 +180,8 @@ export class DemoDriver extends Driver {
 
   async setRapidTrigger(keyIds: string[], { enabled, press, release }: RapidTriggerChange) {
     const { rtMin, rtMax } = this.definition.travel;
-    const pressVal = press != null ? this.checkedMm(press, rtMin, rtMax, "rapid trigger press") : null;
-    const releaseVal = release != null ? this.checkedMm(release, rtMin, rtMax, "rapid trigger release") : null;
+    const pressVal = press != null ? checkedMm(press, rtMin, rtMax, "rapid trigger press") : null;
+    const releaseVal = release != null ? checkedMm(release, rtMin, rtMax, "rapid trigger release") : null;
     for (const id of this.checkedKeys(keyIds)) {
       const s = this.settings[id];
       s.rt = enabled;

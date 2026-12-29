@@ -86,3 +86,9 @@ export function checkedUm(mm: number, min: number, max: number, what: string): n
   }
   return v;
 }
+
+/** Validate a millimetre value against [min, max] using µm boundary rounding and return the millimetre value. */
+export function checkedMm(mm: number, min: number, max: number, what: string): number {
+  checkedUm(mm, min, max, what);
+  return mm;
+}

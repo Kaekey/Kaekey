@@ -72,6 +72,11 @@ check("1b. src/lib/switch-database.ts is ABSENT from the initial static import g
   "switch-database.ts was statically imported from src/main.ts!");
 check("1c. eager barrel src/lib/switch-catalog.ts is ABSENT from the initial static import graph",
   !initialGraph.includes("src/lib/switch-catalog.ts"));
+const catalogCoreImports = [...collectStaticImports(join(root, "src/lib/switch-catalog-core.ts"))]
+  .map((p) => relative(root, p).split(sep).join("/"));
+check("1d. switch-catalog-core.ts does not import WASM loader code",
+  !catalogCoreImports.some((p) => p.includes("wasm-loader")),
+  JSON.stringify(catalogCoreImports));
 
 // ---- 2. First-use loading, retry after failure, and caching -----------------
 

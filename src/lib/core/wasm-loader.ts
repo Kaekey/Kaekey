@@ -55,9 +55,3 @@ export async function loadWasmCore(source: WasmSource, spec: WasmLoadSpec): Prom
     view: (ptr: number, len: number) => new Uint8Array(exports.memory.buffer, ptr, len),
   };
 }
-
-/** Cache an async loader once resolved; clear the cached promise on failure so the next call retries. */
-export function lazyAsync<T>(load: () => Promise<T>): () => Promise<T> {
-  let pending: Promise<T> | null = null;
-  return () => (pending ??= load().catch((e) => { pending = null; throw e; }));
-}

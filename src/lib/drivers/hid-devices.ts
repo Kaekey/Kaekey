@@ -5,10 +5,10 @@
 // and how to build its driver from a device. Adding a family means adding one entry here; nothing
 // in it may touch WebHID or Tauri directly (npm run check:platform enforces that).
 
+import { lazyAsync } from "../async.ts";
 import { AulaCore } from "../core/aula-core.ts";
 import { EpomakerCore } from "../core/epomaker-core.ts";
 import { SAYO_REPORT_ID, SayoDeviceCore } from "../core/sayodevice-core.ts";
-import { lazyAsync } from "../core/wasm-loader.ts";
 import { EpomakerDongleTransport } from "../transport/epomaker-dongle.ts";
 import type { HidBackend, HidDeviceRef, HidFilter } from "../transport/hid-backend.ts";
 import type { KeyboardDefinition, UsbId } from "../types.ts";
