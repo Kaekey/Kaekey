@@ -4,6 +4,7 @@
 import { FIELD, ORDER, POLLING_HZ, PROFILES } from "../../core/aula-core.ts";
 import type { DeviceSettings, KeyMap, ProfileInfo } from "../../types.ts";
 import { makeAbortError } from "../base.ts";
+import { checkedIndex } from "../shared.ts";
 import { PROFILE_SWITCH_MS } from "./constants.ts";
 import type { AulaContext } from "./context.ts";
 
@@ -21,7 +22,7 @@ export async function getProfiles(ctx: AulaContext, signal?: AbortSignal): Promi
 }
 
 export async function setActiveProfile(ctx: AulaContext, index: number) {
-  if (!(index >= 0 && index < PROFILES)) throw new Error(`profile must be 0-${PROFILES - 1}`);
+  checkedIndex(index, PROFILES, "profile");
   await ctx.exchange(ctx.core.query(ORDER.profile, index), { optional: true });
   await ctx.session.delay(PROFILE_SWITCH_MS);
 }
@@ -33,9 +34,10 @@ export async function renameProfile(ctx: AulaContext, index: number, name: strin
 // ---- keymaps ---------------------------------------------------------------
 // Fields 0-3 hold the base layer and Fn1-Fn3; code 1 in an Fn layer means "transparent".
 
-export async function getKeymap(ctx: AulaContext, layer: number, signal?: AbortSignal): Promise<KeyMap<number>> {
+export async function getKeymap(ctx: AulaContext, layer: number, layers: number, signal?: AbortSignal): Promise<KeyMap<number>> {
   if (signal?.aborted) throw makeAbortError();
-  const field = FIELD.layer0 + layer;
+  const idx = checkedIndex(layer, layers, "layer");
+  const field = FIELD.layer0 + idx;
   const f = await ctx.readFields([...ctx.code.values()], [field], signal);
   const out: KeyMap<number> = {};
   for (const [id, c] of ctx.code) out[id] = f.get(c)?.get(field) ?? 0;
@@ -43,8 +45,8 @@ export async function getKeymap(ctx: AulaContext, layer: number, signal?: AbortS
 }
 
 export async function setKeymap(ctx: AulaContext, layer: number, layers: number, changes: KeyMap<number>) {
-  if (!(layer >= 0 && layer < layers)) throw new Error(`layer must be 0-${layers - 1}`);
-  await ctx.writeFields(Object.entries(changes).map(([id, code]) => ({ key: ctx.codeOf(id), field: FIELD.layer0 + layer, value: code })));
+  const idx = checkedIndex(layer, layers, "layer");
+  await ctx.writeFields(Object.entries(changes).map(([id, code]) => ({ key: ctx.codeOf(id), field: FIELD.layer0 + idx, value: code })));
 }
 
 // ---- device settings -------------------------------------------------------

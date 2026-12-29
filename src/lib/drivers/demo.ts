@@ -18,7 +18,7 @@ import {
   type RapidTriggerChange,
 } from "./base.ts";
 import { DEMO_FALLBACK_MACRO_CODEC, getFamilyMeta, type DriverFamilyMeta } from "./families.ts";
-import { checkedMm } from "./shared.ts";
+import { checkedIndex, checkedMm } from "./shared.ts";
 
 const DEMO_DIRECTIONS: Record<number, EffectDirectionControl> = {
   1: {
@@ -46,7 +46,7 @@ export class DemoDriver extends Driver {
   override readonly profileLayers: number | null;
   override readonly keycodeSet: string | null;
   override readonly keycodeCodec: KeycodeCodec | null;
-  override readonly macroCodec: MacroCodec;
+  override readonly macroCodec: MacroCodec | null;
   override readonly canRenameProfiles: boolean;
   override readonly advancedKeyTypes: ReadonlySet<import("../types.ts").AdvancedKeyType> | null;
   override readonly advancedKeyCode: ((code: number) => boolean) | null;
@@ -82,14 +82,16 @@ export class DemoDriver extends Driver {
     this.familyMeta = meta;
     this.layers = meta ? meta.layers : 4;
     this.keycodeSet = meta ? meta.keycodeSet : (definition.driver || "aula");
-    const hasRemap = this.layers > 0 && this.keycodeSet != null;
+    const hasCatalog = this.keycodeSet != null;
+    const hasRemap = this.layers > 0 && hasCatalog;
     const caps: Feature[] = ["actuation", "rapid_trigger", "continuous_rt", "deadzones", "telemetry", "rgb_live",
-      "rgb_effects", "profiles", "advanced_keys", "macros", "polling_rate", "os_mode", "low_latency"];
+      "rgb_effects", "profiles", "polling_rate", "os_mode", "low_latency"];
     if (hasRemap) caps.push("remap");
+    if (hasCatalog) caps.push("advanced_keys", "macros");
     if (definition.driverOptions?.sideLight) caps.push("rgb_side");
     this.setCapabilities(caps);
     this.keycodeCodec = meta?.keycodeCodec ?? null;
-    this.macroCodec = meta?.macroCodec ?? DEMO_FALLBACK_MACRO_CODEC;
+    this.macroCodec = hasCatalog ? (meta?.macroCodec ?? DEMO_FALLBACK_MACRO_CODEC) : null;
     this.profileLayers = meta?.profileLayers ?? null;
     this.canRenameProfiles = meta?.canRenameProfiles ?? true;
     this.advancedKeyTypes = meta?.advancedKeyTypes ?? null;
@@ -125,12 +127,14 @@ export class DemoDriver extends Driver {
     this.keymaps = Array.from({ length: this.layers }, (_, layer) =>
       Object.fromEntries(keys.map((k) => [k.id, layer ? transparent : own(k)])),
     );
-    this.macros = Array.from({ length: this.macroCodec.maxSlots }, (_, slot) => ({
-      slot,
-      repeat: 1,
-      events: [],
-      bytesUsed: 0,
-    }));
+    this.macros = this.macroCodec
+      ? Array.from({ length: this.macroCodec.maxSlots }, (_, slot) => ({
+          slot,
+          repeat: 1,
+          events: [],
+          bytesUsed: 0,
+        }))
+      : [];
   }
 
   info() { return { Mode: "Demo", Note: "Simulated keyboard. Changes are not saved." }; }
@@ -181,10 +185,11 @@ export class DemoDriver extends Driver {
   }
 
   async setSwitchType(keyIds: string[], switchId: number) {
-    if (!Number.isInteger(switchId) || switchId < 0 || switchId >= this.switchTypes.length) {
-      throw new Error(`switch must be 0-${Math.max(0, this.switchTypes.length - 1)}`);
+    if (this.switchTypes.length === 0) {
+      throw new Error("this keyboard has no switch presets");
     }
-    for (const id of this.checkedKeys(keyIds)) this.settings[id].switchType = switchId;
+    const idx = checkedIndex(switchId, this.switchTypes.length, "switch");
+    for (const id of this.checkedKeys(keyIds)) this.settings[id].switchType = idx;
   }
 
   async setRapidTrigger(keyIds: string[], { enabled, press, release }: RapidTriggerChange) {
@@ -280,10 +285,7 @@ export class DemoDriver extends Driver {
 
   private checkedLayer(layer: number): number {
     if (!this.has("remap")) throw new FeatureNotImplemented("remap");
-    if (!Number.isInteger(layer) || layer < 0 || layer >= this.layers) {
-      throw new Error(`layer ${layer} is out of range (0–${Math.max(0, this.layers - 1)})`);
-    }
-    return layer;
+    return checkedIndex(layer, this.layers, "layer");
   }
 
   async getKeymap(layer: number, signal?: AbortSignal) {
@@ -293,14 +295,17 @@ export class DemoDriver extends Driver {
   }
   async setKeymap(layer: number, changes: KeyMap<number>) {
     const idx = this.checkedLayer(layer);
-    Object.assign(this.keymaps[idx], changes);
+    const ids = this.checkedKeys(Object.keys(changes));
+    for (const id of ids) this.keymaps[idx][id] = changes[id];
   }
 
   async getAdvancedKeys(signal?: AbortSignal) {
+    if (!this.has("advanced_keys")) throw new FeatureNotImplemented("advanced_keys");
     this.checkAborted(signal);
     return structuredClone([...this.advanced.values()]);
   }
   async setAdvancedKey(item: AdvancedKey) {
+    if (!this.has("advanced_keys")) throw new FeatureNotImplemented("advanced_keys");
     validateAdvancedKey(this, item);
     this.checkedKeys("other" in item ? [item.key, item.other] : [item.key]);
     await this.clearAdvancedKey(item.key);
@@ -308,23 +313,27 @@ export class DemoDriver extends Driver {
     this.advanced.set(item.key, structuredClone(item));
   }
   async clearAdvancedKey(id: string) {
+    if (!this.has("advanced_keys")) throw new FeatureNotImplemented("advanced_keys");
     this.checkedKeys([id]);
     for (const [k, a] of this.advanced) if (k === id || ("other" in a && a.other === id)) this.advanced.delete(k);
   }
 
   async getMacros(signal?: AbortSignal): Promise<MacroInfo> {
+    if (!this.has("macros") || !this.macroCodec) throw new FeatureNotImplemented("macros");
     this.checkAborted(signal);
     return { count: this.macroCodec.maxSlots, maxBytes: this.macroCodec.maxBytes, slots: structuredClone(this.macros) };
   }
   async setMacro(slot: number, events: MacroEvent[], repeat = 1) {
-    if (!(slot >= 0 && slot < this.macroCodec.maxSlots)) throw new Error("macro slot out of range");
+    if (!this.has("macros") || !this.macroCodec) throw new FeatureNotImplemented("macros");
+    const idx = checkedIndex(slot, this.macroCodec.maxSlots, "macro slot");
     const bytesUsed = this.macroCodec.measureBytes(events);
     if (bytesUsed > this.macroCodec.maxBytes) throw new Error(`Macro exceeds ${this.macroCodec.maxBytes}-byte limit`);
-    this.macros[slot] = { slot, repeat, events: structuredClone(events), bytesUsed };
+    this.macros[idx] = { slot: idx, repeat, events: structuredClone(events), bytesUsed };
   }
   async clearMacro(slot: number) {
-    if (!(slot >= 0 && slot < this.macroCodec.maxSlots)) throw new Error("macro slot out of range");
-    this.macros[slot] = { slot, repeat: 1, events: [], bytesUsed: 0 };
+    if (!this.has("macros") || !this.macroCodec) throw new FeatureNotImplemented("macros");
+    const idx = checkedIndex(slot, this.macroCodec.maxSlots, "macro slot");
+    this.macros[idx] = { slot: idx, repeat: 1, events: [], bytesUsed: 0 };
   }
 
   async getDeviceSettings(signal?: AbortSignal) {

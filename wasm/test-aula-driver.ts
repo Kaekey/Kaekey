@@ -1225,6 +1225,39 @@ for (const reverse of [false, true]) {
   await demo.close();
 }
 
+// ---- 9. Layer index & keymap batch validation (zero sends on invalid input) -
+
+{
+  const t = new MockAulaTransport(def);
+  const d = new AulaDriver(def, t, core, FAST_TIMING);
+  await d.open();
+  const escId = d.keyIds[0];
+  const escCode = keyCode(escId);
+  const origLayer0Val = t.getField(escCode, FIELD.layer0);
+  const sentBefore = t.sent.length;
+
+  for (const badLayer of [-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, d.layers]) {
+    await rejects(`9a. getKeymap rejects invalid layer ${String(badLayer)}`, () => d.getKeymap(badLayer));
+    await rejects(`9b. setKeymap rejects invalid layer ${String(badLayer)}`, () => d.setKeymap(badLayer, { [escId]: 4 }));
+  }
+  await rejects("9c. setKeymap rejects mixed valid/unknown key batch", () =>
+    d.setKeymap(0, { [escId]: 99, __bogus__: 4 }));
+  check("9d. invalid AULA keymap reads/writes perform zero HID sends and leave fields untouched",
+    t.sent.length === sentBefore && t.getField(escCode, FIELD.layer0) === origLayer0Val,
+    `sentDelta=${t.sent.length - sentBefore}`);
+
+  // Valid first (0) and last (layers - 1) layers succeed
+  await d.setKeymap(0, { [escId]: 42 });
+  await d.setKeymap(d.layers - 1, { [escId]: 43 });
+  const kmFirst = await d.getKeymap(0);
+  const kmLast = await d.getKeymap(d.layers - 1);
+  check("9e. valid first (0) and last (layers-1) AULA layers read and write cleanly",
+    kmFirst[escId] === 42 && kmLast[escId] === 43,
+    JSON.stringify({ first: kmFirst[escId], last: kmLast[escId] }));
+
+  await d.close();
+}
+
 console.log(`aula driver: ${pass} passed, ${fails.length} failed`);
 if (fails.length) {
   for (const f of fails) console.error("  FAIL", f);
