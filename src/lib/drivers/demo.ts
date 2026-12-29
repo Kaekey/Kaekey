@@ -32,7 +32,6 @@ const DEMO_DIRECTIONS: Record<number, EffectDirectionControl> = {
 export class DemoDriver extends Driver {
   static readonly id = "demo";
   static readonly label = "Demo";
-  readonly capabilities: ReadonlySet<Feature>;
   readonly layers = 4;
   readonly keycodeSet: string;
   override readonly switchTypes: readonly SwitchOption[];
@@ -65,7 +64,7 @@ export class DemoDriver extends Driver {
     const caps: Feature[] = ["actuation", "rapid_trigger", "continuous_rt", "deadzones", "telemetry", "rgb_live",
       "rgb_effects", "profiles", "remap", "advanced_keys", "macros", "polling_rate", "os_mode", "low_latency"];
     if (definition.driverOptions?.sideLight) caps.push("rgb_side");
-    this.capabilities = new Set(caps);
+    this.setCapabilities(caps);
     this.keycodeSet = definition.driver || "aula";
     this.switchTypes = definition.switchTypes?.length
       ? definition.switchTypes

@@ -323,21 +323,18 @@ async function throws(name: string, fn: () => Promise<unknown>) {
   try { await fn(); fails.push(`${name}\n    expected an error, got none`); } catch { pass++; }
 }
 
-// In-memory localStorage (Node has none without --localstorage-file); the driver keeps Combo Burst
-// markers there so they survive a reload.
+// In-memory KeyValueStorage injected into EpomakerDriver so Combo Burst markers survive reload
+// without touching browser globals (globalThis.localStorage).
 const memStore = new Map<string, string>();
-Object.defineProperty(globalThis, "localStorage", {
-  configurable: true,
-  value: {
-    getItem: (k: string) => memStore.get(k) ?? null,
-    setItem: (k: string, v: string) => void memStore.set(k, String(v)),
-    removeItem: (k: string) => void memStore.delete(k),
-  },
-});
+const memStorage = {
+  getItem: (k: string) => memStore.get(k) ?? null,
+  setItem: (k: string, v: string) => { memStore.set(k, String(v)); },
+  removeItem: (k: string) => { memStore.delete(k); },
+};
 
 const tr = new MockG84Transport();
 const drv = new EpomakerDriver(def, tr, core, {
-  sendDelayMs: 0, readDelayMs: 0, vendorSleepMs: 0, flashCommitMs: 0, livePacketDelayMs: 0,
+  sendDelayMs: 0, readDelayMs: 0, vendorSleepMs: 0, flashCommitMs: 0, livePacketDelayMs: 0, storage: memStorage,
 });
 
 await drv.open();
@@ -671,7 +668,7 @@ eq("W restored default code on layer 0", tr.layers[0][14 * 4 + 2], 26);
 
 // ---- Review fixes (PR #1), on a separate mock so the state above is untouched ----------------
 {
-  const fast = { sendDelayMs: 0, readDelayMs: 0, vendorSleepMs: 0, flashCommitMs: 0, livePacketDelayMs: 0 };
+  const fast = { sendDelayMs: 0, readDelayMs: 0, vendorSleepMs: 0, flashCommitMs: 0, livePacketDelayMs: 0, storage: memStorage };
   const trR = new MockG84Transport();
   const drvR = new EpomakerDriver(def, trR, core, fast);
   await drvR.open();

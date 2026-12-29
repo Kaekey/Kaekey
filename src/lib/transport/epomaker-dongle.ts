@@ -17,7 +17,7 @@
 //
 // Framework-free and Node-compatible.
 
-import type { FeatureReportTransport } from "./types.ts";
+import type { FeatureReportTransport, WirelessFeatureTransport, WirelessTransportStatus } from "./types.ts";
 
 const REPORT_SIZE = 64;
 const CMD_SELECT_KB = 0xf6;
@@ -42,10 +42,7 @@ const PKT_RELEASE_REPLY = bit7Packet([CMD_RELEASE_REPLY]);
 
 export type DongleMode = "spi" | "relay";
 
-export interface DongleStatus {
-  online: boolean;
-  battery: number | null;
-  charging: boolean;
+export interface DongleStatus extends WirelessTransportStatus {
   replyReady: boolean;
   canSend: boolean;
 }
@@ -61,7 +58,7 @@ export interface EpomakerDongleOptions {
   stepDelayMs?: number;
 }
 
-export class EpomakerDongleTransport implements FeatureReportTransport {
+export class EpomakerDongleTransport implements WirelessFeatureTransport {
   private readonly inner: FeatureReportTransport & { open?: () => Promise<void> };
   private readonly mode: DongleMode;
   private readonly pollDelayMs: number;

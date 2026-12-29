@@ -187,7 +187,6 @@ function advToServer(a: AdvancedKey): Record<string, unknown> {
 export class LocalServerDriver extends Driver {
   static readonly id = "local-server";
   static readonly label = "Local server";
-  capabilities: ReadonlySet<Feature> = new Set<Feature>();
   layers = 0;
   override profileLayers: number | null = null;
   keycodeSet: string | null = null;
@@ -222,7 +221,7 @@ export class LocalServerDriver extends Driver {
   async open() {
     const s = await api<ServerState>(this.base, "POST", "connect", { device: this.deviceId }, { expectJson: true });
     this.connected = true;
-    this.capabilities = new Set((s.capabilities ?? []).filter(isFeature));
+    this.setCapabilities((s.capabilities ?? []).filter(isFeature));
     if (Array.isArray(s.switch_types) && s.switch_types.length > 0) this.switchTypes = s.switch_types;
     else if (this.definition.driver === "aula" && Array.isArray(s.switch_ids)) this.switchTypes = aulaSwitchOptions(s.switch_ids);
     if (this.has("remap")) { this.layers = 4; this.keycodeSet = this.definition.driver; }

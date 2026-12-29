@@ -25,6 +25,13 @@ function isValidLiveTravelReply(reply: Uint8Array): boolean {
   return true;
 }
 
+/** Minimal host-provided key/value persistence adapter (e.g. wrapping localStorage). */
+export interface KeyValueStorage {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem(key: string): void;
+}
+
 export interface EpomakerTiming {
   sendDelayMs?: number;
   readDelayMs?: number;
@@ -34,6 +41,8 @@ export interface EpomakerTiming {
   flashCommitMs?: number;
   livePacketDelayMs?: number;
   connectionLabel?: string;
+  /** Optional host persistence for Combo Burst bookkeeping; when omitted, kept in memory only. */
+  storage?: KeyValueStorage | null;
 }
 
 export class EpomakerContext {
@@ -56,6 +65,7 @@ export class EpomakerContext {
   readonly connectionLabel?: string;
 
   private queue: Promise<unknown> = Promise.resolve();
+  private readonly storage: KeyValueStorage | null;
   private readonly comboKey: string;
   /** Key used before the rename to Kaekey; read once and migrated. */
   private readonly legacyComboKey: string;
@@ -88,6 +98,7 @@ export class EpomakerContext {
     this.flashCommitMs = timing.flashCommitMs ?? 250;
     this.livePacketDelayMs = timing.livePacketDelayMs ?? 2;
     this.connectionLabel = timing.connectionLabel;
+    this.storage = timing.storage ?? null;
     this.comboKey = `kaekey.epomaker.comboBurst.${definition.id}`;
     this.legacyComboKey = `viber.epomaker.comboBurst.${definition.id}`;
 
@@ -233,22 +244,32 @@ export class EpomakerContext {
   // ---- Combo Burst bookkeeping ------------------------------------------------
   // A 2-key Combo Burst is stored on layer 0 as [0, a, b, 0]: the same bytes as a modifier remap
   // (mask, key). Only the write's length byte differs, and it can't be read back. So the driver
-  // remembers which keys it made Combo Bursts, per profile, and keeps that in localStorage when it's
-  // available so it survives a reload. Keys it doesn't know about are read as remaps: misreading a
-  // remap as a combo would let "clear" reset a real remap to the default key.
+  // remembers which keys it made Combo Bursts, per profile, and persists that through the optional
+  // host-injected storage adapter so it survives a reload without coupling to browser globals.
+  // Keys it doesn't know about are read as remaps: misreading a remap as a combo would let
+  // "clear" reset a real remap to the default key.
 
   private comboMap(): Record<number, number[]> {
     if (!this.combos) {
       this.combos = {};
-      try {
-        const ls = globalThis.localStorage;
-        let raw = ls?.getItem(this.comboKey);
-        if (raw == null) {
-          raw = ls?.getItem(this.legacyComboKey);
-          if (raw != null) { ls?.setItem(this.comboKey, raw); ls?.removeItem(this.legacyComboKey); }
-        }
-        if (raw) this.combos = JSON.parse(raw) as Record<number, number[]>;
-      } catch { /* storage unavailable or corrupt: start empty */ }
+      if (this.storage) {
+        try {
+          let raw = this.storage.getItem(this.comboKey);
+          if (raw == null) {
+            raw = this.storage.getItem(this.legacyComboKey);
+            if (raw != null) {
+              this.storage.setItem(this.comboKey, raw);
+              this.storage.removeItem(this.legacyComboKey);
+            }
+          }
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+              this.combos = parsed as Record<number, number[]>;
+            }
+          }
+        } catch { /* storage unavailable or corrupt: start empty */ }
+      }
     }
     return this.combos;
   }
@@ -265,7 +286,9 @@ export class EpomakerContext {
     if (on) set.add(slot); else set.delete(slot);
     if (was === on) return was;
     if (set.size) map[profile] = [...set].sort((a, b) => a - b); else delete map[profile];
-    try { globalThis.localStorage?.setItem(this.comboKey, JSON.stringify(map)); } catch { /* best effort */ }
+    if (this.storage) {
+      try { this.storage.setItem(this.comboKey, JSON.stringify(map)); } catch { /* best effort */ }
+    }
     return was;
   }
 

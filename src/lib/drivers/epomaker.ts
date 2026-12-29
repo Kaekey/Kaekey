@@ -9,7 +9,7 @@
 // (0..125 row-major 6x21 LED grid index used by live 0x0F SYNC_COLOR frames).
 
 import { PROFILES, type EpomakerCore } from "../core/epomaker-core.ts";
-import type { FeatureReportTransport } from "../transport/types.ts";
+import { isWirelessFeatureTransport, type FeatureReportTransport } from "../transport/types.ts";
 import type {
   AdvancedKey,
   DeadzoneChange,
@@ -43,12 +43,11 @@ export {
   EPOMAKER_SLEEP_OPTIONS,
   EPOMAKER_SWITCH_TYPES,
 } from "./epomaker/constants.ts";
-export type { EpomakerTiming } from "./epomaker/context.ts";
+export type { EpomakerTiming, KeyValueStorage } from "./epomaker/context.ts";
 
 export class EpomakerDriver extends Driver {
   static readonly id = "epomaker";
   static readonly label = "Epomaker";
-  readonly capabilities: ReadonlySet<Feature>;
   readonly layers = 4;
   /** Only layer 0 (base) is stored per profile; Fn1..Fn3 are global per-OS layers. */
   override readonly profileLayers = 1;
@@ -91,7 +90,7 @@ export class EpomakerDriver extends Driver {
       "os_mode",
     ];
     if (definition.driverOptions?.sideLight !== false) caps.push("rgb_side");
-    this.capabilities = new Set(caps);
+    this.setCapabilities(caps);
   }
 
   // ---- lifecycle -----------------------------------------------------------
@@ -107,8 +106,7 @@ export class EpomakerDriver extends Driver {
         // Optional over 2.4 GHz RF.
       }
       let battery: number | null = null;
-      const hasDongleStatus = "status" in this.ctx.transport;
-      if (!hasDongleStatus) {
+      if (!isWirelessFeatureTransport(this.ctx.transport)) {
         try {
           battery = this.ctx.core.decodeBattery(await this.ctx.queryRaw(this.ctx.core.getBattery()));
         } catch {
@@ -139,25 +137,25 @@ export class EpomakerDriver extends Driver {
   }
 
   override get wireless(): boolean {
-    return "refreshStatus" in this.ctx.transport || /2\.4|dongle/i.test(this.ctx.connectionLabel ?? "");
+    return isWirelessFeatureTransport(this.ctx.transport) || /2\.4|dongle/i.test(this.ctx.connectionLabel ?? "");
   }
 
   override async refreshStatus(signal?: AbortSignal): Promise<void> {
-    const t = this.ctx.transport as { refreshStatus?: () => Promise<unknown> };
-    if (!t.refreshStatus) return;
+    if (!isWirelessFeatureTransport(this.ctx.transport)) return;
+    const wireless = this.ctx.transport;
     await this.ctx.serialize(async () => {
-      await t.refreshStatus!();
+      await wireless.refreshStatus();
     }, signal);
   }
 
   info() {
-    const t = this.ctx.transport as { status?: { battery: number | null; charging: boolean; online: boolean } };
-    if (!t.status) return this.facts;
+    if (!isWirelessFeatureTransport(this.ctx.transport)) return this.facts;
+    const { status } = this.ctx.transport;
     const out = { ...this.facts };
-    if (t.status.battery != null) {
-      out.Battery = t.status.charging ? `${t.status.battery}% (charging)` : `${t.status.battery}%`;
+    if (status.battery != null) {
+      out.Battery = status.charging ? `${status.battery}% (charging)` : `${status.battery}%`;
     }
-    if (!t.status.online) out.Connection = `${this.ctx.connectionLabel ?? "2.4 GHz dongle"} (sleeping)`;
+    if (!status.online) out.Connection = `${this.ctx.connectionLabel ?? "2.4 GHz dongle"} (sleeping)`;
     return out;
   }
 

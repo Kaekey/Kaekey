@@ -60,6 +60,22 @@ export function isAbortError(err: unknown): boolean {
   return !!err && typeof err === "object" && (err as { name?: string }).name === "AbortError";
 }
 
+/** Live read-only view over a Set: external callers cannot mutate it, while owners can update the backing Set. */
+export function readonlySet<T>(set: Set<T>): ReadonlySet<T> {
+  const view: ReadonlySet<T> = Object.freeze({
+    get size() { return set.size; },
+    has: (value: T) => set.has(value),
+    forEach: (cb: (value: T, value2: T, set: ReadonlySet<T>) => void, thisArg?: unknown) => {
+      set.forEach((v) => cb.call(thisArg, v, v, view));
+    },
+    entries: () => set.entries(),
+    keys: () => set.keys(),
+    values: () => set.values(),
+    [Symbol.iterator]: () => set[Symbol.iterator](),
+  });
+  return view;
+}
+
 export interface RapidTriggerChange {
   enabled: boolean;
   press?: number;    // mm
@@ -72,7 +88,9 @@ export abstract class Driver {
   /** Shown in the device picker. */
   static readonly label: string = "Base";
 
-  abstract readonly capabilities: ReadonlySet<Feature>;
+  protected readonly _capabilities = new Set<Feature>();
+  /** Features supported by this driver instance. Read-only to callers; populated during construction and open(). */
+  readonly capabilities: ReadonlySet<Feature> = readonlySet(this._capabilities);
   readonly definition: KeyboardDefinition;
   readonly keyIds: string[];
   /** Firmware-supported magnetic switch calibration presets (empty if unsupported). */
@@ -93,7 +111,12 @@ export abstract class Driver {
   }
 
   get label(): string { return (this.constructor as typeof Driver).label; }
-  has(feature: Feature): boolean { return this.capabilities.has(feature); }
+  has(feature: Feature): boolean { return this._capabilities.has(feature); }
+
+  protected setCapabilities(features: Iterable<Feature>): void {
+    this._capabilities.clear();
+    for (const f of features) this._capabilities.add(f);
+  }
 
   /** True when connected over a wireless link (e.g. 2.4 GHz dongle) with higher latency / battery. */
   get wireless(): boolean { return false; }

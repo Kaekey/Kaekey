@@ -35,7 +35,6 @@ export { aulaSwitchOptions } from "./aula/switches.ts";
 export class AulaDriver extends Driver {
   static readonly id = "aula";
   static readonly label = "AULA";
-  readonly capabilities: Set<Feature>;
   readonly layers = 4;
   readonly keycodeSet = "aula";
   /** Filled from the keyboard's switch list on open (field 25 = position in that list). */
@@ -68,7 +67,7 @@ export class AulaDriver extends Driver {
     ];
     // "super response" only where the official app offers it (definition: "driverOptions": {"superResponse": true})
     if (definition.driverOptions?.superResponse) caps.push("low_latency");
-    this.capabilities = new Set(caps);
+    this.setCapabilities(caps);
   }
 
   // ---- lifecycle -----------------------------------------------------------
@@ -82,7 +81,7 @@ export class AulaDriver extends Driver {
     const travel = core.decodePrecision(await this.ctx.ask(core.query(ORDER.precision)));
     // Per-key dead zones since protocol 1.0.1, per-key switches since 1.0.2 (the official app's gates).
     const atLeast = (v: string) => protocol.localeCompare(v, undefined, { numeric: true }) >= 0;
-    if (!atLeast("1.0.1")) this.capabilities.delete("deadzones");
+    if (!atLeast("1.0.1")) this._capabilities.delete("deadzones");
     if (atLeast("1.0.2")) {
       this.switchTypes = aulaSwitchOptions(core.decodeSwitchList(await this.ctx.ask(core.query(ORDER.switchList))));
     }
