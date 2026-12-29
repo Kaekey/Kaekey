@@ -244,6 +244,8 @@ export abstract class Driver {
   async rgbLiveRelease(): Promise<void> { throw new FeatureNotImplemented("rgb_live"); }
 
   // ---- saved lighting (rgb_effects) -------------------------------------------
+  /** Target-specific checks shared with backup preparation. Must not perform I/O. */
+  validateLightingChange?(change: Partial<LightingSettings>, fail: (field: keyof LightingSettings, message: string) => never): void;
   async getLighting(_signal?: AbortSignal): Promise<LightingInfo> { throw new FeatureNotImplemented("rgb_effects"); }
   /** Saved on the keyboard. superResponse needs low_latency. */
   async setLighting(_change: Partial<LightingSettings>): Promise<void> { throw new FeatureNotImplemented("rgb_effects"); }
