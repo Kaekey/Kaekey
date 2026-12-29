@@ -1,3 +1,5 @@
+import { abortable } from "../async.ts";
+
 // Moves raw HID reports. Drivers depend on this interface only, so the same driver
 // runs over WebHID in the browser and over other transports in tests or a desktop app.
 
@@ -9,11 +11,13 @@ export interface ReportTransport {
   close(): Promise<void>;
 }
 
+/** The optional signal stops session waits and relay transfers. A USB request
+ * already handed to the operating system may still finish after cancellation. */
 export interface FeatureReportTransport {
   /** Send one 64-byte feature report (report id 0). */
-  sendFeature(report: Uint8Array): Promise<void>;
+  sendFeature(report: Uint8Array, signal?: AbortSignal): Promise<void>;
   /** Receive one 64-byte feature report (report id 0, report id stripped). */
-  receiveFeature(): Promise<Uint8Array>;
+  receiveFeature(signal?: AbortSignal): Promise<Uint8Array>;
   close(): Promise<void>;
 }
 
@@ -27,7 +31,7 @@ export interface WirelessTransportStatus {
 /** Feature-report transport backed by a wireless receiver that exposes local status polling. */
 export interface WirelessFeatureTransport extends FeatureReportTransport {
   readonly status: WirelessTransportStatus;
-  refreshStatus(): Promise<WirelessTransportStatus>;
+  refreshStatus(signal?: AbortSignal): Promise<WirelessTransportStatus>;
 }
 
 export function isWirelessFeatureTransport(
@@ -40,12 +44,14 @@ export function isWirelessFeatureTransport(
 }
 
 /** Race `promise` against a deadline, clearing the timer on settle so no timer leaks. */
-export function withTimeout<T>(promise: Promise<T>, ms: number, what: string): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error(`${what} timed out after ${ms} ms`)), ms);
-    promise.then(
-      (v) => { clearTimeout(timer); resolve(v); },
-      (e) => { clearTimeout(timer); reject(e); },
-    );
+export async function withTimeout<T>(promise: Promise<T>, ms: number, what: string, signal?: AbortSignal): Promise<T> {
+  let timer: ReturnType<typeof setTimeout>;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`${what} timed out after ${ms} ms`)), ms);
   });
+  try {
+    return await abortable(Promise.race([promise, timeout]), signal);
+  } finally {
+    clearTimeout(timer!);
+  }
 }

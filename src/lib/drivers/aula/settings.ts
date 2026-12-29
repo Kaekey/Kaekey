@@ -4,7 +4,7 @@
 import { FIELD, ORDER, POLLING_HZ, PROFILES } from "../../core/aula-core.ts";
 import type { DeviceSettings, KeyMap, ProfileInfo } from "../../types.ts";
 import { makeAbortError } from "../base.ts";
-import { PROFILE_SWITCH_MS, sleep } from "./constants.ts";
+import { PROFILE_SWITCH_MS } from "./constants.ts";
 import type { AulaContext } from "./context.ts";
 
 // ---- profiles --------------------------------------------------------------
@@ -23,7 +23,7 @@ export async function getProfiles(ctx: AulaContext, signal?: AbortSignal): Promi
 export async function setActiveProfile(ctx: AulaContext, index: number) {
   if (!(index >= 0 && index < PROFILES)) throw new Error(`profile must be 0-${PROFILES - 1}`);
   await ctx.exchange(ctx.core.query(ORDER.profile, index), { optional: true });
-  await sleep(PROFILE_SWITCH_MS);
+  await ctx.session.delay(PROFILE_SWITCH_MS);
 }
 
 export async function renameProfile(ctx: AulaContext, index: number, name: string) {

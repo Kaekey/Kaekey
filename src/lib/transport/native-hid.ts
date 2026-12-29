@@ -100,19 +100,21 @@ class NativeFeatureTransport implements OpenableFeatureTransport {
     return this.id;
   }
 
-  async sendFeature(report: Uint8Array) {
+  async sendFeature(report: Uint8Array, signal?: AbortSignal) {
+    signal?.throwIfAborted();
     await withTimeout(
       call("hid_send_feature", { id: this.openId(), data: bytes(report) }),
       FEATURE_TIMEOUT_MS,
-      "HID feature write",
+      "HID feature write", signal,
     );
   }
 
-  async receiveFeature(): Promise<Uint8Array> {
+  async receiveFeature(signal?: AbortSignal): Promise<Uint8Array> {
+    signal?.throwIfAborted();
     const data = await withTimeout(
       call<number[]>("hid_get_feature", { id: this.openId(), length: 64 }),
       FEATURE_TIMEOUT_MS,
-      "HID feature read",
+      "HID feature read", signal,
     );
     return Uint8Array.from(data);
   }

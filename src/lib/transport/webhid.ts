@@ -52,19 +52,21 @@ export class WebHidFeatureTransport implements FeatureReportTransport {
     if (!this.device.opened) await this.device.open();
   }
 
-  async sendFeature(report: Uint8Array) {
+  async sendFeature(report: Uint8Array, signal?: AbortSignal) {
+    signal?.throwIfAborted();
     await withTimeout(
       this.device.sendFeatureReport(0, report as Uint8Array<ArrayBuffer>),
       FEATURE_TIMEOUT_MS,
-      "HID feature write",
+      "HID feature write", signal,
     );
   }
 
-  async receiveFeature(): Promise<Uint8Array> {
+  async receiveFeature(signal?: AbortSignal): Promise<Uint8Array> {
+    signal?.throwIfAborted();
     const dv = await withTimeout(
       this.device.receiveFeatureReport(0),
       FEATURE_TIMEOUT_MS,
-      "HID feature read",
+      "HID feature read", signal,
     );
     const raw = new Uint8Array(dv.buffer, dv.byteOffset, dv.byteLength).slice();
     // Strip leading 0x00 report-id byte if the platform includes it (65 -> 64 bytes).

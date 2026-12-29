@@ -112,6 +112,7 @@ export class EpomakerDriver extends Driver {
       try {
         rfVer = this.ctx.core.decodeRfVersion(await this.ctx.queryRaw(this.ctx.core.getRfVersion()));
       } catch {
+        this.ctx.session.signal.throwIfAborted();
         // Optional over 2.4 GHz RF.
       }
       let battery: number | null = null;
@@ -119,6 +120,7 @@ export class EpomakerDriver extends Driver {
         try {
           battery = this.ctx.core.decodeBattery(await this.ctx.queryRaw(this.ctx.core.getBattery()));
         } catch {
+          this.ctx.session.signal.throwIfAborted();
           // Optional if firmware doesn't echo 0x82.
         }
       }
@@ -137,12 +139,8 @@ export class EpomakerDriver extends Driver {
     });
   }
 
-  async close() {
-    try {
-      if (this.lighting.hasLiveTakeover) await this.lighting.rgbLiveRelease();
-    } finally {
-      await this.ctx.transport.close();
-    }
+  close() {
+    return this.ctx.session.close(this.ctx.transport, signal => this.lighting.releaseOnClose(signal));
   }
 
   override get wireless(): boolean {
@@ -153,7 +151,7 @@ export class EpomakerDriver extends Driver {
     if (!isWirelessFeatureTransport(this.ctx.transport)) return;
     const wireless = this.ctx.transport;
     await this.ctx.serialize(async () => {
-      await wireless.refreshStatus();
+      await this.ctx.session.io(stop => wireless.refreshStatus(stop));
     }, signal);
   }
 

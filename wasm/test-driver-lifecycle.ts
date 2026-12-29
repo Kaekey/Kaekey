@@ -457,6 +457,67 @@ function makeMinimalEpomakerTransport(opts: { failOnCmd?: number; failClose?: bo
   }
 }
 
+// Closing without an AbortSignal must also cancel queued operations and wire requests.
+const activeTimeouts = () => process.getActiveResourcesInfo().filter(kind => kind === "Timeout").length;
+for (const family of ["AULA", "SayoDevice"]) {
+  const listeners = new Set<(data: Uint8Array) => void>();
+  let sends = 0, closes = 0, settled = 0;
+  const transport: ReportTransport = {
+    onReport(listener) { listeners.add(listener); return () => listeners.delete(listener); },
+    async send() { sends++; },
+    async close() { closes++; },
+  };
+  const timing = { replyTimeoutMs: 60_000 };
+  const driver = family === "AULA" ? new AulaDriver(aulaDef, transport, aulaCore, timing)
+    : new SayoDeviceDriver(sayoDef, transport, sayoCore, timing);
+  const baseline = activeTimeouts();
+  const results = [driver.getKeySettings(), driver.getKeySettings(), driver.telemetry()].map(
+    request => request.then(() => false, e => { settled++; return isAbortError(e); }),
+  );
+  await new Promise(resolve => setImmediate(resolve));
+  const stale = [...listeners][0];
+  check(family + " holds one active request", sends === 1 && listeners.size === 1);
+  const closing = driver.close();
+  const duplicate = driver.close();
+  const duringClose = driver.getKeySettings().catch(e => e);
+  check(family + " concurrent closes share completion", closing === duplicate);
+  await closing;
+  check(family + " close settles every read and detaches listener", settled === 3 && listeners.size === 0);
+  check(family + " close clears the long reply timeout", activeTimeouts() === baseline);
+  stale(new Uint8Array(64));
+  check(family + " pending reads reject with AbortError", (await Promise.all(results)).every(Boolean));
+  check(family + " rejects new reads during close", isAbortError(await duringClose));
+  await rejects(family + " rejects reads after close", () => driver.telemetry(), isAbortError);
+  await rejects(family + " reconnect requires a fresh transport", () => driver.open(), isAbortError);
+  await driver.close();
+  check(family + " no extra I/O or repeated transport close", sends === 1 && closes === 1);
+}
+
+{
+  const t = makeMinimalEpomakerTransport({ failClose: true });
+  const d = new EpomakerDriver(epomakerDef, t, epomakerCore);
+  await rejects("transport close failure surfaces once", () => d.close(), e => String(e).includes("close failure"));
+  await d.close();
+}
+
+// Disconnect while a wireless relay is polling. Its old status reply must never trigger a send.
+{
+  let status!: (packet: Uint8Array) => void;
+  const packets: number[] = [];
+  const relay = new EpomakerDongleTransport({
+    async sendFeature(packet) { packets.push(packet[0]); },
+    receiveFeature: () => new Promise(resolve => { status = resolve; }),
+    async close() {},
+  }, { stepDelayMs: 0 });
+  const d = new EpomakerDriver(epomakerDef, relay, epomakerCore, { sendDelayMs: 0 });
+  const opening = d.open().catch(e => e);
+  await new Promise(resolve => setImmediate(resolve));
+  await d.close();
+  status(Uint8Array.of(0, 90, 0, 0, 0, 1));
+  await new Promise(resolve => setImmediate(resolve));
+  check("late dongle status cannot send after close", isAbortError(await opening) && packets.length === 1, JSON.stringify(packets));
+}
+
 console.log(`driver lifecycle: ${pass} passed, ${fails.length} failed`);
 if (fails.length) {
   for (const f of fails) console.error("  FAIL", f);

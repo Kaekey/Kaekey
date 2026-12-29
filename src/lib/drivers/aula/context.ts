@@ -5,7 +5,7 @@ import { CMD, FIELD } from "../../core/aula-core.ts";
 import type { ReportTransport } from "../../transport/types.ts";
 import type { KeyboardDefinition } from "../../types.ts";
 import { makeAbortError } from "../base.ts";
-import { SerialQueue } from "../shared.ts";
+import { DriverSession } from "../session.ts";
 import { ACK_TIMEOUT_MS, BATCH, DRAIN_TIMEOUT_MS, REPLY_TIMEOUT_MS, chunks } from "./constants.ts";
 
 export interface AulaTiming {
@@ -32,13 +32,9 @@ export class AulaContext {
   /** key id -> matrix (row, col), from the keyboard's DEFKEY table (see loadMatrix). */
   readonly pos = new Map<string, [number, number]>();
 
-  /** Serializes compound read-modify-write operations (e.g. FIELD.mode updates) around exchange(). */
-  private readonly opQueue = new SerialQueue();
-  /** Serializes individual HID request/reply exchanges on the wire. */
-  private readonly wireQueue = new SerialQueue();
+  readonly session = new DriverSession();
   // Mirror rx_match in the core. Only generic replies distinguish requests by order.
   private readonly missedReplies = new Map<string, Error>();
-  private activeDrainCancel: (() => void) | null = null;
 
   constructor(definition: KeyboardDefinition, transport: ReportTransport, core: AulaCore, timing: AulaTiming = {}) {
     this.definition = definition;
@@ -56,12 +52,7 @@ export class AulaContext {
 
   /** Serialize a multi-exchange read-modify-write operation without deadlocking exchange(). */
   serialize<T>(fn: () => Promise<T>, signal?: AbortSignal): Promise<T> {
-    return this.opQueue.enqueue(fn, signal);
-  }
-
-  /** Stop waiting for any late reply from a previously aborted in-flight exchange (e.g. on close). */
-  cancelPendingDrain() {
-    this.activeDrainCancel?.();
+    return this.session.serialize(fn, signal);
   }
 
   // ---- request / reply ---------------------------------------------------------
@@ -72,7 +63,7 @@ export class AulaContext {
    *  AbortError while the queue drains the remaining reply bytes (bounded by `drainTimeoutMs`)
    *  so late reports cannot corrupt the next same-command exchange. */
   exchange(req: Request, { optional = false, signal }: ExchangeOptions = {}): Promise<Uint8Array | null> {
-    if (signal?.aborted) return Promise.reject(makeAbortError());
+    if (this.session.signal.aborted || signal?.aborted) return Promise.reject(makeAbortError());
 
     const identity = req.cmd === CMD.generic ? `${req.cmd}:${req.order}` : String(req.cmd);
     const missed = this.missedReplies.get(identity);
@@ -96,7 +87,7 @@ export class AulaContext {
       if (signal) signal.addEventListener("abort", onQueuedAbort, { once: true });
 
       const run = () => new Promise<void>((releaseQueue) => {
-        if (callerSettled || signal?.aborted) {
+        if (callerSettled || this.session.signal.aborted || signal?.aborted) {
           settleCaller(null, makeAbortError());
           releaseQueue();
           return;
@@ -127,7 +118,7 @@ export class AulaContext {
         const finishWire = (v: Uint8Array | null, err?: Error) => {
           if (wireDone) return;
           wireDone = true;
-          if (this.activeDrainCancel === cancelDrain) this.activeDrainCancel = null;
+          this.session.signal.removeEventListener("abort", onClose);
           off();
           clearTimer();
           if (signal) signal.removeEventListener("abort", onInFlightAbort);
@@ -142,6 +133,7 @@ export class AulaContext {
           finishWire(null, new Error(`keyboard didn't answer command ${command}`));
         };
 
+        const onClose = () => finishWire(null, makeAbortError());
         const cancelDrain = () => finishWire(null);
 
         // PRGB and generic writes may return a read-shaped ACK. Keep the listener
@@ -150,7 +142,6 @@ export class AulaContext {
           if (wireDone || draining) return;
           draining = true;
           if (signal) signal.removeEventListener("abort", onInFlightAbort);
-          this.activeDrainCancel = cancelDrain;
           clearTimer();
           timer = setTimeout(optional ? cancelDrain : onTimeout, this.drainTimeoutMs);
           settleCaller(null, err);
@@ -183,6 +174,7 @@ export class AulaContext {
         };
         timer = optional ? setTimeout(onAckTimeout, this.ackTimeoutMs) : setTimeout(onTimeout, this.replyTimeoutMs);
 
+        this.session.signal.addEventListener("abort", onClose, { once: true });
         try {
           this.transport.send(req.report).catch((e) => {
             finishWire(null, e instanceof Error ? e : new Error(String(e)));
@@ -192,7 +184,7 @@ export class AulaContext {
         }
       });
 
-      void this.wireQueue.enqueue(run);
+      void this.session.wire.enqueue(run).catch(e => settleCaller(null, e));
     });
   }
 

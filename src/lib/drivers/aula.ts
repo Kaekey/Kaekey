@@ -106,13 +106,8 @@ export class AulaDriver extends Driver {
     if (this.switchTypes.length) this.facts.Switches = this.switchTypes.map((s) => s.name).join(", ");
   }
 
-  async close() {
-    try {
-      if (this.lighting.hasLiveTakeover) await this.lighting.rgbLiveRelease();
-    } finally {
-      this.ctx.cancelPendingDrain();
-      await this.ctx.transport.close();
-    }
+  close() {
+    return this.ctx.session.close(this.ctx.transport, () => this.lighting.releaseOnClose());
   }
 
   info() { return this.facts; }

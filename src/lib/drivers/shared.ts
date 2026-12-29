@@ -13,6 +13,8 @@ import { makeAbortError } from "./base.ts";
 export class SerialQueue {
   private tail: Promise<unknown> = Promise.resolve();
 
+  idle(): Promise<unknown> { return this.tail; }
+
   enqueue<T>(fn: () => Promise<T>, signal?: AbortSignal): Promise<T> {
     if (signal?.aborted) return Promise.reject(makeAbortError());
 
@@ -55,8 +57,7 @@ export class SerialQueue {
   }
 }
 
-export const sleep = (ms: number): Promise<void> =>
-  ms > 0 ? new Promise<void>((r) => setTimeout(r, ms)) : Promise.resolve();
+export { sleep } from "../async.ts";
 
 export const chunks = <T>(xs: readonly T[], n: number): T[][] =>
   Array.from({ length: Math.ceil(xs.length / n) }, (_, i) => xs.slice(i * n, i * n + n));

@@ -5,7 +5,7 @@ import type { AnalogKeyRecord, SayoDeviceCore, SayoRequest } from "../../core/sa
 import type { ReportTransport } from "../../transport/types.ts";
 import type { KeyboardDefinition } from "../../types.ts";
 import { makeAbortError } from "../base.ts";
-import { SerialQueue } from "../shared.ts";
+import { DriverSession } from "../session.ts";
 import { DRAIN_TIMEOUT_MS, REPLY_TIMEOUT_MS } from "./constants.ts";
 
 export interface SayoDeviceTiming {
@@ -27,12 +27,7 @@ export class SayoDeviceContext {
 
   private readonly replyTimeoutMs: number;
   private readonly drainTimeoutMs: number;
-  private readonly wireQueue = new SerialQueue();
-  /** Outer operation queue serializing compound read-modify-write + SaveAll sequences.
-   *  Separate from `wireQueue` so compound operations never deadlock on their own inner `ask()` calls. */
-  private readonly opQueue = new SerialQueue();
-  /** Cancels any active post-abort drain wait immediately (called during close()). */
-  private activeDrainCancel: (() => void) | null = null;
+  readonly session = new DriverSession();
   // Replies carry no sequence number. Only a fresh transport session can clear this state.
   private readonly missedReplies = new Map<string, Error>();
 
@@ -63,15 +58,10 @@ export class SayoDeviceContext {
     return idx;
   }
 
-  /** Cancel any in-flight post-abort drain timer/listener immediately (used on driver close()). */
-  cancelPendingDrain(): void {
-    this.activeDrainCancel?.();
-  }
-
   /** Serialize a multi-step operation (e.g. read-modify-write + SaveAll) end-to-end.
    *  Never call `serialize()` recursively from inside an already-serialized callback. */
   serialize<T>(fn: () => Promise<T>, signal?: AbortSignal): Promise<T> {
-    return this.opQueue.enqueue(fn, signal);
+    return this.session.serialize(fn, signal);
   }
 
   /**
@@ -79,13 +69,13 @@ export class SayoDeviceContext {
    *
    * Cancellation semantics:
    * - Pre-aborted or queued aborts reject immediately with `AbortError` and send nothing.
-   * - In-flight aborts reject the caller promptly with `AbortError` while holding `wireQueue`
+   * - In-flight aborts reject the caller promptly with `AbortError` while holding the wire queue
    *   for up to `drainTimeoutMs` so a late matching reply is consumed instead of satisfying the
    *   next request with the same `(cmd, index)`.
    * - A reply timeout or expired drain blocks that command and index until reconnect.
    */
   ask(req: SayoRequest, signal?: AbortSignal): Promise<Uint8Array> {
-    if (signal?.aborted) return Promise.reject(makeAbortError());
+    if (this.session.signal.aborted || signal?.aborted) return Promise.reject(makeAbortError());
     const identity = requestIdentity(req);
     const missed = this.missedReplies.get(identity);
     if (missed) return Promise.reject(missed);
@@ -108,7 +98,7 @@ export class SayoDeviceContext {
       if (signal) signal.addEventListener("abort", onQueuedAbort, { once: true });
 
       const run = () => new Promise<void>((releaseQueue) => {
-        if (callerSettled || signal?.aborted) {
+        if (callerSettled || this.session.signal.aborted || signal?.aborted) {
           settleCaller(null, makeAbortError());
           releaseQueue();
           return;
@@ -136,7 +126,7 @@ export class SayoDeviceContext {
         const finishWire = (v: Uint8Array | null, err?: Error) => {
           if (wireDone) return;
           wireDone = true;
-          if (this.activeDrainCancel === cancelDrain) this.activeDrainCancel = null;
+          this.session.signal.removeEventListener("abort", onClose);
           off();
           clearTimer();
           if (signal) signal.removeEventListener("abort", onInFlightAbort);
@@ -151,13 +141,12 @@ export class SayoDeviceContext {
           finishWire(null, new Error(`keyboard didn't answer command ${command}`));
         };
 
-        const cancelDrain = () => finishWire(null);
+        const onClose = () => finishWire(null, makeAbortError());
 
         const onInFlightAbort = () => {
           if (wireDone || draining) return;
           draining = true;
           if (signal) signal.removeEventListener("abort", onInFlightAbort);
-          this.activeDrainCancel = cancelDrain;
           clearTimer();
           timer = setTimeout(onTimeout, this.drainTimeoutMs);
           settleCaller(null, makeAbortError());
@@ -176,6 +165,7 @@ export class SayoDeviceContext {
 
         timer = setTimeout(onTimeout, this.replyTimeoutMs);
 
+        this.session.signal.addEventListener("abort", onClose, { once: true });
         try {
           this.transport.send(req.report).catch((e) => {
             finishWire(null, e instanceof Error ? e : new Error(String(e)));
@@ -185,7 +175,7 @@ export class SayoDeviceContext {
         }
       });
 
-      void this.wireQueue.enqueue(run);
+      void this.session.wire.enqueue(run).catch(e => settleCaller(null, e));
     });
   }
 

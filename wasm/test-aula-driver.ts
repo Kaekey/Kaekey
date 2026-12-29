@@ -1038,6 +1038,64 @@ for (const reverse of [false, true]) {
   failCloseMock.failNextSend = new Error("USB disconnected");
   await rejects("7c. close() surfaces rgbLiveRelease failure", () => failCloseDriver.close());
   check("7d. transport.close() still ran in finally despite release failure", failCloseMock.closed);
+  const before = failCloseMock.sent.length;
+  await failCloseDriver.close();
+  check("failed close never repeats release", failCloseMock.sent.length === before);
+
+}
+
+// Close between takeover and verification while another live frame waits.
+{
+  const t = new MockAulaTransport(def);
+  const d = new AulaDriver(def, t, core, { replyTimeoutMs: 60_000 });
+  await d.open();
+  const verification = new Promise<PendingSend>(resolve => {
+    t.intercept = p => {
+      if (p.cmd !== CMD.prgb || p.report[4] !== 0 || t.lightingPayload[39] !== 21) return false;
+      resolve(p);
+      return true;
+    };
+  });
+  const frames = Promise.allSettled([d.rgbLiveSet({ a: [1, 2, 3] }), d.rgbLiveSet({ b: [4, 5, 6] })]);
+  const stale = await verification;
+  const before = t.sent.length;
+  await d.close();
+  check("close interrupts takeover and queued frame", (await frames).every(r => r.status === "rejected" && isAbortError(r.reason)));
+  check("close sends one restore without waiting for stale verification",
+    t.closed && t.listenerCount === 0 && t.sent.length === before + 1 && t.lightingPayload[39] === 1);
+  const next = new MockAulaTransport(def);
+  const fresh = new AulaDriver(def, next, core, FAST_TIMING);
+  await fresh.open();
+  next.lightingPayload[38] = 4;
+  next.intercept = () => { stale.deliver(); return false; };
+  const { settings } = await fresh.getLighting();
+  check("stale verification cannot affect a new session", settings.brightness === 4 && settings.effect === 1 &&
+    t.sent.length === before + 1);
+  await fresh.close();
+}
+
+{
+  const t = new MockAulaTransport(def);
+  const d = new AulaDriver(def, t, core, FAST_TIMING);
+  await d.open();
+  await d.rgbLiveSet({ a: [1, 2, 3] });
+  t.failNextSend = new Error("temporary release failure");
+  await rejects("explicit release can fail", () => d.rgbLiveRelease());
+  await d.rgbLiveRelease();
+  check("explicit release remains retryable", t.lightingPayload[39] === 1);
+  await d.rgbLiveSet({ a: [1, 2, 3] });
+  t.send = () => new Promise(() => {});
+  clock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    const closing = d.close();
+    await new Promise(resolve => setImmediate(resolve));
+    clock.timers.tick(1000);
+    await rejects("a hung restore is bounded", () => closing, e => String(e).includes("timed out"));
+    await d.close();
+    check("transport closes even when restoration hangs", t.closed && t.listenerCount === 0);
+  } finally {
+    clock.timers.reset();
+  }
 }
 
 // Reject invalid late sections before applying the earlier actuation step.

@@ -13,7 +13,6 @@ import {
   MAX_BRIGHTNESS,
   MAX_SPEED,
   chunks,
-  sleep,
 } from "./constants.ts";
 import type { AulaContext } from "./context.ts";
 
@@ -53,8 +52,11 @@ export class AulaLightingController {
     this.ctx = ctx;
   }
 
-  get hasLiveTakeover(): boolean {
-    return this.savedLighting !== null;
+  /** Only the final write is safe here. Old reports can still arrive after cancellation. */
+  async releaseOnClose() {
+    const saved = this.savedLighting;
+    this.savedLighting = null;
+    if (saved) await this.ctx.transport.send(this.ctx.core.prgbWrite(saved).report);
   }
 
   // ---- live colours ------------------------------------------------------------
@@ -64,8 +66,14 @@ export class AulaLightingController {
     if (!this.savedLighting) {
       // The keyboard's effects repaint live colours; switch to custom mode until release.
       const current = ctx.core.decodePrgb(await ctx.ask(ctx.core.prgbRead()));
-      await this.writeLighting(ctx.core.prgbTakeover(current));
+      // Close can interrupt the verification read after takeover is already active.
       this.savedLighting = current;
+      try {
+        await this.writeLighting(ctx.core.prgbTakeover(current));
+      } catch (e) {
+        if (!ctx.session.signal.aborted) this.savedLighting = null;
+        throw e;
+      }
     }
     const entries = Object.entries(colors).flatMap(([id, [r, g, b]]) => {
       const p = ctx.pos.get(id);
@@ -144,7 +152,7 @@ export class AulaLightingController {
     for (let i = 0; i < tries; i++) {
       await ctx.exchange(ctx.core.prgbWrite(payload), { optional: true });
       if (same(ctx.core.decodePrgb(await ctx.ask(ctx.core.prgbRead())), payload)) return;
-      await sleep(LIGHTING_RETRY_MS);
+      await ctx.session.delay(LIGHTING_RETRY_MS);
     }
     throw new Error("the keyboard didn't accept the lighting settings");
   }
