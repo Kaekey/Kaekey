@@ -76,6 +76,79 @@ check("3i. LocalServerDriver branching on definition.driver === 'aula' is flagge
 check("3j. Split state module importing vendor driver is flagged",
   checkArchitectureSource("src/lib/state/history.ts", `import { AulaDriver } from "../drivers/aula.ts";`).length === 1);
 
+// ---- 4. Audit #29 missed-path regression fixtures ---------------------------
+
+check("4a. nested vendor module with explicit .ts extension is flagged (audit probe 1)",
+  checkArchitectureSource("src/pages/Test.svelte", `import { EPOMAKER_MACRO_CODEC } from "../lib/drivers/epomaker/codecs.ts";`).length === 1);
+
+check("4b. vendor WASM core with explicit .ts extension is flagged (audit probe 2)",
+  checkArchitectureSource("src/pages/Test.svelte", `import { EpomakerCore } from "../lib/core/epomaker-core.ts";`).length === 1);
+
+check("4c. epomaker-macro with explicit .ts extension is flagged (audit probe 3)",
+  checkArchitectureSource("src/pages/Test.svelte", `import { formatEpomakerKeycode } from "../lib/epomaker-macro.ts";`).length === 1);
+
+check("4d. multiline import declaration is flagged with accurate line number", (() => {
+  const vs = checkArchitectureSource("src/pages/Macros.svelte", [
+    "<script lang=\"ts\">",
+    "  import {",
+    "    EPOMAKER_MACRO_CODEC,",
+    "  } from \"../lib/drivers/epomaker/codecs.ts\";",
+    "</script>",
+  ].join("\n"));
+  return vs.length === 1 && vs[0].line === 4;
+})());
+
+check("4e. side-effect import of nested vendor module is flagged",
+  checkArchitectureSource("src/components/KeyPicker.svelte", `import "../lib/drivers/aula/constants.ts";`).length === 1);
+
+check("4f. re-export from vendor module (named and star) is flagged",
+  checkArchitectureSource("src/lib/state/reexport.ts", `
+    export { AulaDriver } from "../drivers/aula.ts";
+    export * from "../epomaker-macro.ts";
+  `).length === 2);
+
+check("4g. dynamic import() with multiline whitespace/newlines is flagged",
+  checkArchitectureSource("src/pages/Lighting.svelte", `
+    const mod = await import(
+      "../lib/drivers/sayodevice/context.ts"
+    );
+  `).length === 1);
+
+check("4h. TypeScript import() type expression referencing vendor module is flagged",
+  checkArchitectureSource("src/pages/Remap.svelte", `type T = import("../lib/drivers/aula.ts").AulaDriver;`).length === 1);
+
+check("4i. configured alias resolving to a vendor module is flagged",
+  checkArchitectureSource(
+    "src/pages/Remap.svelte",
+    `import { EPOMAKER_KEYCODE_CODEC } from "$lib/drivers/epomaker/codecs.ts";`,
+    { aliases: { "$lib/*": "src/lib/*" } },
+  ).length === 1);
+
+check("4j. vendor family comparison inside Svelte template markup is flagged", (() => {
+  const vs = checkArchitectureSource("src/pages/Remap.svelte", [
+    "<script lang=\"ts\">",
+    "  import { app } from \"../lib/state.svelte\";",
+    "</script>",
+    "{#if app.def?.driver === \"epomaker\"}",
+    "  <p>Vendor branch</p>",
+    "{/if}",
+  ].join("\n"));
+  return vs.length === 1 && vs[0].line === 4;
+})());
+
+check("4k. block comments and HTML comments mentioning vendor imports or families do not trigger false positives",
+  checkArchitectureSource("src/pages/Remap.svelte", [
+    "<script lang=\"ts\">",
+    "  /* import { AulaDriver } from '../lib/drivers/aula.ts'; app.def?.driver === 'aula' */",
+    "  import { DRIVERS } from \"../lib/drivers/registry\";",
+    "  const sw = \"epomaker-creamy-jade\";",
+    "</script>",
+    "<!-- app.def?.driver === \"epomaker\" -->",
+  ].join("\n")).length === 0);
+
+check("4l. DemoDriver importing nested vendor module via relative path is flagged",
+  checkArchitectureSource("src/lib/drivers/demo.ts", `import { EPOMAKER_SWITCH_TYPES } from "./epomaker/constants.ts";`).length === 1);
+
 console.log(`architecture check: ${pass} passed, ${fails.length} failed`);
 if (fails.length) {
   for (const f of fails) console.error("  FAIL", f);
