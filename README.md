@@ -1,6 +1,6 @@
-<p align="center"><img src="assets/logo.svg" width="96" height="96" alt="Kaekey logo"></p>
+<p align="center"><img src="public/icons/icon.svg" width="96" height="96" alt="Kaekey logo"></p>
 
-<h1 align="center">Kaekey <sub>変えキー</sub></h1>
+<h1 align="center">Kaekey<br><sub lang="ja">変えキー</sub></h1>
 
 <p align="center">Configure Hall-effect keyboards and keypads in your browser or on your desktop. No account required.</p>
 
