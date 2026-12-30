@@ -1,6 +1,6 @@
 [package]
 name = "kaekey"
-version = "0.1.2"
+version = "0.2.0"
 description = "Configurator for analog (Hall-effect) keyboards"
 license = "GPL-3.0-or-later"
 edition = "2021"
