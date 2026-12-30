@@ -1,49 +1,35 @@
-# Kaekey — Volunteer Keyboard Capture Guide
+# Help add a keyboard to Kaekey
 
-Thank you for helping add a new keyboard to Kaekey!
+[Supported models](README.md#supported-keyboards) · [Open an issue](https://github.com/Kaekey/Kaekey/issues/new) · [Report template](#step-4-share-a-summary)
 
-You don't need to write any code. You use the manufacturer's official software exactly as you normally would, while we record what it says to the keyboard. **Kaekey never sends anything to your keyboard during this guide.** Only the official app talks to it. A maintainer then uses the recording to write and test a safe driver.
+**Start with the model and layout.** Check the supported list and send the [summary](#step-4-share-a-summary) first. Include the revision, firmware and whether you use USB or a receiver. A rebranded board or a device with a public protocol may only need a definition. Mention VIA or QMK support if you know about it.
+
+If a maintainer needs a recording, agree on the feature to capture and a private transfer method. You will use the manufacturer's configurator to change settings. Kaekey does not need to be open.
 
 > [!IMPORTANT]
-> **Safety rules**
-> - **Never** run a firmware update or enter bootloader/DFU mode. If the app offers an update, decline it.
-> - **Don't click** *Factory reset*, *Restore defaults*, *Calibrate* or *Re-calibrate* during the capture. We only ask you *how* to do those (Step 4), never to do them.
-> - Before you start, **export or back up your profile** in the official app if it can, or write down your current settings. At the end, put everything back.
-> - Only use the official app's normal configuration pages.
+> Back up your settings or write down the original values. Use a spare profile if possible. Decline firmware updates. Never enter bootloader or DFU mode, reset the board, restore factory defaults or run calibration. Skip any change you cannot undo.
 
 > [!WARNING]
-> **Privacy rules**
-> - Your files will contain your keyboard's **serial number** and other unique ids. Each step below says how to remove them from the descriptor dumps. The packet capture itself can't easily be cleaned, so **never attach capture files to a public GitHub issue**. Send them privately to a maintainer (ask in your issue how).
-> - **Blur serial numbers, MAC/Bluetooth addresses and your username** in screenshots, especially on the app's *Device Info* page.
-> - **Don't type passwords or anything private** while recording. A USB capture (Wireshark/`usbmon`) can record other devices on the same USB bus, including another keyboard.
+> **Keep raw files private.** USB captures can include keystrokes and traffic from other devices on the bus. The browser logger can see other HID devices granted to the same site. Close unrelated apps and disconnect unnecessary devices. Never type passwords or private text while recording. Remove serials, MAC or Bluetooth addresses, usernames and identifying paths from reports and screenshots before sharing. Never attach captures to public issues.
 
----
+## Step 1. Identify the USB interfaces
 
-## Step 0: Check that a capture is needed
-
-- Look at the keyboard list in Kaekey's README. If your keyboard (or the same board under another brand) is already there, open an issue instead. It may only need a new entry.
-- If your keyboard works with **VIA** or **QMK** (for example, Keychron Launcher or usevia.app recognises it), say so in your issue. Those protocols are public and usually need no capture.
-
----
-
-## Step 1: Dump the USB & HID descriptors (wired + 2.4 GHz dongle)
-
-If your keyboard also has a **2.4 GHz wireless dongle**, do this once **wired** and once **through the dongle**. They often use different USB ids and packet framing.
+If your keyboard also has a **2.4 GHz wireless dongle**, do this once **wired** and once **through the dongle**. The two connections often use different USB IDs and packet framing. Save the results in separate folders.
 
 ### Windows
 1. Download and run [USBTreeView](https://www.uwe-sieber.de/usbtreeview_e.html). It's portable, no installer.
-2. In the left tree, click your keyboard. You may see several entries under a *USB Composite Device*; select the parent device.
+2. In the left tree, click your keyboard. You may see several entries under a *USB Composite Device*. Select the parent device.
 3. Use **File → Save Selected Report** and save it as `descriptors-wired.txt` (and `descriptors-dongle.txt` for the dongle).
 4. **Remove the serial number:**
    1. Open the file in Notepad and find `iSerialNumber`. The text next to it is your serial.
-   2. Copy it and use **Edit → Replace → Replace All** to change it to `XXXX`. It also appears inside the device path, which Replace All covers.
+   2. Replace it with `XXXX` throughout the file. Check the device paths separately for other identifiers.
 
 ### Linux
 Find your keyboard's `VID:PID` (two four-digit hex ids, e.g. `8089:0009`) with `lsusb`, then run:
 ```bash
 # Replace VID:PID with your keyboard's ids (e.g. 8089:0009)
 lsusb -v -d VID:PID | grep -vi serial > descriptors-lsusb.txt
-sudo usbhid-dump -m VID:PID > descriptors-hid.txt
+sudo usbhid-dump -e descriptor -m VID:PID > descriptors-hid.txt
 ```
 `usbhid-dump` briefly detaches the keyboard, so it may stop typing for a second. That's normal.
 
@@ -57,26 +43,24 @@ hidapitester --vidpid VID/PID --list-detail | grep -vi serial > descriptors-hid.
 
 Before sending, open each file and check that no serial number is left.
 
----
-
-## Step 2: Record the official configurator
+## Step 2. Choose a recording method
 
 | Your manufacturer has… | Use |
 |---|---|
-| A **web configurator** that works in Chrome (WebHID) | **Option A**: easiest, any OS |
-| Only a **desktop app**, on Windows or Linux | **Option B** |
+| A **web configurator** that works in Chrome (WebHID) | [Option A](#option-a-webhid) in a browser with WebHID |
+| Only a **desktop app**, on Windows or Linux | [Option B](#option-b-wireshark) |
 | Only a **desktop app**, on macOS | USB capture isn't practical on macOS. Use a Windows PC or a Windows VM with USB passthrough and Option B, or tell us the app's name and version in your issue |
 
----
+### Option A. WebHID
 
-### Option A (easiest): WebHID browser logger, no installs
+Use a browser with WebHID, such as Chrome or Edge. This script temporarily wraps HID methods in the configurator tab. It keeps events in memory until you download a JSON file. Download before reloading or closing the page.
 
-Works in **Chrome**, **Edge**, **Brave** and **Opera**.
+1. Open the official web configurator. Wait to connect until the logger is running.
+2. Open the DevTools Console with `F12` (Windows/Linux) or `Cmd + Option + I` (macOS).
+3. Review the script below. Run it only if you understand what it does. If the console blocks it or you are unsure, stop and share the model summary instead.
 
-1. Open the manufacturer's official web configurator, but **don't click "Connect" yet**. Pasting first also records the start-up handshake.
-2. Open DevTools with `F12` (Windows/Linux) or `Cmd + Option + I` (macOS), then click the **Console** tab.
-3. Chrome blocks pasting into the console the first time. If you see a warning, type `allow pasting` and press **Enter**.
-4. Paste the script below and press **Enter**:
+<details>
+<summary>Show the WebHID logger</summary>
 
 ```js
 (() => {
@@ -233,17 +217,15 @@ Works in **Chrome**, **Edge**, **Brave** and **Opera**.
 })();
 ```
 
-5. Now click **Connect** in the configurator.
-6. Follow the **checklist** in Step 3, running the `kaekeyLog.mark("...")` line in the console before each action.
-7. When you're done, run `kaekeyLog.download("my-keyboard-capture.json")` to save the file.
+</details>
 
-The script runs only in your browser tab and sends nothing anywhere. Reloading the page removes it completely.
+4. Run `kaekeyLog.mark("01 connect")` **before** clicking **Connect**. After the device loads, run `kaekeyLog.stats()` to confirm events are arriving.
+5. Follow the [checklist](#step-3-record-one-change-at-a-time) from row 2. If you use different keys or values, change the marker text to match.
+6. Once you have restored your settings, run `kaekeyLog.stop()`, then `kaekeyLog.download("my-keyboard-capture.json")`. Reload the tab to clear the in-memory log.
 
----
+### Option B. Wireshark
 
-### Option B: Desktop app capture (Wireshark)
-
-First note the app's **name and version**, and where it's installed (Step 4 asks for them). Many "desktop" configurators are web apps in disguise, which a maintainer can record in other ways.
+Note the official app's name, version and operating system. Capture only for the duration of the [checklist](#step-3-record-one-change-at-a-time). If the keyboard reconnects, stop and verify its USB address again before continuing. A display filter hides unrelated traffic but leaves it in the original capture. Share only the filtered export, privately.
 
 #### Windows (Wireshark + USBPcap)
 1. Install [Wireshark](https://www.wireshark.org/) and make sure **USBPcap** is checked during setup. Reboot if asked.
@@ -259,13 +241,11 @@ First note the app's **name and version**, and where it's installed (Step 4 asks
    ```
 3. Follow the **checklist** in Step 3, filter to your keyboard (`usb.bus_id == 1 && usb.device_address == 7`), and use **File → Export Specified Packets → All displayed** to save as `.pcapng`.
 
----
-
-## Step 3: 5-minute capture checklist
+## Step 3. Record one change at a time
 
 Pause about **2 seconds** between steps so the packets stay separated. With Option A, run the marker line right before each action. With Wireshark, write down the order and roughly when you did each step.
 
-Skip any step your keyboard or app doesn't support. Change only the settings listed, one at a time.
+Record only the requested features. Skip unsupported steps. Restore each setting before moving on. Leave polling rate changes for a separate recording if requested, since they can disconnect the device.
 
 | # | Action in the official software | Marker (Option A) |
 |---|---|---|
@@ -280,29 +260,27 @@ Skip any step your keyboard or app doesn't support. Change only the settings lis
 | 9 | **Keymap:** remap `Caps Lock` (or Key 1) to `Esc`, then change it back. If there's an Fn layer, remap and restore one Fn key too | `kaekeyLog.mark("09 remap")` |
 | 10 | **Advanced keys:** add, then remove, one SOCD pair (`A`+`D`), one mod-tap, one toggle and/or one DKS | `kaekeyLog.mark("10 advanced keys")` |
 | 11 | **Switch type:** pick 2 different switch types from the app's *list* on one key, then set it back. **Don't** run any calibration | `kaekeyLog.mark("11 switch presets")` |
-| 12 | **Board settings:** switch Profile 1 → 2 → 1. Change the polling rate to another value the app offers, then back. Toggle Win/Mac mode and back | `kaekeyLog.mark("12 profiles polling os")` |
+| 12 | **Board settings:** switch Profile 1 → 2 → 1. Toggle Win/Mac mode and back | `kaekeyLog.mark("12 profiles os")` |
 | 13 | **Restore** anything that isn't back to how it was (or import the backup you made) | `kaekeyLog.mark("13 restore")` |
 
 > [!TIP]
-> **Step 6, the key sweep, is the most valuable step.** In one 30-second pass it shows how live key travel is reported and where every key sits in the keyboard's matrix. Pressing keys here is safe: it records which key moved, not anything you'd type.
+> The key sweep in row 6 helps map physical positions to telemetry. Keep unrelated typing out of the recording.
 
----
+## Step 4. Share a summary
 
-## Step 4: Info & screenshots to include
-
-Open an issue with this summary. Add screenshots of the official app's **Actuation**, **Switch selection** and **Device Info** pages, with serials and addresses **blurred**. Send the capture files **privately**, not in the issue.
+Paste the template below into a [GitHub issue](https://github.com/Kaekey/Kaekey/issues/new). Fill in what you know. Include redacted screenshots of relevant controls if useful. Arrange any file transfer privately with a maintainer.
 
 ```markdown
 - **Keyboard model & revision:** (e.g. SayoDevice O3C v2)
 - **Physical layout:** (e.g. 3-key + knob / 65% ANSI / 75% JIS)
-- **Connection captured:** Wired USB / 2.4 GHz dongle / Both
+- **Connection type:** Wired USB / 2.4 GHz dongle / Both
 - **Firmware version:** (shown in the official app)
 - **Official software:** web (URL) or desktop (name, version, OS)
 - **VIA/QMK compatible?** Yes / No / Don't know
 - **Stock switches installed:** (e.g. Outemu Pink Magnetic)
 - **Switch types offered in the official app (in order):** (list or screenshot)
 - **Min/max actuation & RT shown in the official app:** (e.g. 0.10–3.80 mm, RT 0.01–2.00 mm)
-- **How to factory reset (don't do it, just tell us):** (e.g. hold Fn + Esc 3 s, or a "Reset" button in the app)
-- **Everything restored at the end?** Yes / No (what's different)
-- **Files sent privately:** descriptor dumps (serials removed) + WebHID JSON or `.pcapng`
+- **Feature requested:** (which setting, keys and values?)
+- **Everything restored at the end?** Yes / No / No changes made
+- **Recordings available privately:** None / Redacted descriptors / WebHID JSON / Filtered USB capture
 ```

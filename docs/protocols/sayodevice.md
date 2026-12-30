@@ -1,8 +1,10 @@
 # SayoDevice v2 HID protocol (`sayodevice`)
 
-> Masked: no serials, MAC or Bluetooth addresses, board or chip ids, or user paths (K8).
-> Confidence levels: **verified** (round-tripped on a keyboard), **observed** (seen in vendor
-> traffic or code), **inferred** (reasoned, never seen on the wire: never written to a keyboard).
+[Device definition](../../public/keyboards/sayodevice-o3c.json) · [Driver](../../src/lib/drivers/sayodevice.ts) · [WebAssembly ABI](../../wasm/SAYODEVICE-ABI.md) · [Test vectors](../../wasm/fixtures/sayodevice-o3c.json)
+
+The O3C driver supports **actuation, rapid trigger and live travel** on the three analog keys. Live travel depends on the firmware's API list. A command observed during connection does not imply that Kaekey can configure the feature.
+
+The evidence below omits unique identifiers. **Verified** means round-tripped on hardware, **observed** means seen in vendor traffic or code, and **inferred** means unconfirmed. Keep inferred writes off the device.
 
 ## Devices
 
@@ -12,12 +14,14 @@
 
 Other vendor collections on the same composite interface (`Interface 1`, EP2 IN / EP3 OUT `wMaxPacketSize 1024`):
 - `0xFF11 / 0x02`: Report ID `0x21` (33), 63 B payload (64 B with ID) — unsolicited live waveform push frames (`echo = 0x00`, `cmd = 0xFF`).
-- `0xFF00 / 0x01`: Report ID `0x02`, 63 B payload — firmware flashing path (**forbidden**, K6).
+- `0xFF00 / 0x01`: Report ID `0x02`, 63 B payload — firmware flashing path ([forbidden](#forbidden)).
 - Standard NKRO keyboard (`0x01`), mouse (`0x03`), and consumer control (`0x04`) reports also share Interface 1.
 
 Vendor software: `https://sayodevice.com/` (Flutter web UI + `sayo_lib_rs` Rust/WASM library). Captured on: 2026-12-16.
 
-### REA evidence references
+### Capture references
+
+The IDs below identify the original analysis records. The linked fixture contains the public test vectors.
 - `ev_e7626c6d2ae4bce9e06bdcc370293c6ff376852dfa23ad4b328a04e0f0cb55eb` — `list_browser_targets` (`https://sayodevice.com/`)
 - `ev_1515b12005881d81220e7e53cf31ec220bd719eabfb71f1d84808d2b19295f50` — `inspect_web_page` (scripts + console logs)
 - `ev_0161827df423acb824d8281fd670ad38d2afa64608c88dd0d04905c8c52de5f5` — `export_web_scripts` (`main.dart.js`, `pkg/sayo_lib_rs.js`)
@@ -49,12 +53,19 @@ Vendor software: `https://sayodevice.com/` (Flutter web UI + `sayo_lib_rs` Rust/
 - Wire payload: `12 cb 84 06 00 0d 00 96 72 00 ...` (matches captured `save` mark byte-for-byte).
 
 ### Reply matching and persistence
+
+[The driver](../../src/lib/drivers/sayodevice.ts) opens the device only if the model code is nonzero and the API list includes `0x1c` and `0x0d`. It enables telemetry only when `0x15` is present.
+
+The [context](../../src/lib/drivers/sayodevice/context.ts) passes the command and index to [DriverSession](../../src/lib/drivers/session.ts). A queued cancellation sends nothing. After dispatch, cancellation rejects the caller while the session briefly waits for the reply. If that wait expires or a required reply times out, the session blocks that command and index until reconnect.
+
 - Ignore unsolicited packets on Report ID `0x21` or with `echo === 0x00` (e.g., `cmd 0xFF` live waveform).
 - Match replies by `reportId === 0x22`, `echo === 0x12`, `cmd`, and `index`.
 - Check `status = (byte[4] >> 2)` (with `len = byte[3] | ((byte[4] & 0x03) << 8)`): `status === 0x10` indicates out-of-range index; non-zero status on normal commands is an error.
 - **Persistence:** `0x1c` writes take effect immediately in RAM and echo back updated state; sending `cmd 0x0d` (`save_all`) commits RAM changes to flash.
 
 ## Commands
+
+Request and reply examples start at payload byte 3, after the echo and checksum. All offsets exclude the report ID.
 
 | Cmd | Name (Kaekey terms) | Dir | Request | Reply | Units / notes | Vendor action | REA evidence | Confidence |
 |---|---|---|---|---|---|---|---|---|
@@ -66,7 +77,9 @@ Vendor software: `https://sayodevice.com/` (Flutter web UI + `sayo_lib_rs` Rust/
 | `0x1c` | analog key settings (v2) | read | `04 00 1c <keyIdx>` | `1c 00 1c <keyIdx> <24-byte struct>` | `keyIdx` `0..2` (`0x03` returns status `0x10`) | connect / open Analog Key | `ev_1515b120…`, `ev_0161827d…`, `ev_1da01255…` | verified |
 | `0x1c` | analog key settings (v2) | write | `1c 00 1c <keyIdx> <24-byte struct>` | `1c 00 1c <keyIdx> <24-byte struct>` | Full 24-byte record; **must read-modify-write** to preserve calibration/polarity/switch bytes | change Trigger, Release, RT Mode, RT Trigger, RT Release, Full Stroke, Speed/Stable, Stroke | `ev_1515b120…`, `ev_0161827d…`, `ev_1da01255…` | verified |
 
-### `0x1c` Analog Key (`AnalogKeyInfo2`) payload layout (24 bytes, offsets from report `byte[7]`)
+### 0x1c Analog Key (AnalogKeyInfo2) payload layout
+
+The 24-byte record starts at report payload byte 7.
 
 All multi-byte fields are little-endian unsigned integers.
 
@@ -87,7 +100,7 @@ All multi-byte fields are little-endian unsigned integers.
 | `27..28` | `20..21` | `u16` | `rapid_trigger_level` | RT press sensitivity in µm (`100` = `0.100 mm`, `300` = `0.300 mm`, `500` = `0.500 mm`) |
 | `29..30` | `22..23` | `u16` | `rapid_release_level` | RT release sensitivity in µm (`200` = `0.200 mm`, `400` = `0.400 mm`, `600` = `0.600 mm`) |
 
-### Commands observed during `connect` (deferred to later passes)
+### Other commands observed during connection
 - `0x03`: Device options (`OptionalBytes` — USB speed / polling rate, sleep/LCD timeout, etc.)
 - `0x10`: Key bindings (`KeyInfo`, indices `0..5`: 3 main keys + 3 rotary encoder actions)
 - `0x11`: Key LEDs (`LedInfo`, indices `0..2`)
@@ -107,50 +120,25 @@ The SayoDevice O3C has 3 Hall-effect keys addressed by zero-based `keyIndex` (`0
 
 *(Indices `3..5` exist in `cmd 0x10` for the rotary encoder CCW/CW/press, which are non-analog and return status `0x10` on `cmd 0x1c`.)*
 
-## Keycodes
+## Driver behavior
 
-Not required for v1 (remapping is deferred until `cmd 0x10` write traffic is captured and verified).
+[Magnetic settings](../../src/lib/drivers/sayodevice/magnetic.ts) validate the requested distances and key IDs before I/O. Each batch reads and updates the full `0x1c` record for each distinct key, then sends one `0x0d` commit. The operation queue keeps multi-key reads and writes from interleaving.
 
-## Feature map
+| Operation | Fields and constraints |
+| --- | --- |
+| Actuation | Set `trigger_level` in µm. Preserve `release_level` unless it exceeds the new trigger, then lower it to match. The driver reads the release value but offers no separate dead-zone or release setter. |
+| Rapid trigger | Disable with `rt_mode = 0`. Enabling preserves an existing nonzero mode or selects `2`. Omitted press and release sensitivities retain their current values. Calibration, stroke, polarity, switch type and RT bounds stay intact. |
+| Telemetry | Send `0x15` with subcommand `0x01` and key index `0`. One reply contains travel for all three analog keys. Convert µm to mm at the driver boundary. |
 
-| Kaekey feature (`FEATURES`) | Supported (v1) | Commands | Notes / follow-up |
-|---|---|---|---|
-| `actuation` | yes | `0x1c`, `0x0d` | Hardware-verified on SayoDevice O3C (uses numbered Report ID `0x22` transport added in PR #11) |
-| `rapid_trigger` | yes | `0x1c`, `0x0d` | Hardware-verified on SayoDevice O3C (`rt_mode` preserves existing non-zero Full Stroke / Speed-Stable level) |
-| `telemetry` | yes | `0x15` | Hardware-verified on SayoDevice O3C; gated on `0x15` in `DeviceInfo.api_list` |
-| `deadzones` | deferred | `0x1c` (`release_level`) | SayoDevice has an independent release point (`release_level`), while `Actuation.svelte` pairs `releasePoint` with Top/Bottom deadzone sliders (`0..1 mm`). Kept out of v1 until top/bottom semantics are verified or separated |
-| `remap`, `rgb_effects`, `polling_rate`, `profiles` | deferred | `0x10`, `0x11`, `0x12`, `0x03` | Deferred for follow-up capture passes (K4) |
+## Extending support
 
-## Implemented in v1 & extending this driver
+For remaps, LEDs, polling rate or new models, first establish the encoding using the [capture guide](../../volunteer_capture_guide.md). Keep raw captures private. Verify the semantics of `rapid_trigger_top` and `rapid_trigger_area` before exposing them as dead zones. A release threshold alone is insufficient.
 
-### What v1 includes
-- **Transport prerequisite (merged separately in PR #11):** optional numbered `reportId` and 1024-byte buffers across `WebHidTransport`, `NativeReportTransport` (`src-tauri/src/hid.rs`), and `HidrawTransport`.
-- **Protocol core & wrapper:** `wasm/sayodevice-core-as/assembly/index.ts`, `wasm/SAYODEVICE-ABI.md` (ABI v1), and `src/lib/core/sayodevice-core.ts` covering `0x00`, `0x01`, `0x02`, `0x0d`, `0x15`, and `0x1c`.
-- **Driver & registration:** `src/lib/drivers/sayodevice.ts`, `src/lib/drivers/sayodevice/{constants,context,magnetic}.ts`, `public/keyboards/sayodevice-o3c.json`, `HidFamily` entry in `src/lib/drivers/hid-devices.ts`, udev rule (`8089:0009`), and **Experimental** README row.
-- **3-layer verification:** observed golden vectors (`wasm/fixtures/sayodevice-o3c.json`, `wasm/test-sayodevice-core.ts`), stateful mock driver (`wasm/test-sayodevice-driver.ts`), and restore-everything hardware test (`wasm/test-sayodevice-hw.ts`).
-
-### How to add more features (Remap, Lighting, Polling Rate, Deadzones, or new models)
-1. **Capture & verify with REA (K7, K8, K10):**
-   - Record the vendor configurator (`https://sayodevice.com/`) with `webhid-logger.js` using two distinct values per setting plus restore, keeping raw captures and REA bundles outside the repo (`~/kaekey-re/sayodevice/`).
-   - Start from the commands already observed during `connect`:
-     - **Remap (`remap`):** `cmd 0x10` (`KeyInfo`, indices `0..5`) — document action encoding and add `public/keycodes/sayodevice.json` if keycodes differ from existing catalogues.
-     - **Lighting (`rgb_effects`):** `cmd 0x11` (`LedInfo`, indices `0..2`) and `cmd 0x12` (`ColorTable`, indices `0..5`).
-     - **Device options (`polling_rate` / sleep):** `cmd 0x03` (`OptionalBytes`). Test polling-rate changes last since the device re-enumerates.
-     - **Deadzones (`deadzones`):** verify `rapid_trigger_top` / `rapid_trigger_area` vs `release_level` on `cmd 0x1c` before advertising `"deadzones"`.
-   - Document every new opcode, struct offset, REA `ev_…` ID, and confidence level in this file. Never add forbidden commands (K6).
-2. **Extend the Wasm core & ABI:**
-   - Add encoders/decoders to `wasm/sayodevice-core-as/assembly/index.ts`, bump `abi_version()` if exports change, add an "Added in vN" section to `wasm/SAYODEVICE-ABI.md`, and expose typed methods in `src/lib/core/sayodevice-core.ts`.
-3. **Add driver feature modules:**
-   - Follow Kaekey's anatomy: put lighting in `src/lib/drivers/sayodevice/lighting.ts` and keymap/device settings in `src/lib/drivers/sayodevice/settings.ts`, wire one-line delegations in `src/lib/drivers/sayodevice.ts`, and gate new capabilities on `DeviceInfo.api_list` inside `open()`.
-   - For a new SayoDevice model using the same v2 protocol, add `public/keyboards/sayodevice-<model>.json`, a fixture `wasm/fixtures/sayodevice-<model>.json`, its USB ID in `src-tauri/udev/70-kaekey.rules`, and a README row (use `driverOptions` for model quirks).
-4. **Update all 3 test layers before advertising any new capability (K3, K4):**
-   - Append genuine observed encode/decode vectors (never self-generated) to `wasm/fixtures/sayodevice-o3c.json` and `wasm/test-sayodevice-core.ts`.
-   - Extend `MockSayoO3C` and add validation/read-modify-write/backup checks in `wasm/test-sayodevice-driver.ts`.
-   - Extend `wasm/test-sayodevice-hw.ts` with change → read-back → restore → whole-device comparison, and run `npm run check && npm run test:core && npm run build && npm run test:hw:sayodevice`.
+Follow the [driver guide](../development.md#add-a-driver-or-feature). Update the [ABI reference](../../wasm/SAYODEVICE-ABI.md), add independent vectors to the [core tests](../../wasm/test-sayodevice-core.ts) and exercise the change in the [mock driver tests](../../wasm/test-sayodevice-driver.ts). The [hardware test](../../wasm/test-sayodevice-hw.ts) writes to key 1 and compares the restored state. Read the [hardware precautions](../development.md#hardware-checks) before running it.
 
 ## Forbidden
 
-Commands the driver must never send, and the core must not encode (K6).
+Keep these operations out of both the core and the driver.
 
 | Cmd / Report ID | What | Why forbidden | Evidence |
 |---|---|---|---|
@@ -160,8 +148,3 @@ Commands the driver must never send, and the core must not encode (K6).
 | Factory recovery (`sayo_device_recovery`) | Wipe user settings / factory reset | Destroys user configuration | `ev_0161827d…` |
 | Device lock/unlock (`sayo_device_lock_device` / `unlock_device`) | Security lock state | Could lock out user | `ev_0161827d…` |
 | Calibration / `reset_zero_pos` | Hall-effect calibration & zero reset | Corrupts switch calibration | `ev_1515b120…` (`main.dart.js`) |
-
-## Open questions
-
-- Confirm whether `cmd 0x00` reports a distinct `model_code` or `api_list` when in bootloader mode so `open()` can explicitly refuse bootloader state (in addition to rejecting unexpected `cmd 0x00` replies or missing `0x1c` in `api_list`).
-- Confirm whether `release_level` must always be clamped `<= trigger_level` when `setActuation()` lowers `trigger_level` below the existing `release_level` (follow-up check during hardware test).

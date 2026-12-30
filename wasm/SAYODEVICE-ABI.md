@@ -1,17 +1,14 @@
-# SayoDevice v2 protocol core: WebAssembly ABI v1
+# SayoDevice v2 protocol core · WebAssembly ABI v1
 
-The protocol core is a **sans-I/O** WebAssembly module mirroring `wasm/ABI.md` (AULA) and
-`wasm/EPOMAKER-ABI.md` (Epomaker). It builds 1023-byte HID Report ID `0x22` payloads and parses
-replies for SayoDevice Hall-effect keypads (verified on the **SayoDevice O3C**, `0x8089:0x0009`,
-firmware `0x090c`). It performs no I/O and has **no host imports**:
+[Development guide](../docs/development.md) · [AssemblyScript core](sayodevice-core-as/assembly/index.ts) · [TypeScript wrapper](../src/lib/core/sayodevice-core.ts) · [Golden vectors](fixtures/sayodevice-o3c.json)
 
-- every export takes and returns **`i32` only**;
-- data moves through **four fixed 1024-byte buffers** in exported linear `memory`;
-- no allocator, no strings, no exceptions, no host imports, no wasm-bindgen.
+Reference device — SayoDevice O3C, USB `8089:0009`, firmware `0x090c`.
+The module has no host imports. Its functions use `i32` arguments and results,
+with four fixed 1024-byte buffers in exported linear memory.
 
-A replacement is correct when `npm run test:core:sayodevice` (or
-`node wasm/test-sayodevice-core.ts path/to/new.wasm`) passes against the golden vectors in
-`wasm/fixtures/sayodevice-o3c.json`.
+Run `npm run test:core:sayodevice` to rebuild and test the bundled implementation.
+To test a replacement, run `node wasm/test-sayodevice-core.ts path/to/new.wasm`
+from the repository root.
 
 ## Buffers
 
@@ -28,19 +25,11 @@ Return values `< 0` are errors: `-1` bad argument, `-2` unexpected/invalid reply
 
 ## Wire format (for reference)
 
-All configuration exchanges use USB HID Output/Input Reports on **Report ID `0x22` (34)**
-(1023-byte payload, zero-padded):
-
-- **Header (`byte[0..2]`):** `echo = 0x12`, `checksum = u16 LE`
-- **Checksum:** 16-bit unsigned little-endian word sum (`mod 65536`) over
-  `[0x22, echo, 0x00, 0x00, byte[3], byte[4], ...]` (odd trailing byte zero-padded)
-- **Sub-packet header (`byte[3..6]`):**
-  - `len = (byte[3] | ((byte[4] & 0x03) << 8))` (length starting at `byte[3]`)
-  - `status = byte[4] >> 2` (`0x00` = OK, `0x03` = UTF-16LE string, `0x10` = invalid index)
-  - `cmd = byte[5]`, `index = byte[6]`
-- **Intentionally omitted (K6):** Report ID `0x02` firmware flashing, bootloader entry, reboot,
-  factory recovery, device lock/unlock, and calibration/zero-reset commands are never defined or
-  encodable.
+The transport handles report ID `0x22` separately. The core sees the 1023-byte
+payload starting at the echo byte. `rx_match` identifies a candidate reply.
+Decoders check its framing, status and checksum. See the [O3C protocol notes](../docs/protocols/sayodevice.md#transport-and-framing)
+for the header, checksum calculation and analog record layout. The core excludes
+[firmware, recovery, lock and calibration commands](../docs/protocols/sayodevice.md#forbidden).
 
 ## Exports
 
