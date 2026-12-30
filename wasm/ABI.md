@@ -1,22 +1,16 @@
-# AULA protocol core: WebAssembly ABI v3
+# AULA protocol core · WebAssembly ABI v3
 
-The protocol core is a **sans-I/O** WebAssembly module. It builds request reports and
-parses reply reports for AULA HE keyboards, and holds the AULA-specific rules. It does
-no I/O and has **no imports**: the host (TypeScript today) moves bytes over WebHID and
-calls the core to encode and decode them.
+[Development guide](../docs/development.md) · [AssemblyScript core](aula-core-as/assembly/index.ts) · [TypeScript wrapper](../src/lib/core/aula-core.ts) · [Golden vectors](fixtures/aula-win68-he-max.json)
 
-The ABI is deliberately language-neutral, so the core can be reimplemented in any
-language that compiles to WebAssembly (it's AssemblyScript today; Rust is planned) and
-dropped in as the same `public/wasm/aula_core.wasm`:
+The core builds requests, parses replies and applies AULA-specific rules. The driver
+handles I/O through the selected HID backend. The module has no host imports.
+Its functions use `i32` arguments and results, with four fixed 256-byte buffers
+in exported linear memory. The built module is `public/wasm/aula_core.wasm`.
 
-- every export takes and returns **`i32` only**;
-- data moves through **four fixed 256-byte buffers** in the module's exported
-  `memory`, whose addresses the module reports;
-- no allocator, no strings, no exceptions, no host imports, no wasm-bindgen.
-
-A replacement is correct when `npm run test:core -- path/to/new.wasm` passes. It runs
-the golden vectors in `fixtures/` (requests from the device-verified Python `aula` package in Viber-Drivers,
-replies captured from a real keyboard).
+Run `npm run test:core:aula` to rebuild and test the bundled implementation.
+To test a replacement without rebuilding it, run `node wasm/test-core.ts path/to/new.wasm`
+from the repository root. The fixtures combine requests from the Viber-Drivers
+Python package with replies captured from hardware.
 
 ## Buffers
 
@@ -44,14 +38,14 @@ reply  = same shape, cmd | 0x80
 ### Meta
 | Export | Returns |
 |---|---|
-| `abi_version()` | `3` (v2 = v1 + the exports under "Added in v2"; v3 = v2 + "Added in v3") |
+| `abi_version()` | `3` (includes [v2](#added-in-v2) and [v3](#added-in-v3) additions) |
 | `memory` | the module's linear memory (exported) |
 
 ### Encoders: write one report to TX and return its length (64)
 | Export | Request |
 |---|---|
 | `enc_sync()` | device info (cmd 0x01) |
-| `enc_query(order, arg)` | generic query/command (cmd 0x00). `arg < 0` means no argument. Orders: 1 protocol version, 37 precision/travel, 38 name, 33/34 Win/Mac query, 48/49 Win/Mac switch, 80 polling rate, 112 profile, 118 switch list |
+| `enc_query(order, arg)` | generic query/command (cmd 0x00). `arg < 0` means no argument. Orders: 1 protocol version, 37 precision/travel, 38 name, 32 Win-lock, 33/34 Win/Mac query, 48/49 Win/Mac switch, 80 polling rate, 112 profile, 118 switch list |
 | `enc_defkey(row_a, row_b)` | key matrix rows (cmd 0x2B) |
 | `enc_key(op, count)` | per-key fields (cmd 0x23). `op` 0 = read, 1 = write. ARG: `count` (≤ 14) records of 4 bytes `[keycode u8, field u8, value u16]`. Unused slots are padded `FF FF FF 00` for reads, `00 00 00 00` for writes |
 | `enc_telemetry(mode, half)` | live sensor data (cmd 0x12). `half` 1 = rows 0–2, 2 = rows 3–5 |
@@ -61,6 +55,9 @@ reply  = same shape, cmd | 0x80
 | `enc_rgb_live_get(count)` | read live colours (cmd 0x16). ARG: `count` (≤ 14) matrix indices; padding `FF` |
 
 ### Reply framing
+
+The [AULA context](../src/lib/drivers/aula/context.ts) matches generic replies by command and order. It assembles multi-report replies and filters late per-key write acknowledgements during reads. The shared [session](../src/lib/drivers/session.ts) handles timeouts and cancellation.
+
 | Export | Returns |
 |---|---|
 | `reply_cmd(request_cmd)` | the reply's command byte (`request_cmd \| 0x80`) |
@@ -89,10 +86,10 @@ reply  = same shape, cmd | 0x80
 | `prgb_takeover(len)` | rewrites the lighting payload in ARG in place for live drawing: lighting on, mode 21 (custom, which doesn't repaint live colours). Returns `len`, or `-1` if too short |
 | `matrix_index(row, col)` | `row * 21 + col` (address for live colours) |
 
-Per-key field ids for `enc_key`/`dec_key` (`field` byte): 0–3 Fn-layer keycodes,
+Per-key field ids for `enc_key`/`dec_key` (`field` byte): 0–3 base and Fn-layer keycodes,
 4 actuation (µm), 8 mode, 20 RT press (µm), 21 RT release (µm), 22/23 top/bottom dead zones (µm),
 25 switch (a position in the `dec_switch_list` list). A field the firmware doesn't keep reads back
-as keycode, field and value `FF`. The full list is in `docs/AULA-WIN68HEMAX-protocol.md`.
+as keycode, field and value `FF`. See `FIELD` and `ORDER` in the [wrapper](../src/lib/core/aula-core.ts) for the IDs used by the driver.
 
 ## Added in v2
 
@@ -133,17 +130,3 @@ Rule:
 | Export | OUT | Returns |
 |---|---|---|
 | `dec_switch_list()` | switch ids as u16le, in the keyboard's order (per-key field 25 indexes this list). The reply to `enc_query(118, -1)` holds big-endian u16 ids from payload[2], ended by 0 or 0xFFFF | the count; -2 if RX isn't an order-118 reply |
-
-## Rust sketch
-
-A Rust core implements the same exports with `#[no_mangle] pub extern "C" fn` and
-`static mut` buffers. Build it with `cargo build --target wasm32-unknown-unknown --release`
-(no wasm-bindgen), then point `npm run test:core` at the `.wasm`:
-
-```rust
-const BUF: usize = 256;
-static mut TX: [u8; BUF] = [0; BUF];
-#[no_mangle] pub extern "C" fn abi_version() -> i32 { 3 }
-#[no_mangle] pub extern "C" fn tx_ptr() -> i32 { unsafe { TX.as_ptr() as i32 } }
-#[no_mangle] pub extern "C" fn enc_sync() -> i32 { /* fill TX, return 64 */ 64 }
-```
