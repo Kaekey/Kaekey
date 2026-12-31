@@ -188,8 +188,12 @@
     display: flex;
     flex-direction: column;
     min-height: 0;
-    flex: 1;
+    flex: 1 1 auto;
     overflow: hidden;
+  }
+
+  .device-dialog-shell > .dialog-head {
+    flex: none;
   }
 
   .dialog-tabs {
@@ -245,7 +249,7 @@
   .device-panel {
     padding: 14px 18px 18px;
     min-height: 0;
-    flex: 1;
+    flex: 1 1 auto;
   }
 
   .device-panel-hw {

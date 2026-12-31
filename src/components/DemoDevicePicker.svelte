@@ -400,7 +400,7 @@
     flex-direction: column;
     gap: 12px;
     min-height: 0;
-    flex: 1;
+    flex: 1 1 auto;
   }
 
   .demo-controls {
@@ -579,7 +579,7 @@
   .demo-scroll {
     overflow-y: auto;
     min-height: 0;
-    flex: 1;
+    flex: 1 1 auto;
     display: grid;
     align-content: start;
     gap: 14px;
